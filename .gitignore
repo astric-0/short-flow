@@ -1,0 +1,24 @@
+# Build outputs & binaries
+build/bin/
+*.exe
+*.dll
+
+# Frontend dependencies & build artifacts
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Wails generated artifacts
+.wails/
+
+# Local secrets & OAuth credentials (never commit)
+client_secret*.json
+credentials.json
+token.json
+.env
+.env.*
+
+# Logs & local dev caches
+*.log
+cache/
+tmp/
