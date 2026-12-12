@@ -1368,6 +1368,9 @@ func (s *Service) scanPublishedStage(ctx context.Context, cli drive.Client, pare
 		if st.FeedbackRounds == nil {
 			st.FeedbackRounds = []FeedbackRound{}
 		}
+		if st.AIBrief != nil && st.AIBrief.StyleChips == nil {
+			st.AIBrief.StyleChips = []string{}
+		}
 		out = append(out, st)
 	}
 	return out, nil
@@ -1707,6 +1710,14 @@ func cloneShort(in ShortState) ShortState {
 		rc.Notes = make([]FeedbackNote, len(r.Notes))
 		copy(rc.Notes, r.Notes)
 		out.FeedbackRounds[i] = rc
+	}
+	if in.AIBrief != nil {
+		b := *in.AIBrief
+		b.StyleChips = append([]string(nil), in.AIBrief.StyleChips...)
+		if b.StyleChips == nil {
+			b.StyleChips = []string{}
+		}
+		out.AIBrief = &b
 	}
 	if in.Meta != nil {
 		m := *in.Meta

@@ -53,6 +53,14 @@ type FeedbackRound struct {
 	Notes     []FeedbackNote `json:"notes"`
 }
 
+// AIBrief holds per-Short creative steering context entered before or between AI runs.
+type AIBrief struct {
+	PresetID    string   `json:"presetId,omitempty"`
+	AngleNotes  string   `json:"angleNotes,omitempty"`
+	ScriptNotes string   `json:"scriptNotes,omitempty"`
+	StyleChips  []string `json:"styleChips"`
+}
+
 // ShortState mirrors state.json stored alongside the video bundle in Google Drive.
 type ShortState struct {
 	SchemaVersion        int             `json:"schemaVersion"`
@@ -67,6 +75,8 @@ type ShortState struct {
 	FeedbackRounds       []FeedbackRound `json:"feedbackRounds"`
 	SingleShortConfirmed bool            `json:"singleShortConfirmed,omitempty"`
 	HasDistinctGroups    bool            `json:"hasDistinctGroups,omitempty"`
+	AIBrief              *AIBrief        `json:"aiBrief,omitempty"`
+	LastConversationID   string          `json:"lastConversationId,omitempty"`
 	Meta                 *ai.MetaData    `json:"meta,omitempty"`
 	AIError              string          `json:"aiError,omitempty"`
 	DriveFolderID        string          `json:"driveFolderId,omitempty"`

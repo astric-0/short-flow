@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Archive,
+  BookOpen,
   CheckCircle2,
   Film,
   PanelLeftClose,
@@ -22,6 +23,7 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   activeSection: NavSection;
   onSelectSection: (s: NavSection) => void;
+  onOpenBrandBrain: () => void;
   onOpenSettings: () => void;
   oauth: OAuthStatus;
   skill: SkillStatus;
@@ -42,6 +44,7 @@ export function Sidebar({
   onToggleCollapse,
   activeSection,
   onSelectSection,
+  onOpenBrandBrain,
   onOpenSettings,
   oauth,
   skill,
@@ -174,10 +177,38 @@ export function Sidebar({
         {primaryItems.map(renderNavButton)}
       </div>
 
-      {/* Bottom Left: Setup & Drive, Settings, and Readiness Status */}
+      {/* Bottom Left: Setup & Drive, Brand Brain, Settings, and Readiness Status */}
       <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--border-main)' }}>
         <div className="space-y-1">
           {renderNavButton(setupItem)}
+
+          <button
+            type="button"
+            onClick={onOpenBrandBrain}
+            title={collapsed ? `Brand Brain (${skill.learningsCount} learnings)` : undefined}
+            className={`w-full flex items-center ${
+              collapsed ? 'justify-center p-2.5' : 'justify-between gap-2 px-2.5 py-2'
+            } rounded-lg text-xs transition-colors border text-left hover:opacity-85`}
+            style={{
+              background: 'transparent',
+              borderColor: 'transparent',
+            }}
+          >
+            <span className="flex items-center gap-2 font-medium min-w-0">
+              <span style={{ color: 'var(--accent)' }}>
+                <BookOpen size={16} />
+              </span>
+              {!collapsed && <span className="truncate">Brand Brain</span>}
+            </span>
+            {!collapsed && skill.learningsCount > 0 && (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                style={{ background: 'var(--bg-muted)', color: 'var(--text-muted)' }}
+              >
+                {skill.learningsCount}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
@@ -234,7 +265,7 @@ export function Sidebar({
             <div className="font-semibold flex items-center justify-between">
               <span>Status</span>
               <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                SHOW-2/3
+                Studio
               </span>
             </div>
 

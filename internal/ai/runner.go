@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,9 +10,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"short-flow/internal/logs"
 	"short-flow/internal/store"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,32 +35,52 @@ type MetaData struct {
 	RegenerationFeedback []string `json:"regenerationFeedback"`
 }
 
-// AgyResult matches `agy --output-format json` stdout output.
+// AgyResult matches `agy --output-format json` and `stream-json` result payloads.
 type AgyResult struct {
 	ConversationID  string  `json:"conversation_id"`
 	Status          string  `json:"status"`
 	Response        string  `json:"response"`
+	Error           string  `json:"error,omitempty"`
 	DurationSeconds float64 `json:"duration_seconds"`
+}
+
+// ProgressEvent reports one streamed execution step from a local AI runner.
+type ProgressEvent struct {
+	StepType       string `json:"stepType"`
+	ToolName       string `json:"toolName,omitempty"`
+	Detail         string `json:"detail"`
+	ConversationID string `json:"conversationId,omitempty"`
+}
+
+// RunResult returns normalized metadata along with session ID and runtime telemetry.
+type RunResult struct {
+	Meta            MetaData
+	ConversationID  string
+	DurationSeconds float64
 }
 
 // RunRequest describes one agent packaging invocation on a cached Short bundle.
 type RunRequest struct {
-	Agent        store.AgentConfig
-	Model        string
-	BundleDir    string
-	SkillDir     string
-	VideoPath    string
-	ContextPath  string
-	OutputPath   string
-	ShortID      string
-	RegenHistory []string
-	Prompt       string
-	ExtraEnv     []string
+	Agent          store.AgentConfig
+	Model          string
+	Effort         string
+	ConversationID string
+	BundleDir      string
+	SkillDir       string
+	ExtraDirs      []string
+	VideoPath      string
+	ContextPath    string
+	OutputPath     string
+	ShortID        string
+	RegenHistory   []string
+	Prompt         string
+	ExtraEnv       []string
+	OnProgress     func(ProgressEvent)
 }
 
-// Runner executes packaging for one Short bundle and returns normalized MetaData.
+// Runner executes packaging for one Short bundle and returns normalized MetaData + session info.
 type Runner interface {
-	Run(ctx context.Context, req RunRequest) (MetaData, error)
+	Run(ctx context.Context, req RunRequest) (RunResult, error)
 }
 
 // CLIRunner executes any configured local CLI agent (agy, claude, gemini, or custom script).
@@ -79,23 +102,20 @@ func NewCLIRunner(lookPath func(string) (string, error), logger *logs.Logger) *C
 	}
 }
 
-// Run spawns the configured local agent process and extracts validated MetaData from OutputPath or stdout.
-func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (MetaData, error) {
+// Run spawns the configured local agent process, streams progress when available, and extracts MetaData.
+func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if strings.TrimSpace(req.OutputPath) == "" {
-		return MetaData{}, errors.New("outputPath is required")
+		return RunResult{}, errors.New("outputPath is required")
 	}
 	bin, err := r.resolveExecutable(req.Agent)
 	if err != nil {
-		return MetaData{}, err
+		return RunResult{}, err
 	}
 
-	args := expandArgs(req)
-	if req.Model != "" && !hasFlag(args, "--model") {
-		args = append(args, "--model", req.Model)
-	}
+	args := buildCLIArgs(req)
 
 	cmd := exec.CommandContext(ctx, bin, args...)
 	if req.BundleDir != "" {
@@ -124,24 +144,42 @@ func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (MetaData, error) {
 		cmd.Stdin = strings.NewReader(req.Prompt)
 	}
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return RunResult{}, fmt.Errorf("stdout pipe for %s: %w", req.Agent.ID, err)
+	}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return RunResult{}, fmt.Errorf("stderr pipe for %s: %w", req.Agent.ID, err)
+	}
 
 	job, _ := newKillOnCloseJob()
 	defer job.close()
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		return MetaData{}, fmt.Errorf("start agent %s: %w", req.Agent.ID, err)
+		return RunResult{}, fmt.Errorf("start agent %s: %w", req.Agent.ID, err)
 	}
 	if job != nil && cmd.Process != nil {
 		_ = job.assignPID(cmd.Process.Pid)
 	}
 
+	var stderr bytes.Buffer
+	var stderrWg sync.WaitGroup
+	stderrWg.Add(1)
+	go func() {
+		defer stderrWg.Done()
+		_, _ = io.Copy(&stderr, stderrPipe)
+	}()
+
+	streamState := streamCollector{req: req}
+	stdoutRaw := streamState.readLines(stdoutPipe)
+	stderrWg.Wait()
+
 	waitErr := cmd.Wait()
+	elapsed := time.Since(start)
 	if r.Logger != nil {
-		r.Logger.Info("agent %s exited err=%v elapsed=%s short=%s", req.Agent.ID, waitErr, time.Since(start).Round(time.Millisecond), req.ShortID)
+		r.Logger.Info("agent %s exited err=%v elapsed=%s short=%s conv=%s", req.Agent.ID, waitErr, elapsed.Round(time.Millisecond), req.ShortID, streamState.convID)
 		if se := strings.TrimSpace(stderr.String()); se != "" {
 			r.Logger.Warn("agent %s stderr: %s", req.Agent.ID, se)
 		}
@@ -149,49 +187,78 @@ func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (MetaData, error) {
 
 	if ctx.Err() != nil {
 		job.close()
-		return MetaData{}, ctx.Err()
+		return RunResult{}, ctx.Err()
+	}
+	if streamState.streamErr != "" {
+		return RunResult{}, fmt.Errorf("agent %s failed: %s", req.Agent.ID, truncate(streamState.streamErr, 400))
 	}
 	if waitErr != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
-			msg = strings.TrimSpace(stdout.String())
+			msg = strings.TrimSpace(stdoutRaw)
 		}
 		if msg == "" {
 			msg = waitErr.Error()
 		}
-		return MetaData{}, fmt.Errorf("agent %s failed: %s", req.Agent.ID, truncate(msg, 400))
+		return RunResult{}, fmt.Errorf("agent %s failed: %s", req.Agent.ID, truncate(msg, 400))
 	}
 
-	// Prefer meta.json written by the agent; fall back to extracting JSON from stdout/AgyResult.
+	convID := streamState.convID
+	durSec := streamState.durationSec
+	if durSec <= 0 {
+		durSec = elapsed.Seconds()
+	}
+
+	// Prefer meta.json written directly by the agent; fall back to extracting JSON from stdout/result.
 	if rawDisk, readErr := os.ReadFile(req.OutputPath); readErr == nil && len(bytes.TrimSpace(rawDisk)) > 0 {
 		meta, pErr := ParseAndNormalizeMeta(rawDisk, req.Agent.ID, req.ShortID, req.RegenHistory, r.now())
 		if pErr == nil {
 			rawNorm, _ := json.MarshalIndent(meta, "", "  ")
 			_ = store.WriteAtomic(req.OutputPath, append(rawNorm, '\n'))
-			return meta, nil
+			return RunResult{
+				Meta:            meta,
+				ConversationID:  convID,
+				DurationSeconds: durSec,
+			}, nil
 		}
 	}
 
-	payloadText := stdout.String()
-	if strings.EqualFold(req.Agent.OutputFormat, "agy-json") || req.Agent.ID == "agy" {
-		if res, aErr := ParseAgyResultJSON(payloadText); aErr == nil && strings.TrimSpace(res.Response) != "" {
-			payloadText = res.Response
+	payloadText := stdoutRaw
+	if strings.TrimSpace(streamState.finalResponse) != "" {
+		payloadText = streamState.finalResponse
+	} else if strings.EqualFold(req.Agent.OutputFormat, "agy-json") ||
+		strings.EqualFold(req.Agent.OutputFormat, "agy-stream") ||
+		req.Agent.ID == "agy" {
+		if res, aErr := ParseAgyResultJSON(payloadText); aErr == nil {
+			if convID == "" && res.ConversationID != "" {
+				convID = res.ConversationID
+			}
+			if res.DurationSeconds > 0 {
+				durSec = res.DurationSeconds
+			}
+			if strings.TrimSpace(res.Response) != "" {
+				payloadText = res.Response
+			}
 		}
 	}
 
 	jsonBytes, jErr := ExtractJSONObject(payloadText)
 	if jErr != nil {
-		return MetaData{}, fmt.Errorf("agent %s finished without writing valid meta.json or JSON response: %w", req.Agent.ID, jErr)
+		return RunResult{}, fmt.Errorf("agent %s finished without writing valid meta.json or JSON response: %w", req.Agent.ID, jErr)
 	}
 	meta, err := ParseAndNormalizeMeta(jsonBytes, req.Agent.ID, req.ShortID, req.RegenHistory, r.now())
 	if err != nil {
-		return MetaData{}, err
+		return RunResult{}, err
 	}
 	rawNorm, _ := json.MarshalIndent(meta, "", "  ")
 	if err := store.WriteAtomic(req.OutputPath, append(rawNorm, '\n')); err != nil {
-		return MetaData{}, err
+		return RunResult{}, err
 	}
-	return meta, nil
+	return RunResult{
+		Meta:            meta,
+		ConversationID:  convID,
+		DurationSeconds: durSec,
+	}, nil
 }
 
 func (r *CLIRunner) now() time.Time {
@@ -335,6 +402,46 @@ func ParseAndNormalizeMeta(raw []byte, agentID, shortID string, regenHistory []s
 	return m, nil
 }
 
+func buildCLIArgs(req RunRequest) []string {
+	args := expandArgs(req)
+	if req.Model != "" && !hasFlag(args, "--model") {
+		args = append(args, "--model", req.Model)
+	}
+	isAgy := strings.EqualFold(req.Agent.ID, "agy") ||
+		strings.Contains(strings.ToLower(req.Agent.OutputFormat), "agy")
+	if isAgy {
+		if req.Effort != "" && !hasFlag(args, "--effort") {
+			args = append(args, "--effort", req.Effort)
+		}
+		if req.ConversationID != "" && !hasFlag(args, "--conversation") && !hasFlag(args, "--resume") && !hasFlag(args, "-r") {
+			args = append(args, "--conversation", req.ConversationID)
+		}
+	}
+	if isAgy || hasFlag(args, "--add-dir") {
+		seen := make(map[string]bool)
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "--add-dir" {
+				seen[strings.ToLower(filepath.Clean(args[i+1]))] = true
+			}
+		}
+		for _, dir := range req.ExtraDirs {
+			trimmed := strings.TrimSpace(dir)
+			if trimmed == "" {
+				continue
+			}
+			clean := filepath.Clean(trimmed)
+			if st, err := os.Stat(clean); err == nil && st.IsDir() {
+				key := strings.ToLower(clean)
+				if !seen[key] {
+					seen[key] = true
+					args = append(args, "--add-dir", clean)
+				}
+			}
+		}
+	}
+	return args
+}
+
 func expandArgs(req RunRequest) []string {
 	src := req.Agent.RunArgs
 	if len(src) == 0 {
@@ -353,6 +460,150 @@ func expandArgs(req RunRequest) []string {
 		out = append(out, rep.Replace(a))
 	}
 	return out
+}
+
+type agyStreamEnvelope struct {
+	Event          string         `json:"event"`
+	ConversationID string         `json:"conversation_id"`
+	StepUpdate     *agyStepUpdate `json:"step_update,omitempty"`
+	Result         *AgyResult     `json:"result,omitempty"`
+}
+
+type agyStepUpdate struct {
+	ConversationID string `json:"conversation_id"`
+	StepIndex      int    `json:"step_index"`
+	State          string `json:"state"`
+	StepType       string `json:"step_type"`
+	ToolName       string `json:"tool_name,omitempty"`
+	Name           string `json:"name,omitempty"`
+	Path           string `json:"path,omitempty"`
+	Command        string `json:"command,omitempty"`
+	Error          string `json:"error,omitempty"`
+}
+
+type streamCollector struct {
+	req           RunRequest
+	convID        string
+	finalResponse string
+	streamErr     string
+	durationSec   float64
+	lastKey       string
+}
+
+func (c *streamCollector) readLines(r io.Reader) string {
+	var buf strings.Builder
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+		c.handleLine(strings.TrimSpace(line))
+	}
+	return buf.String()
+}
+
+func (c *streamCollector) handleLine(line string) {
+	if !strings.HasPrefix(line, "{") {
+		return
+	}
+	var env agyStreamEnvelope
+	if json.Unmarshal([]byte(line), &env) != nil {
+		return
+	}
+	switch env.Event {
+	case "init":
+		if env.ConversationID != "" {
+			c.convID = env.ConversationID
+		}
+		c.emit(ProgressEvent{
+			StepType:       "init",
+			ConversationID: c.convID,
+			Detail:         "Agent session started",
+		})
+	case "step_update":
+		if env.StepUpdate == nil {
+			return
+		}
+		st := env.StepUpdate
+		if c.convID == "" && st.ConversationID != "" {
+			c.convID = st.ConversationID
+		}
+		tool := strings.TrimSpace(st.ToolName)
+		if tool == "" {
+			tool = strings.TrimSpace(st.Name)
+		}
+		detail := describeStep(st.StepType, tool, st.Path, st.Command, st.State)
+		if detail == "" {
+			return
+		}
+		key := fmt.Sprintf("%d:%s:%s:%s", st.StepIndex, st.StepType, tool, st.State)
+		if st.StepType == "agent_response" {
+			key = fmt.Sprintf("%d:agent_response:%s", st.StepIndex, st.State)
+		}
+		if key == c.lastKey {
+			return
+		}
+		c.lastKey = key
+		c.emit(ProgressEvent{
+			StepType:       st.StepType,
+			ToolName:       tool,
+			Detail:         detail,
+			ConversationID: c.convID,
+		})
+	case "result":
+		if env.Result == nil {
+			return
+		}
+		if env.Result.ConversationID != "" {
+			c.convID = env.Result.ConversationID
+		}
+		if env.Result.DurationSeconds > 0 {
+			c.durationSec = env.Result.DurationSeconds
+		}
+		if env.Result.Response != "" {
+			c.finalResponse = env.Result.Response
+		}
+		if strings.EqualFold(env.Result.Status, "ERROR") && strings.TrimSpace(env.Result.Error) != "" {
+			c.streamErr = strings.TrimSpace(env.Result.Error)
+		}
+	}
+}
+
+func (c *streamCollector) emit(ev ProgressEvent) {
+	if c.req.OnProgress != nil {
+		c.req.OnProgress(ev)
+	}
+}
+
+func describeStep(stepType, tool, path, command, state string) string {
+	lowerType := strings.ToLower(strings.TrimSpace(stepType))
+	lowerState := strings.ToLower(strings.TrimSpace(state))
+	if lowerType == "user_input" {
+		return "Loaded prompt & bundle context"
+	}
+	if lowerType == "thinking" && lowerState == "active" {
+		return "Analyzing hooks, retention & metadata..."
+	}
+	if lowerType == "agent_response" && lowerState == "active" {
+		return "Composing final meta.json..."
+	}
+	if tool != "" {
+		suffix := ""
+		if path != "" {
+			suffix = " (" + filepath.Base(path) + ")"
+		} else if command != "" {
+			suffix = " (" + truncate(command, 32) + ")"
+		}
+		if lowerState == "done" {
+			return "Completed tool: " + tool + suffix
+		}
+		return "Running tool: " + tool + suffix
+	}
+	if strings.Contains(lowerType, "tool") && lowerState == "active" {
+		return "Inspecting files & tools..."
+	}
+	return ""
 }
 
 func hasFlag(args []string, flag string) bool {

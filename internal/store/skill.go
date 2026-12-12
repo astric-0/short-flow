@@ -17,13 +17,38 @@ type LearningEntry struct {
 	Timestamp            string   `json:"timestamp"`
 	ShortID              string   `json:"shortId"`
 	AgentID              string   `json:"agentId,omitempty"`
+	PresetID             string   `json:"presetId,omitempty"`
 	AISuggestedTitles    []string `json:"aiSuggestedTitles,omitempty"`
 	FinalTitle           string   `json:"finalTitle"`
 	ChosenIndex          int      `json:"chosenIndex"`
 	ClientEdited         bool     `json:"clientEdited"`
+	ReasonTags           []string `json:"reasonTags,omitempty"`
 	RegenerationFeedback []string `json:"regenerationFeedback,omitempty"`
 	FinalTags            []string `json:"finalTags,omitempty"`
 	Action               string   `json:"action"` // "ready" | "edited" | "regenerate" | "uploaded"
+}
+
+// BrandProfile is the structured client Brand Brain compiled into channel-profile.md.
+type BrandProfile struct {
+	NicheAndAudience    string   `json:"nicheAndAudience"`
+	VoiceAndTone        string   `json:"voiceAndTone"`
+	TitleTargetChars    int      `json:"titleTargetChars"`
+	HookStyles          []string `json:"hookStyles"`
+	IncludeShortsTag    bool     `json:"includeShortsTag"`
+	DescriptionTemplate string   `json:"descriptionTemplate"`
+	BannedPhrases       []string `json:"bannedPhrases"`
+	WinningExamples     []string `json:"winningExamples"`
+	AvoidExamples       []string `json:"avoidExamples"`
+	AnalyticsNotes      string   `json:"analyticsNotes"`
+}
+
+// StylePreset describes a reusable packaging format/angle preset (e.g. Tutorial, Story).
+type StylePreset struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	HookStyles   []string `json:"hookStyles"`
+	Instructions string   `json:"instructions"`
 }
 
 // SkillStatus reports the state of ShortFlow's two-layer Skill files.
@@ -79,6 +104,13 @@ func (s *SkillStore) EnsureFiles() (SkillStatus, error) {
 		return SkillStatus{}, fmt.Errorf("stat learnings.jsonl: %w", err)
 	}
 
+	presetsPath := filepath.Join(s.baseDir, "presets.json")
+	if _, err := os.Stat(presetsPath); errors.Is(err, os.ErrNotExist) {
+		if rawPresets, mErr := json.MarshalIndent(DefaultStylePresets(), "", "  "); mErr == nil {
+			_ = WriteAtomic(presetsPath, append(rawPresets, '\n'))
+		}
+	}
+
 	return s.Status(), nil
 }
 
@@ -115,6 +147,270 @@ func (s *SkillStore) SaveChannelProfile(content string) error {
 		return err
 	}
 	return WriteAtomic(filepath.Join(s.baseDir, "channel-profile.md"), []byte(content))
+}
+
+// DefaultBrandProfile returns starter structured fields matching channel-profile.md.
+func DefaultBrandProfile() BrandProfile {
+	return BrandProfile{
+		VoiceAndTone:     "Crisp, direct, conversational (avoid cheesy clickbait unless backed by the clip).",
+		TitleTargetChars: 65,
+		HookStyles:       []string{"Curiosity Gap", "Direct Value", "Contrarian Hook"},
+		IncludeShortsTag: true,
+		BannedPhrases:    []string{},
+		WinningExamples:  []string{},
+		AvoidExamples:    []string{},
+	}
+}
+
+// DefaultStylePresets returns starter packaging format presets for ToBeUploaded Shorts.
+func DefaultStylePresets() []StylePreset {
+	return []StylePreset{
+		{
+			ID:           "default",
+			Name:         "Channel Default",
+			Description:  "Uses the Channel Brand Brain with no format override.",
+			HookStyles:   []string{"Curiosity Gap", "Direct Value", "Contrarian Hook"},
+			Instructions: "Follow channel-profile.md balanced across all three title angles.",
+		},
+		{
+			ID:           "tutorial",
+			Name:         "Tutorial / How-To",
+			Description:  "Searchable clarity, outcome-first phrasing, clear resource CTA.",
+			HookStyles:   []string{"Direct How-To", "Outcome-First", "Mistake-to-Fix"},
+			Instructions: "Lead with the concrete skill/fix shown in the video. Include searchable keywords early and keep description actionable.",
+		},
+		{
+			ID:           "story",
+			Name:         "Story / Narrative",
+			Description:  "Tension-driven hooks without spoiling the final payoff.",
+			HookStyles:   []string{"Curiosity Gap", "Turning Point", "Open Loop"},
+			Instructions: "Set up the central tension or surprise from the clip in the title without giving away the punchline. Ask viewers a story reaction question in the pinned comment.",
+		},
+		{
+			ID:           "hot-take",
+			Name:         "Hot Take / Opinion",
+			Description:  "Contrarian perspective built to spark thoughtful comments.",
+			HookStyles:   []string{"Contrarian", "Myth-Buster", "Direct Challenge"},
+			Instructions: "Frame the core claim boldly while staying truthful to the clip. Make the pinned comment a direct Agree/Disagree prompt.",
+		},
+		{
+			ID:           "ambient",
+			Name:         "Visual / Ambient / Showcase",
+			Description:  "Minimal, sensory, utility/timer framing without hype.",
+			HookStyles:   []string{"Sensory Hook", "Challenge / Timer", "Minimalist"},
+			Instructions: "Avoid hype and clickbait. Highlight the visual atmosphere, exact duration/use-case, and sensory calm.",
+		},
+	}
+}
+
+// ReadBrandProfile returns the structured BrandProfile (seeding brand-brain.json on first read).
+func (s *SkillStore) ReadBrandProfile() (BrandProfile, error) {
+	if _, err := s.EnsureFiles(); err != nil {
+		return DefaultBrandProfile(), err
+	}
+	path := filepath.Join(s.baseDir, "brand-brain.json")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		def := DefaultBrandProfile()
+		if encoded, mErr := json.MarshalIndent(def, "", "  "); mErr == nil {
+			_ = WriteAtomic(path, append(encoded, '\n'))
+		}
+		return def, nil
+	}
+	if err != nil {
+		return DefaultBrandProfile(), err
+	}
+	var loaded BrandProfile
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		return DefaultBrandProfile(), fmt.Errorf("parse brand-brain.json: %w", err)
+	}
+	return normalizeBrandProfile(loaded), nil
+}
+
+// SaveBrandProfile saves brand-brain.json and compiles (or applies rawOverride to) channel-profile.md.
+func (s *SkillStore) SaveBrandProfile(profile BrandProfile, rawOverride string) (BrandProfile, string, error) {
+	if err := os.MkdirAll(s.baseDir, 0o755); err != nil {
+		return BrandProfile{}, "", err
+	}
+	norm := normalizeBrandProfile(profile)
+	encoded, err := json.MarshalIndent(norm, "", "  ")
+	if err != nil {
+		return BrandProfile{}, "", err
+	}
+	if err := WriteAtomic(filepath.Join(s.baseDir, "brand-brain.json"), append(encoded, '\n')); err != nil {
+		return BrandProfile{}, "", err
+	}
+	md := strings.TrimSpace(rawOverride)
+	if md == "" {
+		md = CompileBrandMarkdown(norm)
+	} else {
+		md += "\n"
+	}
+	if err := WriteAtomic(filepath.Join(s.baseDir, "channel-profile.md"), []byte(md)); err != nil {
+		return BrandProfile{}, "", err
+	}
+	return norm, md, nil
+}
+
+// CompileBrandMarkdown renders a structured BrandProfile into crisp channel-profile.md guidance.
+func CompileBrandMarkdown(p BrandProfile) string {
+	p = normalizeBrandProfile(p)
+	var b strings.Builder
+	b.WriteString("# Channel Profile (Client-Owned)\n\n")
+	b.WriteString("> ShortFlow preserves this file across all app & Skill updates.\n\n")
+	b.WriteString("## Channel Identity\n")
+	if strings.TrimSpace(p.NicheAndAudience) != "" {
+		b.WriteString("- **Niche & Target Audience:** " + strings.TrimSpace(p.NicheAndAudience) + "\n")
+	}
+	if strings.TrimSpace(p.VoiceAndTone) != "" {
+		b.WriteString("- **Voice & Tone:** " + strings.TrimSpace(p.VoiceAndTone) + "\n")
+	}
+	b.WriteString("\n## Packaging Preferences\n")
+	b.WriteString(fmt.Sprintf("- **Title length target:** Under %d characters (hard YouTube limit: 100).\n", p.TitleTargetChars))
+	if p.IncludeShortsTag {
+		b.WriteString("- **Include `#Shorts` in description:** Yes\n")
+	} else {
+		b.WriteString("- **Include `#Shorts` in description:** No\n")
+	}
+	if len(p.HookStyles) > 0 {
+		b.WriteString("- **Preferred Hook Slots Across 3 Options:** " + strings.Join(p.HookStyles, ", ") + "\n")
+	}
+	if strings.TrimSpace(p.DescriptionTemplate) != "" {
+		b.WriteString("\n### Description Boilerplate / CTA\n")
+		b.WriteString(strings.TrimSpace(p.DescriptionTemplate) + "\n")
+	}
+	if len(p.BannedPhrases) > 0 {
+		b.WriteString("\n### Words, Clichés & Formatting to Avoid\n")
+		for _, bad := range p.BannedPhrases {
+			b.WriteString("- " + bad + "\n")
+		}
+	}
+	if len(p.WinningExamples) > 0 {
+		b.WriteString("\n### Winning Reference Titles / Examples (Emulate This Feel)\n")
+		for _, ex := range p.WinningExamples {
+			b.WriteString("- " + ex + "\n")
+		}
+	}
+	if len(p.AvoidExamples) > 0 {
+		b.WriteString("\n### Titles / Framing to Avoid\n")
+		for _, av := range p.AvoidExamples {
+			b.WriteString("- " + av + "\n")
+		}
+	}
+	if strings.TrimSpace(p.AnalyticsNotes) != "" {
+		b.WriteString("\n## YouTube Analytics & Audience Notes\n")
+		b.WriteString(strings.TrimSpace(p.AnalyticsNotes) + "\n")
+	}
+	return b.String()
+}
+
+// ReadStylePresets loads presets.json or seeds starter presets if absent.
+func (s *SkillStore) ReadStylePresets() ([]StylePreset, error) {
+	if _, err := s.EnsureFiles(); err != nil {
+		return DefaultStylePresets(), err
+	}
+	path := filepath.Join(s.baseDir, "presets.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return DefaultStylePresets(), err
+	}
+	var list []StylePreset
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return DefaultStylePresets(), fmt.Errorf("parse presets.json: %w", err)
+	}
+	return normalizeStylePresets(list), nil
+}
+
+// SaveStylePresets validates and persists presets.json atomically.
+func (s *SkillStore) SaveStylePresets(list []StylePreset) ([]StylePreset, error) {
+	if err := os.MkdirAll(s.baseDir, 0o755); err != nil {
+		return nil, err
+	}
+	norm := normalizeStylePresets(list)
+	raw, err := json.MarshalIndent(norm, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := WriteAtomic(filepath.Join(s.baseDir, "presets.json"), append(raw, '\n')); err != nil {
+		return nil, err
+	}
+	return norm, nil
+}
+
+// FindStylePreset locates a preset by ID, falling back to false if missing.
+func (s *SkillStore) FindStylePreset(id string) (StylePreset, bool) {
+	list, err := s.ReadStylePresets()
+	if err != nil {
+		return StylePreset{}, false
+	}
+	for _, p := range list {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return StylePreset{}, false
+}
+
+func normalizeBrandProfile(p BrandProfile) BrandProfile {
+	if p.TitleTargetChars < 30 {
+		p.TitleTargetChars = 65
+	} else if p.TitleTargetChars > 100 {
+		p.TitleTargetChars = 100
+	}
+	p.HookStyles = cleanStringSlice(p.HookStyles)
+	p.BannedPhrases = cleanStringSlice(p.BannedPhrases)
+	p.WinningExamples = cleanStringSlice(p.WinningExamples)
+	p.AvoidExamples = cleanStringSlice(p.AvoidExamples)
+	return p
+}
+
+func normalizeStylePresets(in []StylePreset) []StylePreset {
+	out := make([]StylePreset, 0, len(in))
+	seen := make(map[string]bool)
+	for i, p := range in {
+		name := strings.TrimSpace(p.Name)
+		id := strings.TrimSpace(p.ID)
+		if id == "" && name != "" {
+			id = strings.ToLower(strings.ReplaceAll(name, " ", "-"))
+		}
+		if id == "" {
+			id = fmt.Sprintf("preset-%d", i+1)
+		}
+		if name == "" {
+			name = id
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		p.ID = id
+		p.Name = name
+		p.Description = strings.TrimSpace(p.Description)
+		p.Instructions = strings.TrimSpace(p.Instructions)
+		p.HookStyles = cleanStringSlice(p.HookStyles)
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		return DefaultStylePresets()
+	}
+	return out
+}
+
+func cleanStringSlice(in []string) []string {
+	out := []string{}
+	seen := make(map[string]bool)
+	for _, s := range in {
+		t := strings.TrimSpace(s)
+		if t == "" {
+			continue
+		}
+		k := strings.ToLower(t)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // AppendLearning appends a single JSON line into the client-owned learnings.jsonl.

@@ -19,15 +19,18 @@ func TestSettingsStoreDefaultsClampingAndPersistence(t *testing.T) {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
 
+	extra1 := filepath.Join(base, "extra-guides")
 	got.Theme = "invalid-theme"
 	got.MaxCacheGB = 999
 	got.InitialEditor = "editor-maya"
+	got.AgentEffort = "LOW"
+	got.ExtraContextDirs = []string{extra1, extra1}
 	got.CacheDir = filepath.Join(base, "hijack")
 	saved, err := st.Save(got)
 	if err != nil {
 		t.Fatalf("Save failed: %v", err)
 	}
-	if saved.Theme != "dark" || saved.MaxCacheGB != 200 || saved.InitialEditor != "editor-maya" {
+	if saved.Theme != "dark" || saved.MaxCacheGB != 200 || saved.InitialEditor != "editor-maya" || saved.AgentEffort != "low" || len(saved.ExtraContextDirs) != 1 {
 		t.Fatalf("unexpected clamped save: %+v", saved)
 	}
 	// Save must preserve existing CacheDir unless SetCacheDir is called.
@@ -144,13 +147,50 @@ func TestSkillStoreUpdatesCoreButPreservesClientFiles(t *testing.T) {
 	if err := ss.AppendLearning(LearningEntry{
 		Timestamp:  "2026-12-13T00:00:00Z",
 		ShortID:    "hook-1",
+		PresetID:   "tutorial",
 		FinalTitle: "Stop Skipping This",
+		ReasonTags: []string{"Spot on"},
 		Action:     "ready",
 	}); err != nil {
 		t.Fatalf("AppendLearning failed: %v", err)
 	}
 	recent, err := ss.ReadRecentLearnings(5)
-	if err != nil || len(recent) != 2 || recent[1].FinalTitle != "Stop Skipping This" {
+	if err != nil || len(recent) != 2 || recent[1].FinalTitle != "Stop Skipping This" || len(recent[1].ReasonTags) != 1 {
 		t.Fatalf("ReadRecentLearnings failed: %v (%+v)", err, recent)
+	}
+
+	// BrandProfile & StylePresets persist cleanly and compile channel-profile.md.
+	bp, compiledMD, err := ss.SaveBrandProfile(BrandProfile{
+		NicheAndAudience:    "Go developers learning desktop architecture",
+		VoiceAndTone:        "Sharp, senior engineer",
+		TitleTargetChars:    60,
+		HookStyles:          []string{"Mistake-to-Fix"},
+		IncludeShortsTag:    false,
+		DescriptionTemplate: "Full walkthrough on GitHub.",
+		BannedPhrases:       []string{"INSANE", "Mind-blown"},
+		WinningExamples:     []string{"Why Go handles 10k sockets easily"},
+		AvoidExamples:       []string{"YOU WON'T BELIEVE THIS GO TRICK!!"},
+		AnalyticsNotes:      "Titles under 55 chars convert 20% higher.",
+	}, "")
+	if err != nil || bp.TitleTargetChars != 60 || !strings.Contains(compiledMD, "Winning Reference Titles") {
+		t.Fatalf("SaveBrandProfile failed: %v (%s)", err, compiledMD)
+	}
+	loadedBP, err := ss.ReadBrandProfile()
+	if err != nil || loadedBP.NicheAndAudience != bp.NicheAndAudience || len(loadedBP.BannedPhrases) != 2 {
+		t.Fatalf("ReadBrandProfile mismatch: %v (%+v)", err, loadedBP)
+	}
+
+	presets, err := ss.SaveStylePresets([]StylePreset{
+		{ID: "clip", Name: "Podcast Clip", Description: "Tension quotes", Instructions: "Name speaker."},
+	})
+	if err != nil || len(presets) != 1 || presets[0].ID != "clip" {
+		t.Fatalf("SaveStylePresets failed: %v (%+v)", err, presets)
+	}
+	if _, err := ss.InstallCoreToAgentDir(); err != nil {
+		t.Fatalf("re-install skill failed: %v", err)
+	}
+	presetsAfter, err := ss.ReadStylePresets()
+	if err != nil || len(presetsAfter) != 1 || presetsAfter[0].ID != "clip" {
+		t.Fatalf("expected custom presets preserved across skill refresh: %v (%+v)", err, presetsAfter)
 	}
 }

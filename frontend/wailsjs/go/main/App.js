@@ -106,12 +106,20 @@ export function PickCacheDir() {
   return window['go']['main']['App']['PickCacheDir']();
 }
 
+export function PickExtraContextDir() {
+  return window['go']['main']['App']['PickExtraContextDir']();
+}
+
 export function PickLocalFilesForUpload() {
   return window['go']['main']['App']['PickLocalFilesForUpload']();
 }
 
 export function PrepareAgentPrompt(arg1, arg2) {
   return window['go']['main']['App']['PrepareAgentPrompt'](arg1, arg2);
+}
+
+export function ReadBrandBrain() {
+  return window['go']['main']['App']['ReadBrandBrain']();
 }
 
 export function ReadChannelProfile() {
@@ -134,8 +142,12 @@ export function RequestChanges(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RequestChanges'](arg1, arg2, arg3, arg4);
 }
 
-export function RunAgentPackaging(arg1, arg2) {
-  return window['go']['main']['App']['RunAgentPackaging'](arg1, arg2);
+export function RunAgentPackaging(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['RunAgentPackaging'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SaveBrandProfile(arg1, arg2) {
+  return window['go']['main']['App']['SaveBrandProfile'](arg1, arg2);
 }
 
 export function SaveChannelProfile(arg1) {
@@ -146,8 +158,16 @@ export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
 }
 
-export function SaveShortMetadata(arg1, arg2, arg3) {
-  return window['go']['main']['App']['SaveShortMetadata'](arg1, arg2, arg3);
+export function SaveShortBrief(arg1, arg2) {
+  return window['go']['main']['App']['SaveShortBrief'](arg1, arg2);
+}
+
+export function SaveShortMetadata(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SaveShortMetadata'](arg1, arg2, arg3, arg4);
+}
+
+export function SaveStylePresets(arg1) {
+  return window['go']['main']['App']['SaveStylePresets'](arg1);
 }
 
 export function SelectDriveRoot(arg1, arg2) {

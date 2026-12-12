@@ -25,6 +25,7 @@ interface SettingsModalProps {
   onOpenLogsDir: () => Promise<void>;
   onInstallSkill: () => Promise<void>;
   onSaveProfile: (content: string) => Promise<void>;
+  onOpenBrandBrain: () => void;
 }
 
 export function SettingsModal({
@@ -43,6 +44,7 @@ export function SettingsModal({
   onOpenLogsDir,
   onInstallSkill,
   onSaveProfile,
+  onOpenBrandBrain,
 }: SettingsModalProps) {
   const [draft, setDraft] = useState<Settings>(settings);
   const [profile, setProfile] = useState<string>(initialProfileText);
@@ -206,38 +208,76 @@ export function SettingsModal({
               </div>
             </div>
 
-            <select
-              value={draft.activeAgentId}
-              onChange={(e) => setDraft({ ...draft, activeAgentId: e.target.value })}
-              className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
-              style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-            >
-              {agents.map((ag) => (
-                <option key={ag.id} value={ag.id}>
-                  {ag.name} — {ag.available ? 'Available' : 'Missing on PATH'}
-                </option>
-              ))}
-            </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                  Active Agent
+                </label>
+                <select
+                  value={draft.activeAgentId}
+                  onChange={(e) => setDraft({ ...draft, activeAgentId: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                >
+                  {agents.map((ag) => (
+                    <option key={ag.id} value={ag.id}>
+                      {ag.name} — {ag.available ? 'Available' : 'Missing on PATH'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                  Reasoning Effort (<code>--effort</code>, speed vs depth)
+                </label>
+                <select
+                  value={draft.agentEffort || ''}
+                  onChange={(e) => setDraft({ ...draft, agentEffort: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded-lg border outline-none"
+                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                >
+                  <option value="">Agent Default (Auto)</option>
+                  <option value="low">Low (Fastest turns)</option>
+                  <option value="medium">Medium (Balanced)</option>
+                  <option value="high">High (Deep analysis)</option>
+                  <option value="xhigh">X-High (Maximum depth)</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           {/* Client-Owned Channel Profile + Core Skill Install */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <label className="font-medium">Client Channel Profile (`channel-profile.md`)</label>
                 <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                   Preserved across all app &amp; Skill updates ({skill.learningsCount} logged learnings)
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onInstallSkill}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border hover:opacity-85"
-                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-              >
-                <Sparkles size={11} style={{ color: 'var(--accent)' }} />
-                {skill.agentSkillInstalled ? 'Refresh Core SKILL.md' : 'Install Core SKILL.md'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenBrandBrain();
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg border hover:opacity-85"
+                  style={{ borderColor: 'var(--accent)', background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  Open Brand Brain Builder
+                </button>
+                <button
+                  type="button"
+                  onClick={onInstallSkill}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg border hover:opacity-85"
+                  style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                >
+                  <Sparkles size={11} style={{ color: 'var(--accent)' }} />
+                  {skill.agentSkillInstalled ? 'Refresh Core SKILL.md' : 'Install Core SKILL.md'}
+                </button>
+              </div>
             </div>
 
             <textarea

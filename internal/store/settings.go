@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -18,7 +19,9 @@ type Settings struct {
 	CacheDir            string            `json:"cacheDir"`
 	MaxCacheGB          int               `json:"maxCacheGb"`
 	ActiveAgentID       string            `json:"activeAgentId"`
+	AgentEffort         string            `json:"agentEffort"`
 	AgentModels         map[string]string `json:"agentModels"`
+	ExtraContextDirs    []string          `json:"extraContextDirs"`
 	AutoCheckUpdates    bool              `json:"autoCheckUpdates"`
 	SidebarCollapsed    bool              `json:"sidebarCollapsed"`
 }
@@ -32,7 +35,9 @@ func DefaultSettings(baseDir string) Settings {
 		CacheDir:            filepath.Join(baseDir, "cache"),
 		MaxCacheGB:          10,
 		ActiveAgentID:       "agy",
+		AgentEffort:         "",
 		AgentModels:         map[string]string{},
+		ExtraContextDirs:    []string{},
 		AutoCheckUpdates:    true,
 	}
 }
@@ -77,6 +82,7 @@ func (s *SettingsStore) Get() Settings {
 	defer s.mu.Unlock()
 	out := s.settings
 	out.AgentModels = copyMap(s.settings.AgentModels)
+	out.ExtraContextDirs = append([]string{}, s.settings.ExtraContextDirs...)
 	return out
 }
 
@@ -91,6 +97,7 @@ func (s *SettingsStore) Save(next Settings) (Settings, error) {
 	}
 	out := s.settings
 	out.AgentModels = copyMap(s.settings.AgentModels)
+	out.ExtraContextDirs = append([]string{}, s.settings.ExtraContextDirs...)
 	return out, nil
 }
 
@@ -108,6 +115,7 @@ func (s *SettingsStore) SetCacheDir(dir string) (Settings, error) {
 	}
 	out := s.settings
 	out.AgentModels = copyMap(s.settings.AgentModels)
+	out.ExtraContextDirs = append([]string{}, s.settings.ExtraContextDirs...)
 	return out, nil
 }
 
@@ -145,12 +153,37 @@ func normalizeSettings(in Settings, baseDir string) Settings {
 	if in.ActiveAgentID == "" {
 		in.ActiveAgentID = def.ActiveAgentID
 	}
+	switch strings.ToLower(strings.TrimSpace(in.AgentEffort)) {
+	case "low", "medium", "high", "xhigh":
+		in.AgentEffort = strings.ToLower(strings.TrimSpace(in.AgentEffort))
+	default:
+		in.AgentEffort = ""
+	}
 	if in.AgentModels == nil {
 		in.AgentModels = map[string]string{}
 	} else {
 		in.AgentModels = copyMap(in.AgentModels)
 	}
+	in.ExtraContextDirs = cleanUniqueDirs(in.ExtraContextDirs)
 	return in
+}
+
+func cleanUniqueDirs(dirs []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		trimmed := strings.TrimSpace(d)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		key := strings.ToLower(clean)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, clean)
+		}
+	}
+	return out
 }
 
 func copyMap(m map[string]string) map[string]string {

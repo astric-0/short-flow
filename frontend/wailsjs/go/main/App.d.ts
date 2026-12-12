@@ -59,9 +59,13 @@ export function OpenSkillDir():Promise<void>;
 
 export function PickCacheDir():Promise<store.Settings>;
 
+export function PickExtraContextDir():Promise<store.Settings>;
+
 export function PickLocalFilesForUpload():Promise<Array<main.LocalFileInfo>>;
 
 export function PrepareAgentPrompt(arg1:string,arg2:string):Promise<pipeline.AgentPromptInfo>;
+
+export function ReadBrandBrain():Promise<main.BrandBrainState>;
 
 export function ReadChannelProfile():Promise<string>;
 
@@ -73,13 +77,19 @@ export function RenameVideoFile(arg1:string,arg2:string,arg3:number,arg4:string)
 
 export function RequestChanges(arg1:string,arg2:number,arg3:string,arg4:Array<pipeline.FeedbackNote>):Promise<pipeline.FeedbackResult>;
 
-export function RunAgentPackaging(arg1:string,arg2:string):Promise<pipeline.Snapshot>;
+export function RunAgentPackaging(arg1:string,arg2:string,arg3:pipeline.AIBrief,arg4:string,arg5:boolean):Promise<pipeline.Snapshot>;
+
+export function SaveBrandProfile(arg1:store.BrandProfile,arg2:string):Promise<main.BrandBrainState>;
 
 export function SaveChannelProfile(arg1:string):Promise<void>;
 
 export function SaveSettings(arg1:store.Settings):Promise<store.Settings>;
 
-export function SaveShortMetadata(arg1:string,arg2:ai.MetaData,arg3:boolean):Promise<pipeline.Snapshot>;
+export function SaveShortBrief(arg1:string,arg2:pipeline.AIBrief):Promise<pipeline.Snapshot>;
+
+export function SaveShortMetadata(arg1:string,arg2:ai.MetaData,arg3:boolean,arg4:Array<string>):Promise<pipeline.Snapshot>;
+
+export function SaveStylePresets(arg1:Array<store.StylePreset>):Promise<main.BrandBrainState>;
 
 export function SelectDriveRoot(arg1:string,arg2:string):Promise<main.BootstrapState>;
 

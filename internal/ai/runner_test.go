@@ -28,6 +28,12 @@ func TestHelperAgentProcess(t *testing.T) {
 	case "agy_stdout":
 		fmt.Println("warning: startup notice")
 		fmt.Println(`{"conversation_id":"conv-1","status":"success","response":"Here is your metadata:\n` + "```json" + `\n{\"titles\":[\"Stdout Win 1\",\"Stdout Win 2\"],\"description\":\"From stdout\",\"tags\":[\"yt\",\"shorts\"],\"pinnedComment\":\"Drop thoughts\",\"analyticsRationale\":\"Matched top hook.\"}\n` + "```" + `"}`)
+	case "agy_stream":
+		fmt.Println(`{"event":"init","conversation_id":"conv-stream-42","init":{"cwd":"."}}`)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"conv-stream-42","step_index":0,"state":"DONE","step_type":"user_input"}}`)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"conv-stream-42","step_index":1,"state":"ACTIVE","step_type":"tool_call","tool_name":"view_file","path":"demo.mp4"}}`)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"conv-stream-42","step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"..."}}`)
+		fmt.Println(`{"event":"result","result":{"conversation_id":"conv-stream-42","status":"SUCCESS","response":"{\"titles\":[\"Stream Title 1\",\"Stream Title 2\"],\"description\":\"Stream desc\",\"tags\":[\"shorts\"],\"pinnedComment\":\"Hi\",\"analyticsRationale\":\"Stream rationale\"}","duration_seconds":1.25}}`)
 	case "sleep":
 		time.Sleep(10 * time.Second)
 	}
@@ -68,7 +74,7 @@ func TestCLIRunnerFileOutputStdoutFallbackAndCancel(t *testing.T) {
 	}
 
 	// 1. Agent writes meta.json directly to disk.
-	meta1, err := runner.Run(context.Background(), RunRequest{
+	res1, err := runner.Run(context.Background(), RunRequest{
 		Agent:      ag,
 		BundleDir:  bundle,
 		OutputPath: outPath,
@@ -83,13 +89,13 @@ func TestCLIRunnerFileOutputStdoutFallbackAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("write_file run failed: %v", err)
 	}
-	if meta1.Title != "Title B" || meta1.SelectedTitleIndex != 1 {
-		t.Fatalf("unexpected meta1: %+v", meta1)
+	if res1.Meta.Title != "Title B" || res1.Meta.SelectedTitleIndex != 1 {
+		t.Fatalf("unexpected res1: %+v", res1)
 	}
 
 	// 2. Agent prints AgyResult JSON to stdout without writing disk.
 	outPath2 := filepath.Join(t.TempDir(), "meta.json")
-	meta2, err := runner.Run(context.Background(), RunRequest{
+	res2, err := runner.Run(context.Background(), RunRequest{
 		Agent:      ag,
 		BundleDir:  filepath.Dir(outPath2),
 		OutputPath: outPath2,
@@ -103,11 +109,52 @@ func TestCLIRunnerFileOutputStdoutFallbackAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("agy_stdout run failed: %v", err)
 	}
-	if meta2.Title != "Stdout Win 1" || len(meta2.Tags) != 2 {
-		t.Fatalf("unexpected meta2: %+v", meta2)
+	if res2.Meta.Title != "Stdout Win 1" || len(res2.Meta.Tags) != 2 || res2.ConversationID != "conv-1" {
+		t.Fatalf("unexpected res2: %+v", res2)
 	}
 	if raw, rErr := os.ReadFile(outPath2); rErr != nil || !strings.Contains(string(raw), "Stdout Win 1") {
 		t.Fatalf("expected runner to persist meta.json from stdout fallback: %v (%s)", rErr, string(raw))
+	}
+
+	// 2b. Agent streams NDJSON events via stream-json and emits progress updates + conversation ID.
+	outPathStream := filepath.Join(t.TempDir(), "meta.json")
+	var steps []ProgressEvent
+	streamAg := ag
+	streamAg.OutputFormat = "agy-stream"
+	resStream, err := runner.Run(context.Background(), RunRequest{
+		Agent:      streamAg,
+		BundleDir:  filepath.Dir(outPathStream),
+		OutputPath: outPathStream,
+		ShortID:    "hook-stream",
+		Prompt:     "package video",
+		OnProgress: func(ev ProgressEvent) { steps = append(steps, ev) },
+		ExtraEnv: []string{
+			"SHORTFLOW_AI_HELPER=1",
+			"SHORTFLOW_HELPER_MODE=agy_stream",
+		},
+	})
+	if err != nil {
+		t.Fatalf("agy_stream run failed: %v", err)
+	}
+	if resStream.ConversationID != "conv-stream-42" || resStream.Meta.Title != "Stream Title 1" || len(steps) < 3 {
+		t.Fatalf("unexpected stream result=%+v steps=%+v", resStream, steps)
+	}
+
+	// Verify buildCLIArgs injects --effort, --conversation, and valid ExtraDirs cleanly.
+	extraDir := t.TempDir()
+	built := buildCLIArgs(RunRequest{
+		Agent:          store.DefaultAgents()[0],
+		BundleDir:      bundle,
+		SkillDir:       bundle,
+		ExtraDirs:      []string{extraDir},
+		Effort:         "low",
+		ConversationID: "conv-stream-42",
+	})
+	joinedArgs := strings.Join(built, " ")
+	for _, want := range []string{"--effort low", "--conversation conv-stream-42", "--add-dir " + extraDir} {
+		if !strings.Contains(joinedArgs, want) {
+			t.Fatalf("expected %q in built args %q", want, joinedArgs)
+		}
 	}
 
 	// 3. Context cancellation terminates subprocess cleanly.

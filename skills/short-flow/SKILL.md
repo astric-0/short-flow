@@ -1,12 +1,12 @@
-<!-- short-flow-skill-version: 1 -->
+<!-- short-flow-skill-version: 2 -->
 ---
 name: short-flow
 description: >-
   Packages an approved YouTube Short for ShortFlow: reads the cached local
-  .mp4 video natively, reviews the client's channel profile and historical edit
-  learnings, inspects live YouTube Analytics if available, and writes
-  structured metadata (3 title options, description, tags, pinned comment, and
-  analytics rationale) to meta.json.
+  .mp4 video natively, honors any pre-run creative brief, format preset, and
+  extra context folders, reviews the client's channel profile and historical
+  edit learnings (including reason tags), inspects live YouTube Analytics if
+  available, and writes structured metadata to meta.json.
 ---
 
 # ShortFlow Packaging Skill (`short-flow`)
@@ -17,21 +17,25 @@ You are invoked by **ShortFlow** (or manually in a local agent session) to gener
 
 1. `context.json` — Contains:
    - `videoPath`: Local path to `<YYYY-MM-DD>_<short-slug>.mp4`
-   - `shortId`: Short slug
-   - `editor`: Editor identifier
+   - `shortId` & optional `displayName`, `editor`
+   - `brief`: Optional per-Short creative brief (`presetId`, `angleNotes`, `scriptNotes`, `styleChips`)
+   - `preset`: Resolved format preset instructions selected by the client
    - `feedbackRounds`: Revision feedback notes resolved during editing
-   - `regenerationFeedback`: Any feedback from the client requesting a fresh AI pass
-   - `channelProfilePath`: Path to the client-owned `channel-profile.md`
-   - `learningsPath`: Path to the append-only `learnings.jsonl` history
+   - `regenerationFeedback`: Any feedback from the client requesting a fresh/refined AI pass
+   - `channelProfilePath`: Path to the client-owned `channel-profile.md` (Brand Brain rules + reference examples)
+   - `learningsPath`: Path to append-only `learnings.jsonl` history (including `reasonTags` explaining *why* titles were chosen or rejected)
+   - `extraContextDirs`: Optional extra folders configured by the client (brand guides, scripts, local analytics notes)
    - `outputPath`: Exact path where `meta.json` must be written
 2. The cached `.mp4` video file at `videoPath`.
 
 ## Procedure
 
-1. **Inspect the Video Natively:** Read `videoPath` directly with your file/video reading tool (`read_file`) to observe visual pacing, on-screen captions, spoken hook, and core payoff.
-2. **Load Channel Context & Compounding Learnings:**
-   - Read `channelProfilePath` (`channel-profile.md`) for tone, target audience, CTA rules, and banned phrases.
-   - Read recent entries in `learningsPath` (`learnings.jsonl`) to see which AI titles the client picked, edited, or rejected on previous Shorts.
+1. **Inspect the Video Natively:** Read `videoPath` directly with your file/video reading tool (`read_file`) to observe visual pacing, on-screen captions, spoken hook, and core payoff. (If resuming an already-watched conversation cleanly, apply requested refinements without drifting from the actual video.)
+2. **Honor Per-Short Brief, Preset & Brand Brain:**
+   - Prioritize `brief` (`angleNotes`, `scriptNotes`, `styleChips`) and `preset.instructions` when present — they capture what this exact clip is about.
+   - Read `channelProfilePath` (`channel-profile.md`) for niche, voice, banned phrases, winning/avoid examples, and CTA template.
+   - Review recent `learningsPath` (`learnings.jsonl`) entries — pay special attention to `reasonTags` (`Too clickbaity`, `Wrong angle`, `Spot on`, etc.) and `regenerationFeedback`.
+   - When `extraContextDirs` is non-empty, check relevant files there if needed for series/brand context.
 3. **Consult Live YouTube Analytics (when available):**
    - If your environment has YouTube Analytics tools/MCP configured, query recent Shorts performance (views, average view percentage, swipe-away/retention patterns, top vs. underperforming titles on related topics).
    - Compare what title patterns actually drove clicks and retention on *this* channel rather than guessing generic viral tropes.

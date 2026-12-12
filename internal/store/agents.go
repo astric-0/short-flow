@@ -46,9 +46,9 @@ func DefaultAgents() []AgentConfig {
 			Command:       "agy",
 			Args:          []string{"acp"},
 			RunCommand:    "agy",
-			RunArgs:       []string{"--output-format", "json", "--mode", "auto", "--add-dir", "{bundle_dir}", "--add-dir", "{skill_dir}"},
+			RunArgs:       []string{"--output-format", "stream-json", "--mode", "auto", "--add-dir", "{bundle_dir}", "--add-dir", "{skill_dir}"},
 			PromptVia:     "stdin",
-			OutputFormat:  "agy-json",
+			OutputFormat:  "agy-stream",
 			ModelsCommand: "agy",
 			ModelsArgs:    []string{"models"},
 		},
@@ -147,6 +147,16 @@ func (s *AgentStore) Reload() error {
 			}
 			if parsed[i].OutputFormat == "" && def.OutputFormat != "" {
 				parsed[i].OutputFormat = def.OutputFormat
+				backfilled = true
+			}
+			// Smoothly upgrade SHOW-4 default agy batch config to live stream-json.
+			if parsed[i].ID == "agy" && parsed[i].OutputFormat == "agy-json" {
+				parsed[i].OutputFormat = "agy-stream"
+				for j := 0; j+1 < len(parsed[i].RunArgs); j++ {
+					if parsed[i].RunArgs[j] == "--output-format" && parsed[i].RunArgs[j+1] == "json" {
+						parsed[i].RunArgs[j+1] = "stream-json"
+					}
+				}
 				backfilled = true
 			}
 		}

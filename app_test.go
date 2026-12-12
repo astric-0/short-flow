@@ -181,18 +181,24 @@ func (f *fakeAppDrive) CopyFile(ctx context.Context, fileID, toParentID, newName
 
 type fakeAgentRunner struct{}
 
-func (f *fakeAgentRunner) Run(ctx context.Context, req ai.RunRequest) (ai.MetaData, error) {
-	return ai.MetaData{
-		SchemaVersion:      1,
-		ShortID:            req.ShortID,
-		SelectedTitleIndex: 0,
-		Titles:             []string{"App Hook 1", "App Hook 2", "App Hook 3"},
-		Title:              "App Hook 1",
-		Description:        "App desc #Shorts",
-		Tags:               []string{"shorts", "demo"},
-		PinnedComment:      "Thoughts?",
-		AnalyticsRationale: "Matched analytics.",
-		AgentID:            req.Agent.ID,
+func (f *fakeAgentRunner) Run(ctx context.Context, req ai.RunRequest) (ai.RunResult, error) {
+	if req.OnProgress != nil {
+		req.OnProgress(ai.ProgressEvent{StepType: "init", ConversationID: "app-conv-1", Detail: "Agent session started"})
+	}
+	return ai.RunResult{
+		ConversationID: "app-conv-1",
+		Meta: ai.MetaData{
+			SchemaVersion:      1,
+			ShortID:            req.ShortID,
+			SelectedTitleIndex: 0,
+			Titles:             []string{"App Hook 1", "App Hook 2", "App Hook 3"},
+			Title:              "App Hook 1",
+			Description:        "App desc #Shorts",
+			Tags:               []string{"shorts", "demo"},
+			PinnedComment:      "Thoughts?",
+			AnalyticsRationale: "Matched analytics.",
+			AgentID:            req.Agent.ID,
+		},
 	}, nil
 }
 
@@ -281,15 +287,32 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 		t.Fatalf("ApproveDraft failed: %v (%+v)", err, snap)
 	}
 
-	// SHOW-4: Run agent packaging -> edit/mark ready -> mark uploaded.
-	snap, err = app.RunAgentPackaging("hook-demo", "")
-	if err != nil || snap.ToBeUploaded[0].AIStatus != pipeline.AIDone || snap.ToBeUploaded[0].Meta == nil {
+	// Phase 1 BrandBrain, Brief, Resume, ReasonTags, ExtraDirs, and MarkUploaded.
+	bbState, err := app.SaveBrandProfile(store.BrandProfile{
+		NicheAndAudience: "Creators optimizing Short retention",
+		TitleTargetChars: 60,
+		IncludeShortsTag: true,
+	}, "")
+	if err != nil || bbState.Profile.NicheAndAudience == "" || len(bbState.Presets) == 0 {
+		t.Fatalf("SaveBrandProfile failed: %v (%+v)", err, bbState)
+	}
+	pickedSettings, err := app.PickExtraContextDir()
+	if err != nil || len(pickedSettings.ExtraContextDirs) != 1 {
+		t.Fatalf("PickExtraContextDir failed: %v (%+v)", err, pickedSettings)
+	}
+
+	snap, err = app.RunAgentPackaging("hook-demo", "", &pipeline.AIBrief{
+		PresetID:   "tutorial",
+		AngleNotes: "Focus on the pause cut",
+		StyleChips: []string{"Outcome-First"},
+	}, "low", false)
+	if err != nil || snap.ToBeUploaded[0].AIStatus != pipeline.AIDone || snap.ToBeUploaded[0].Meta == nil || snap.ToBeUploaded[0].LastConversationID != "app-conv-1" {
 		t.Fatalf("RunAgentPackaging failed: %v (%+v)", err, snap.ToBeUploaded)
 	}
 	edited := *snap.ToBeUploaded[0].Meta
 	edited.SelectedTitleIndex = 1
 	edited.Title = edited.Titles[1]
-	snap, err = app.SaveShortMetadata("hook-demo", edited, true)
+	snap, err = app.SaveShortMetadata("hook-demo", edited, true, []string{"Spot on"})
 	if err != nil || snap.ToBeUploaded[0].AIStatus != pipeline.AIReady {
 		t.Fatalf("SaveShortMetadata failed: %v (%+v)", err, snap.ToBeUploaded)
 	}

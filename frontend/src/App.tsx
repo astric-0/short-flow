@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, onWailsEvent } from './api';
+import { BrandBrainModal } from './components/BrandBrainModal';
 import { DraftsView } from './components/DraftsView';
 import { OnboardingView } from './components/OnboardingView';
 import { SettingsModal } from './components/SettingsModal';
@@ -9,13 +10,18 @@ import { TitleBar } from './components/TitleBar';
 import { ToBeUploadedView } from './components/ToBeUploadedView';
 import { UploadModal } from './components/UploadModal';
 import type {
+  AgentActivityEvent,
+  AIBrief,
   BootstrapState,
+  BrandBrainState,
+  BrandProfile,
   FeedbackNote,
   MetaData,
   NavSection,
   PipelineSnapshot,
   Settings,
   SkillStatus,
+  StylePreset,
   TaskItem,
   ThemeMode,
 } from './types';
@@ -48,8 +54,10 @@ export function App() {
   const [section, setSection] = useState<NavSection>('setup');
   const [selectedShortId, setSelectedShortId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [brandBrainOpen, setBrandBrainOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [profileText, setProfileText] = useState('');
+  const [activityByShort, setActivityByShort] = useState<Record<string, AgentActivityEvent[]>>({});
   const [loadError, setLoadError] = useState('');
   const [syncing, setSyncing] = useState(false);
 
@@ -84,10 +92,26 @@ export function App() {
     const unsubSkill = onWailsEvent<SkillStatus>('shortflow:skill', (skill) => {
       setBoot((prev) => (prev ? { ...prev, skill } : prev));
     });
+    const unsubBrand = onWailsEvent<BrandBrainState>('shortflow:brandbrain', (brandBrain) => {
+      setProfileText(brandBrain.rawMarkdown || '');
+      setBoot((prev) =>
+        prev ? { ...prev, brandBrain, skill: brandBrain.skill ?? prev.skill } : prev
+      );
+    });
+    const unsubActivity = onWailsEvent<AgentActivityEvent>('shortflow:agent-activity', (ev) => {
+      if (!ev?.shortId) return;
+      setActivityByShort((prev) => {
+        const list = prev[ev.shortId] ?? [];
+        const next = [...list, ev].slice(-40);
+        return { ...prev, [ev.shortId]: next };
+      });
+    });
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
       if (typeof unsubSkill === 'function') unsubSkill();
+      if (typeof unsubBrand === 'function') unsubBrand();
+      if (typeof unsubActivity === 'function') unsubActivity();
     };
   }, [refreshBootstrap]);
 
@@ -285,8 +309,26 @@ export function App() {
     setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
   };
 
-  const handleRunAgent = async (shortId: string, regenNote: string) => {
-    const pipeline = await api.runAgentPackaging(shortId, regenNote);
+  const handleSaveBrief = async (shortId: string, brief: AIBrief) => {
+    const pipeline = await api.saveShortBrief(shortId, brief);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+  };
+
+  const handleRunAgent = async (
+    shortId: string,
+    regenNote: string,
+    brief: AIBrief,
+    effortOverride: string,
+    forceFresh: boolean
+  ) => {
+    setActivityByShort((prev) => ({ ...prev, [shortId]: [] }));
+    const pipeline = await api.runAgentPackaging(
+      shortId,
+      regenNote,
+      brief,
+      effortOverride,
+      forceFresh
+    );
     setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
   };
 
@@ -300,9 +342,35 @@ export function App() {
     setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
   };
 
-  const handleSaveMeta = async (shortId: string, meta: MetaData, markReady: boolean) => {
-    const pipeline = await api.saveShortMetadata(shortId, meta, markReady);
+  const handleSaveMeta = async (
+    shortId: string,
+    meta: MetaData,
+    markReady: boolean,
+    reasonTags: string[]
+  ) => {
+    const pipeline = await api.saveShortMetadata(shortId, meta, markReady, reasonTags);
     setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+  };
+
+  const handleSaveBrandProfile = async (profile: BrandProfile, rawOverride: string) => {
+    const brandBrain = await api.saveBrandProfile(profile, rawOverride);
+    setProfileText(brandBrain.rawMarkdown || '');
+    setBoot((prev) => (prev ? { ...prev, brandBrain, skill: brandBrain.skill } : prev));
+  };
+
+  const handleSaveStylePresets = async (presets: StylePreset[]) => {
+    const brandBrain = await api.saveStylePresets(presets);
+    setBoot((prev) => (prev ? { ...prev, brandBrain, skill: brandBrain.skill } : prev));
+  };
+
+  const handlePickExtraContextDir = async () => {
+    const saved = await api.pickExtraContextDir();
+    setBoot((prev) => (prev ? { ...prev, settings: saved } : prev));
+  };
+
+  const handleRemoveExtraContextDir = async (dir: string) => {
+    const nextDirs = (boot.settings.extraContextDirs ?? []).filter((d) => d !== dir);
+    await handleSaveSettings({ ...boot.settings, extraContextDirs: nextDirs });
   };
 
   const handleMarkUploaded = async (shortId: string, youtubeUrl: string) => {
@@ -367,6 +435,7 @@ export function App() {
           onToggleCollapse={handleToggleSidebar}
           activeSection={section}
           onSelectSection={setSection}
+          onOpenBrandBrain={() => setBrandBrainOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           oauth={boot.oauth}
           skill={boot.skill}
@@ -423,10 +492,14 @@ export function App() {
               items={boot.pipeline.toBeUploaded}
               tasks={boot.tasks}
               activeAgent={activeAgent}
+              presets={boot.brandBrain?.presets ?? []}
+              defaultEffort={boot.settings.agentEffort || ''}
+              activityLog={activityByShort[selectedShortId] ?? []}
               selectedShortId={selectedShortId}
               onSelectShortId={setSelectedShortId}
               onSyncDrive={handleSyncDrive}
               onEnsurePlayable={handleEnsurePlayable}
+              onSaveBrief={handleSaveBrief}
               onRunAgent={handleRunAgent}
               onCopyPrompt={handleCopyPrompt}
               onDetectMeta={handleDetectMeta}
@@ -434,6 +507,7 @@ export function App() {
               onSaveMeta={handleSaveMeta}
               onMarkUploaded={handleMarkUploaded}
               onRenameShortAndFile={handleRenameShortAndFile}
+              onOpenBrandBrain={() => setBrandBrainOpen(true)}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
             />
@@ -486,7 +560,24 @@ export function App() {
         onOpenLogsDir={() => api.openLogsDir()}
         onInstallSkill={handleInstallSkill}
         onSaveProfile={handleSaveProfile}
+        onOpenBrandBrain={() => setBrandBrainOpen(true)}
       />
+
+      {boot.brandBrain && (
+        <BrandBrainModal
+          open={brandBrainOpen}
+          brandBrain={boot.brandBrain}
+          extraContextDirs={boot.settings.extraContextDirs ?? []}
+          onClose={() => setBrandBrainOpen(false)}
+          onSaveProfile={handleSaveBrandProfile}
+          onSaveRawMarkdown={handleSaveProfile}
+          onSavePresets={handleSaveStylePresets}
+          onPickExtraContextDir={handlePickExtraContextDir}
+          onRemoveExtraContextDir={handleRemoveExtraContextDir}
+          onInstallSkill={handleInstallSkill}
+          onOpenSkillDir={() => api.openSkillDir()}
+        />
+      )}
     </div>
   );
 }

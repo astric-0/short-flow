@@ -18,7 +18,9 @@ export interface Settings {
   cacheDir: string;
   maxCacheGb: number;
   activeAgentId: string;
+  agentEffort?: string;
   agentModels: Record<string, string>;
+  extraContextDirs?: string[];
   autoCheckUpdates: boolean;
   sidebarCollapsed: boolean;
 }
@@ -144,6 +146,66 @@ export interface AgentPromptInfo {
   cliHint: string;
 }
 
+export interface AIBrief {
+  presetId?: string;
+  angleNotes?: string;
+  scriptNotes?: string;
+  styleChips: string[];
+}
+
+export interface BrandProfile {
+  nicheAndAudience: string;
+  voiceAndTone: string;
+  titleTargetChars: number;
+  hookStyles: string[];
+  includeShortsTag: boolean;
+  descriptionTemplate: string;
+  bannedPhrases: string[];
+  winningExamples: string[];
+  avoidExamples: string[];
+  analyticsNotes: string;
+}
+
+export interface StylePreset {
+  id: string;
+  name: string;
+  description: string;
+  hookStyles: string[];
+  instructions: string;
+}
+
+export interface LearningEntry {
+  timestamp: string;
+  shortId: string;
+  agentId?: string;
+  presetId?: string;
+  aiSuggestedTitles?: string[];
+  finalTitle: string;
+  chosenIndex: number;
+  clientEdited: boolean;
+  reasonTags?: string[];
+  regenerationFeedback?: string[];
+  finalTags?: string[];
+  action: string;
+}
+
+export interface BrandBrainState {
+  profile: BrandProfile;
+  rawMarkdown: string;
+  presets: StylePreset[];
+  learnings: LearningEntry[];
+  skill: SkillStatus;
+}
+
+export interface AgentActivityEvent {
+  shortId: string;
+  stepType: string;
+  toolName?: string;
+  detail: string;
+  conversationId?: string;
+  timestamp: string;
+}
+
 export interface ShortState {
   schemaVersion: number;
   shortId: string;
@@ -157,6 +219,8 @@ export interface ShortState {
   feedbackRounds: FeedbackRound[];
   singleShortConfirmed?: boolean;
   hasDistinctGroups?: boolean;
+  aiBrief?: AIBrief;
+  lastConversationId?: string;
   meta?: MetaData;
   aiError?: string;
   driveFolderId?: string;
@@ -212,6 +276,7 @@ export interface BootstrapState {
   agentsFilePath: string;
   oauth: OAuthStatus;
   skill: SkillStatus;
+  brandBrain: BrandBrainState;
   tasks: TaskItem[];
   pipeline: PipelineSnapshot;
   cacheBytes: number;

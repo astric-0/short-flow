@@ -17,6 +17,16 @@ import (
 	"time"
 )
 
+// RunAgentOptions configures one packaging or refinement pass on a ToBeUploaded Short.
+type RunAgentOptions struct {
+	Effort           string
+	ExtraContextDirs []string
+	Brief            *AIBrief
+	RegenerationNote string
+	ForceFresh       bool
+	OnActivity       func(ai.ProgressEvent)
+}
+
 type bundleContext struct {
 	SchemaVersion        int                   `json:"schemaVersion"`
 	ShortID              string                `json:"shortId"`
@@ -26,14 +36,37 @@ type bundleContext struct {
 	OutputPath           string                `json:"outputPath"`
 	ChannelProfilePath   string                `json:"channelProfilePath,omitempty"`
 	LearningsPath        string                `json:"learningsPath,omitempty"`
+	ExtraContextDirs     []string              `json:"extraContextDirs,omitempty"`
+	Brief                *AIBrief              `json:"brief,omitempty"`
+	Preset               *store.StylePreset    `json:"preset,omitempty"`
 	FeedbackRounds       []FeedbackRound       `json:"feedbackRounds"`
 	RegenerationFeedback []string              `json:"regenerationFeedback"`
 	PreviousMeta         *ai.MetaData          `json:"previousMeta,omitempty"`
 	RecentLearnings      []store.LearningEntry `json:"recentLearnings"`
 }
 
+// SaveShortBrief stores the per-Short creative brief in state.json (and Drive) prior to or between AI runs.
+func (s *Service) SaveShortBrief(ctx context.Context, cli drive.Client, shortID string, brief AIBrief) (Snapshot, error) {
+	norm := normalizeAIBrief(brief)
+	snap := s.updateToBeUploadedState(shortID, func(st *ShortState) {
+		b := norm
+		st.AIBrief = &b
+		st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
+	})
+	st, err := s.getToBeUploadedShort(shortID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if cli != nil && st.DriveFolderID != "" {
+		if err := s.writeStateToDrive(ctx, cli, st.DriveFolderID, st); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	return snap, nil
+}
+
 // PrepareAgentPrompt caches the promoted Short locally if needed, writes context.json, and builds a prompt.
-func (s *Service) PrepareAgentPrompt(ctx context.Context, cli drive.Client, shortID, regenerationNote string) (AgentPromptInfo, error) {
+func (s *Service) PrepareAgentPrompt(ctx context.Context, cli drive.Client, shortID, regenerationNote string, extraDirs []string) (AgentPromptInfo, error) {
 	st, err := s.getToBeUploadedShort(shortID)
 	if err != nil {
 		return AgentPromptInfo{}, err
@@ -42,48 +75,15 @@ func (s *Service) PrepareAgentPrompt(ctx context.Context, cli drive.Client, shor
 	if err != nil {
 		return AgentPromptInfo{}, err
 	}
-
-	bundleDir := filepath.Dir(play.LocalPath)
-	contextPath := filepath.Join(bundleDir, "context.json")
-	outputPath := filepath.Join(bundleDir, "meta.json")
-
-	regenHistory := collectRegenHistory(st.Meta, regenerationNote)
-
-	var profilePath, learningsPath, profileText string
-	var recentLearnings []store.LearningEntry
-	if s.skillStore != nil {
-		skillSt := s.skillStore.Status()
-		profilePath = skillSt.ChannelProfilePath
-		learningsPath = skillSt.LearningsPath
-		profileText, _ = s.skillStore.ReadChannelProfile()
-		recentLearnings, _ = s.skillStore.ReadRecentLearnings(15)
-	}
-	if recentLearnings == nil {
-		recentLearnings = []store.LearningEntry{}
-	}
-
-	ctxPayload := bundleContext{
-		SchemaVersion:        1,
-		ShortID:              st.ShortID,
-		DisplayName:          st.DisplayName,
-		Editor:               st.Editor,
-		VideoPath:            play.LocalPath,
-		OutputPath:           outputPath,
-		ChannelProfilePath:   profilePath,
-		LearningsPath:        learningsPath,
-		FeedbackRounds:       st.FeedbackRounds,
-		RegenerationFeedback: regenHistory,
-		PreviousMeta:         st.Meta,
-		RecentLearnings:      recentLearnings,
-	}
-	rawCtx, err := json.MarshalIndent(ctxPayload, "", "  ")
+	ctxPayload, _, contextPath, outputPath, err := s.buildAndWriteBundleContext(st, play.LocalPath, regenerationNote, extraDirs)
 	if err != nil {
 		return AgentPromptInfo{}, err
 	}
-	if err := store.WriteAtomic(contextPath, append(rawCtx, '\n')); err != nil {
-		return AgentPromptInfo{}, err
+	profileText := ""
+	if s.skillStore != nil {
+		profileText, _ = s.skillStore.ReadChannelProfile()
 	}
-
+	bundleDir := filepath.Dir(play.LocalPath)
 	prompt := buildPackagingPrompt(ctxPayload, profileText)
 	cliHint := fmt.Sprintf(`agy --add-dir "%s" -p "Follow the short-flow skill on %s and write meta.json"`, bundleDir, contextPath)
 	return AgentPromptInfo{
@@ -97,12 +97,65 @@ func (s *Service) PrepareAgentPrompt(ctx context.Context, cli drive.Client, shor
 	}, nil
 }
 
+func (s *Service) buildAndWriteBundleContext(st ShortState, localVideoPath, regenerationNote string, extraDirs []string) (bundleContext, string, string, string, error) {
+	bundleDir := filepath.Dir(localVideoPath)
+	contextPath := filepath.Join(bundleDir, "context.json")
+	outputPath := filepath.Join(bundleDir, "meta.json")
+	regenHistory := collectRegenHistory(st.Meta, regenerationNote)
+
+	var profilePath, learningsPath string
+	var recentLearnings []store.LearningEntry
+	var resolvedPreset *store.StylePreset
+	if s.skillStore != nil {
+		skillSt := s.skillStore.Status()
+		profilePath = skillSt.ChannelProfilePath
+		learningsPath = skillSt.LearningsPath
+		recentLearnings, _ = s.skillStore.ReadRecentLearnings(15)
+		if st.AIBrief != nil && strings.TrimSpace(st.AIBrief.PresetID) != "" {
+			if p, ok := s.skillStore.FindStylePreset(st.AIBrief.PresetID); ok {
+				cp := p
+				resolvedPreset = &cp
+			}
+		}
+	}
+	if recentLearnings == nil {
+		recentLearnings = []store.LearningEntry{}
+	}
+
+	ctxPayload := bundleContext{
+		SchemaVersion:        1,
+		ShortID:              st.ShortID,
+		DisplayName:          st.DisplayName,
+		Editor:               st.Editor,
+		VideoPath:            localVideoPath,
+		OutputPath:           outputPath,
+		ChannelProfilePath:   profilePath,
+		LearningsPath:        learningsPath,
+		ExtraContextDirs:     extraDirs,
+		Brief:                st.AIBrief,
+		Preset:               resolvedPreset,
+		FeedbackRounds:       st.FeedbackRounds,
+		RegenerationFeedback: regenHistory,
+		PreviousMeta:         st.Meta,
+		RecentLearnings:      recentLearnings,
+	}
+	rawCtx, err := json.MarshalIndent(ctxPayload, "", "  ")
+	if err != nil {
+		return bundleContext{}, "", "", "", err
+	}
+	if err := store.WriteAtomic(contextPath, append(rawCtx, '\n')); err != nil {
+		return bundleContext{}, "", "", "", err
+	}
+	return ctxPayload, bundleDir, contextPath, outputPath, nil
+}
+
 // RunAgentPackaging executes the configured local agent on a ToBeUploaded Short, validates meta.json, and syncs to Drive.
 func (s *Service) RunAgentPackaging(
 	ctx context.Context,
 	cli drive.Client,
 	ag store.AgentConfig,
-	model, shortID, regenerationNote string,
+	model, shortID string,
+	opts RunAgentOptions,
 ) (Snapshot, error) {
 	if cli == nil {
 		return Snapshot{}, errors.New("Google Drive client is not connected")
@@ -115,22 +168,33 @@ func (s *Service) RunAgentPackaging(
 		return Snapshot{}, errors.New("agent runner is not configured")
 	}
 
+	if opts.Brief != nil {
+		if _, err := s.SaveShortBrief(ctx, cli, shortID, *opts.Brief); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	prevState, err := s.getToBeUploadedShort(shortID)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	info, err := s.PrepareAgentPrompt(ctx, cli, shortID, regenerationNote)
+	play, err := s.EnsureVideoPlayable(ctx, cli, "to_be_uploaded", shortID, prevState.LatestVersion)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	ctxPayload, bundleDir, contextPath, outputPath, err := s.buildAndWriteBundleContext(prevState, play.LocalPath, opts.RegenerationNote, opts.ExtraContextDirs)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
 	skillDir := ""
+	profileText := ""
 	if skillStore != nil {
 		skillDir = filepath.Dir(skillStore.Status().CoreSkillPath)
+		profileText, _ = skillStore.ReadChannelProfile()
 	}
 
 	taskTitle := fmt.Sprintf("✦ %s packaging %s", ag.ID, shortID)
-	taskID, taskCtx := s.startTask(ctx, tasks.KindAgent, taskTitle, "Inspecting video & YT Analytics...", shortID, string(StageToBeUploaded), -1, true)
+	taskID, taskCtx := s.startTask(ctx, tasks.KindAgent, taskTitle, "Starting local agent session...", shortID, string(StageToBeUploaded), -1, true)
 
 	_ = s.updateToBeUploadedState(shortID, func(st *ShortState) {
 		st.AIStatus = AIRunning
@@ -138,23 +202,57 @@ func (s *Service) RunAgentPackaging(
 		st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
 	})
 
-	regenHistory := collectRegenHistory(prevState.Meta, regenerationNote)
-	meta, runErr := runner.Run(taskCtx, ai.RunRequest{
-		Agent:        ag,
-		Model:        model,
-		BundleDir:    info.BundleDir,
-		SkillDir:     skillDir,
-		VideoPath:    info.VideoPath,
-		ContextPath:  info.ContextPath,
-		OutputPath:   info.OutputPath,
-		ShortID:      shortID,
-		RegenHistory: regenHistory,
-		Prompt:       info.Prompt,
-	})
+	convID := ""
+	if !opts.ForceFresh && strings.TrimSpace(prevState.LastConversationID) != "" {
+		convID = strings.TrimSpace(prevState.LastConversationID)
+	}
+	regenHistory := collectRegenHistory(prevState.Meta, opts.RegenerationNote)
+	fullPrompt := buildPackagingPrompt(ctxPayload, profileText)
+	prompt := fullPrompt
+	if convID != "" {
+		prompt = buildRefinementPrompt(ctxPayload)
+	}
+
+	req := ai.RunRequest{
+		Agent:          ag,
+		Model:          model,
+		Effort:         opts.Effort,
+		ConversationID: convID,
+		BundleDir:      bundleDir,
+		SkillDir:       skillDir,
+		ExtraDirs:      opts.ExtraContextDirs,
+		VideoPath:      play.LocalPath,
+		ContextPath:    contextPath,
+		OutputPath:     outputPath,
+		ShortID:        shortID,
+		RegenHistory:   regenHistory,
+		Prompt:         prompt,
+		OnProgress: func(ev ai.ProgressEvent) {
+			if ev.Detail != "" {
+				s.updateTask(taskID, -1, ev.Detail)
+			}
+			if opts.OnActivity != nil {
+				opts.OnActivity(ev)
+			}
+		},
+	}
+
+	res, runErr := runner.Run(taskCtx, req)
+	// If resuming a prior conversation ID fails (e.g., pruned session), retry cleanly with a fresh pass.
+	if runErr != nil && req.ConversationID != "" && taskCtx.Err() == nil && ctx.Err() == nil {
+		s.updateTask(taskID, -1, "Prior session unavailable; starting fresh pass...")
+		if opts.OnActivity != nil {
+			opts.OnActivity(ai.ProgressEvent{StepType: "fallback", Detail: "Prior conversation expired; retrying with fresh analysis..."})
+		}
+		req.ConversationID = ""
+		req.Prompt = fullPrompt
+		res, runErr = runner.Run(taskCtx, req)
+	}
+
 	if runErr != nil {
 		s.failTask(taskID, runErr)
 		isCanceled := errors.Is(runErr, context.Canceled)
-		snap := s.updateToBeUploadedState(shortID, func(st *ShortState) {
+		s.updateToBeUploadedState(shortID, func(st *ShortState) {
 			if isCanceled {
 				if st.Meta != nil {
 					st.AIStatus = AIDone
@@ -171,22 +269,31 @@ func (s *Service) RunAgentPackaging(
 		if stAfter, gErr := s.getToBeUploadedShort(shortID); gErr == nil && stAfter.DriveFolderID != "" && !isCanceled {
 			_ = s.writeStateToDrive(context.Background(), cli, stAfter.DriveFolderID, stAfter)
 		}
-		_ = snap
 		return Snapshot{}, runErr
 	}
 
+	meta := res.Meta
 	meta.RegenerationFeedback = regenHistory
 	meta.ClientEdited = false
-	if err := s.persistAndSyncBundleMeta(ctx, cli, info.BundleDir, shortID, meta, AIDone); err != nil {
+	nextConvID := res.ConversationID
+	if nextConvID == "" && !opts.ForceFresh {
+		nextConvID = prevState.LastConversationID
+	}
+	if err := s.persistAndSyncBundleMeta(ctx, cli, bundleDir, shortID, meta, AIDone, nextConvID); err != nil {
 		s.failTask(taskID, err)
 		return Snapshot{}, err
 	}
 
-	if strings.TrimSpace(regenerationNote) != "" && skillStore != nil && prevState.Meta != nil {
+	if strings.TrimSpace(opts.RegenerationNote) != "" && skillStore != nil && prevState.Meta != nil {
+		presetID := ""
+		if prevState.AIBrief != nil {
+			presetID = prevState.AIBrief.PresetID
+		}
 		_ = skillStore.AppendLearning(store.LearningEntry{
 			Timestamp:            s.now().UTC().Format(time.RFC3339),
 			ShortID:              shortID,
 			AgentID:              ag.ID,
+			PresetID:             presetID,
 			AISuggestedTitles:    prevState.Meta.Titles,
 			FinalTitle:           meta.Title,
 			ChosenIndex:          meta.SelectedTitleIndex,
@@ -234,14 +341,14 @@ func (s *Service) ImportExternalBundleMeta(ctx context.Context, cli drive.Client
 	if err != nil {
 		return Snapshot{}, false, err
 	}
-	if err := s.persistAndSyncBundleMeta(ctx, cli, bundleDir, shortID, meta, AIDone); err != nil {
+	if err := s.persistAndSyncBundleMeta(ctx, cli, bundleDir, shortID, meta, AIDone, ""); err != nil {
 		return Snapshot{}, false, err
 	}
 	return s.Snapshot(), true, nil
 }
 
 // SaveShortMetadata saves client title choice/edits, updates Drive meta.json + metadata.txt, and logs learnings.
-func (s *Service) SaveShortMetadata(ctx context.Context, cli drive.Client, shortID string, updated ai.MetaData, markReady bool) (Snapshot, error) {
+func (s *Service) SaveShortMetadata(ctx context.Context, cli drive.Client, shortID string, updated ai.MetaData, markReady bool, reasonTags []string) (Snapshot, error) {
 	if cli == nil {
 		return Snapshot{}, errors.New("Google Drive client is not connected")
 	}
@@ -284,26 +391,33 @@ func (s *Service) SaveShortMetadata(ctx context.Context, cli drive.Client, short
 		nextAIStatus = AIDone
 	}
 
-	if err := s.persistAndSyncBundleMeta(ctx, cli, bundleDir, shortID, norm, nextAIStatus); err != nil {
+	if err := s.persistAndSyncBundleMeta(ctx, cli, bundleDir, shortID, norm, nextAIStatus, ""); err != nil {
 		return Snapshot{}, err
 	}
 
+	cleanedReasons := cleanStringSlice(reasonTags)
 	s.mu.Lock()
 	skillStore := s.skillStore
 	s.mu.Unlock()
-	if skillStore != nil && (markReady || edited) {
+	if skillStore != nil && (markReady || edited || len(cleanedReasons) > 0) {
 		action := "edited"
 		if markReady {
 			action = "ready"
+		}
+		presetID := ""
+		if prev.AIBrief != nil {
+			presetID = prev.AIBrief.PresetID
 		}
 		_ = skillStore.AppendLearning(store.LearningEntry{
 			Timestamp:            s.now().UTC().Format(time.RFC3339),
 			ShortID:              shortID,
 			AgentID:              norm.AgentID,
+			PresetID:             presetID,
 			AISuggestedTitles:    norm.Titles,
 			FinalTitle:           norm.Title,
 			ChosenIndex:          norm.SelectedTitleIndex,
 			ClientEdited:         norm.ClientEdited,
+			ReasonTags:           cleanedReasons,
 			RegenerationFeedback: norm.RegenerationFeedback,
 			FinalTags:            norm.Tags,
 			Action:               action,
@@ -363,10 +477,15 @@ func (s *Service) MarkAsUploaded(ctx context.Context, cli drive.Client, shortID,
 	}
 
 	if skillStore != nil && target.Meta != nil {
+		presetID := ""
+		if target.AIBrief != nil {
+			presetID = target.AIBrief.PresetID
+		}
 		_ = skillStore.AppendLearning(store.LearningEntry{
 			Timestamp:            nowStr,
 			ShortID:              shortID,
 			AgentID:              target.Meta.AgentID,
+			PresetID:             presetID,
 			AISuggestedTitles:    target.Meta.Titles,
 			FinalTitle:           target.Meta.Title,
 			ChosenIndex:          target.Meta.SelectedTitleIndex,
@@ -381,7 +500,7 @@ func (s *Service) MarkAsUploaded(ctx context.Context, cli drive.Client, shortID,
 	return s.SyncAll(ctx, cli, snap.Layout.RootID, snap.Layout.RootName, target.Editor)
 }
 
-func (s *Service) persistAndSyncBundleMeta(ctx context.Context, cli drive.Client, bundleDir, shortID string, meta ai.MetaData, aiStatus AIStatus) error {
+func (s *Service) persistAndSyncBundleMeta(ctx context.Context, cli drive.Client, bundleDir, shortID string, meta ai.MetaData, aiStatus AIStatus, conversationID string) error {
 	rawMeta, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return err
@@ -412,6 +531,9 @@ func (s *Service) persistAndSyncBundleMeta(ctx context.Context, cli drive.Client
 	st.AIStatus = aiStatus
 	st.AIError = ""
 	st.Meta = &meta
+	if conversationID != "" {
+		st.LastConversationID = conversationID
+	}
 	st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
 	if err := s.writeStateToDrive(ctx, cli, st.DriveFolderID, st); err != nil {
 		return err
@@ -421,6 +543,9 @@ func (s *Service) persistAndSyncBundleMeta(ctx context.Context, cli drive.Client
 		cur.AIStatus = aiStatus
 		cur.AIError = ""
 		cur.Meta = &meta
+		if conversationID != "" {
+			cur.LastConversationID = conversationID
+		}
 		cur.UpdatedAt = st.UpdatedAt
 	})
 	return nil
@@ -508,6 +633,10 @@ func buildPackagingPrompt(ctx bundleContext, channelProfile string) string {
 	b.WriteString(fmt.Sprintf("- Local Video File (inspect natively with read_file): `%s`\n", ctx.VideoPath))
 	b.WriteString(fmt.Sprintf("- Context JSON: `%s`\n", filepath.Join(filepath.Dir(ctx.OutputPath), "context.json")))
 	b.WriteString(fmt.Sprintf("- Target meta.json path: `%s`\n", ctx.OutputPath))
+	if len(ctx.ExtraContextDirs) > 0 {
+		b.WriteString(fmt.Sprintf("- Extra Client Context Dirs: `%s`\n", strings.Join(ctx.ExtraContextDirs, "`, `")))
+	}
+	writeBriefSections(&b, ctx)
 	if len(ctx.RegenerationFeedback) > 0 {
 		b.WriteString("\n## Client Regeneration Feedback (MUST ADDRESS)\n")
 		for _, fb := range ctx.RegenerationFeedback {
@@ -528,7 +657,77 @@ func buildPackagingPrompt(ctx bundleContext, channelProfile string) string {
 		}
 	}
 	b.WriteString("\n## Output Contract\n")
-	b.WriteString("1. Inspect the video file natively (`read_file`) and consult YouTube Analytics tools if available.\n")
+	b.WriteString("1. Inspect the video file natively (`read_file`), honor any creative brief & format preset above, and consult YouTube Analytics tools if available.\n")
 	b.WriteString("2. Write valid JSON matching the schema to `meta.json` at the target path AND also return that JSON object in your final response.\n")
 	return b.String()
+}
+
+func buildRefinementPrompt(ctx bundleContext) string {
+	var b strings.Builder
+	b.WriteString("You are refining YouTube Shorts packaging in our existing ShortFlow session.\n\n")
+	b.WriteString(fmt.Sprintf("- Short ID: `%s`\n", ctx.ShortID))
+	b.WriteString(fmt.Sprintf("- Updated Context JSON: `%s`\n", filepath.Join(filepath.Dir(ctx.OutputPath), "context.json")))
+	b.WriteString(fmt.Sprintf("- Target meta.json path (overwrite cleanly): `%s`\n", ctx.OutputPath))
+	writeBriefSections(&b, ctx)
+	if len(ctx.RegenerationFeedback) > 0 {
+		b.WriteString("\n## Requested Adjustments (MUST APPLY)\n")
+		for _, fb := range ctx.RegenerationFeedback {
+			b.WriteString(fmt.Sprintf("- %s\n", fb))
+		}
+	}
+	b.WriteString("\n## Output Contract\n")
+	b.WriteString("Apply the adjustments while staying truthful to the video already analyzed, write updated valid JSON to `meta.json` at the target path, and return the JSON object.\n")
+	return b.String()
+}
+
+func writeBriefSections(b *strings.Builder, ctx bundleContext) {
+	if ctx.Preset != nil && strings.TrimSpace(ctx.Preset.Instructions) != "" {
+		b.WriteString(fmt.Sprintf("\n## Format Preset: %s\n", ctx.Preset.Name))
+		if len(ctx.Preset.HookStyles) > 0 {
+			b.WriteString("- Preferred Hook Angles: " + strings.Join(ctx.Preset.HookStyles, ", ") + "\n")
+		}
+		b.WriteString("- Instructions: " + ctx.Preset.Instructions + "\n")
+	}
+	if ctx.Brief != nil {
+		hasBrief := strings.TrimSpace(ctx.Brief.AngleNotes) != "" ||
+			strings.TrimSpace(ctx.Brief.ScriptNotes) != "" ||
+			len(ctx.Brief.StyleChips) > 0
+		if hasBrief {
+			b.WriteString("\n## Per-Short Creative Brief (Client Steering — Prioritize This)\n")
+			if strings.TrimSpace(ctx.Brief.AngleNotes) != "" {
+				b.WriteString("- **Focus Angle / Hook Goal:** " + strings.TrimSpace(ctx.Brief.AngleNotes) + "\n")
+			}
+			if len(ctx.Brief.StyleChips) > 0 {
+				b.WriteString("- **Style Preferences:** " + strings.Join(ctx.Brief.StyleChips, ", ") + "\n")
+			}
+			if strings.TrimSpace(ctx.Brief.ScriptNotes) != "" {
+				b.WriteString("- **Script / Transcript / Sponsor / Notes:**\n" + strings.TrimSpace(ctx.Brief.ScriptNotes) + "\n")
+			}
+		}
+	}
+}
+
+func normalizeAIBrief(in AIBrief) AIBrief {
+	in.PresetID = strings.TrimSpace(in.PresetID)
+	in.AngleNotes = strings.TrimSpace(in.AngleNotes)
+	in.ScriptNotes = strings.TrimSpace(in.ScriptNotes)
+	in.StyleChips = cleanStringSlice(in.StyleChips)
+	return in
+}
+
+func cleanStringSlice(in []string) []string {
+	out := []string{}
+	seen := make(map[string]bool)
+	for _, s := range in {
+		t := strings.TrimSpace(s)
+		if t == "" {
+			continue
+		}
+		k := strings.ToLower(t)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }

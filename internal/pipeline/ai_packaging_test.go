@@ -15,10 +15,10 @@ import (
 )
 
 type stubAgentRunner struct {
-	fn func(ctx context.Context, req ai.RunRequest) (ai.MetaData, error)
+	fn func(ctx context.Context, req ai.RunRequest) (ai.RunResult, error)
 }
 
-func (s *stubAgentRunner) Run(ctx context.Context, req ai.RunRequest) (ai.MetaData, error) {
+func (s *stubAgentRunner) Run(ctx context.Context, req ai.RunRequest) (ai.RunResult, error) {
 	return s.fn(ctx, req)
 }
 
@@ -58,39 +58,68 @@ func TestShow4AIPackagingLearningsAndMarkUploaded(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var capturedReq ai.RunRequest
+	var capturedReqs []ai.RunRequest
 	runner := &stubAgentRunner{
-		fn: func(ctx context.Context, req ai.RunRequest) (ai.MetaData, error) {
-			capturedReq = req
-			return ai.MetaData{
-				SchemaVersion:      1,
-				ShortID:            req.ShortID,
-				SelectedTitleIndex: 0,
-				Titles: []string{
-					"Why Your Morning Routine Fails",
-					"Stop Doing This at 7 AM",
-					"Fix Your Morning in 30 Seconds",
+		fn: func(ctx context.Context, req ai.RunRequest) (ai.RunResult, error) {
+			capturedReqs = append(capturedReqs, req)
+			if req.OnProgress != nil {
+				req.OnProgress(ai.ProgressEvent{StepType: "thinking", Detail: "Inspecting 29s clip..."})
+			}
+			// Simulate stale conversation fallback on the 2nd invocation if requested.
+			if req.ConversationID == "conv-stale" {
+				return ai.RunResult{}, os.ErrNotExist
+			}
+			return ai.RunResult{
+				ConversationID: "conv-123",
+				Meta: ai.MetaData{
+					SchemaVersion:      1,
+					ShortID:            req.ShortID,
+					SelectedTitleIndex: 0,
+					Titles: []string{
+						"Why Your Morning Routine Fails",
+						"Stop Doing This at 7 AM",
+						"Fix Your Morning in 30 Seconds",
+					},
+					Title:              "Why Your Morning Routine Fails",
+					Description:        "Quick breakdown.\n\n#Shorts",
+					Tags:               []string{"morning", "habits", "shorts"},
+					PinnedComment:      "Which one will you try tomorrow?",
+					AnalyticsRationale: "Top channel Shorts favor curiosity-gap 'Why' framing.",
+					AgentID:            req.Agent.ID,
+					GeneratedAt:        "2026-12-13T00:10:00Z",
 				},
-				Title:              "Why Your Morning Routine Fails",
-				Description:        "Quick breakdown.\n\n#Shorts",
-				Tags:               []string{"morning", "habits", "shorts"},
-				PinnedComment:      "Which one will you try tomorrow?",
-				AnalyticsRationale: "Top channel Shorts favor curiosity-gap 'Why' framing.",
-				AgentID:            req.Agent.ID,
-				GeneratedAt:        "2026-12-13T00:10:00Z",
 			}, nil
 		},
 	}
 	svc.ConfigureAI(skillStore, runner, nil)
 
-	// 1. Run agent packaging -> ensures cache, writes context.json, uploads meta.json + metadata.txt to Drive.
+	// 1. Run agent packaging with AIBrief + ExtraDirs + Effort -> ensures cache, writes context.json, uploads meta.json + metadata.txt.
+	extraDir := t.TempDir()
+	var activityCount int
 	ag := store.DefaultAgents()[0]
-	snap, err := svc.RunAgentPackaging(ctx, md, ag, "", "morning-hook", "")
+	snap, err := svc.RunAgentPackaging(ctx, md, ag, "", "morning-hook", RunAgentOptions{
+		Effort:           "low",
+		ExtraContextDirs: []string{extraDir},
+		Brief: &AIBrief{
+			PresetID:    "tutorial",
+			AngleNotes:  "Focus on the 7 AM coffee timing mistake",
+			ScriptNotes: "Mention circadian rhythm",
+			StyleChips:  []string{"Outcome-First"},
+		},
+		OnActivity: func(ev ai.ProgressEvent) { activityCount++ },
+	})
 	if err != nil {
 		t.Fatalf("RunAgentPackaging failed: %v", err)
 	}
 	if len(snap.ToBeUploaded) != 1 || snap.ToBeUploaded[0].AIStatus != AIDone || snap.ToBeUploaded[0].Meta == nil {
 		t.Fatalf("unexpected ToBeUploaded after RunAgentPackaging: %+v", snap.ToBeUploaded)
+	}
+	if snap.ToBeUploaded[0].LastConversationID != "conv-123" || snap.ToBeUploaded[0].AIBrief == nil || activityCount == 0 {
+		t.Fatalf("expected LastConversationID, AIBrief, and activity events: %+v (%d)", snap.ToBeUploaded[0], activityCount)
+	}
+	capturedReq := capturedReqs[0]
+	if capturedReq.Effort != "low" || len(capturedReq.ExtraDirs) != 1 || !strings.Contains(capturedReq.Prompt, "7 AM coffee timing mistake") {
+		t.Fatalf("expected brief/effort/extraDirs forwarded: %+v", capturedReq)
 	}
 	if _, err := os.Stat(capturedReq.ContextPath); err != nil {
 		t.Fatalf("expected context.json written at %s: %v", capturedReq.ContextPath, err)
@@ -111,12 +140,12 @@ func TestShow4AIPackagingLearningsAndMarkUploaded(t *testing.T) {
 		t.Fatalf("expected meta.json and metadata.txt on Drive, got %+v", tbuChildren)
 	}
 
-	// 2. Client picks alternate title #2, edits description, and marks Ready -> logs learning entry.
+	// 2. Client picks alternate title #2, edits description, tags reason "Too clickbaity", and marks Ready -> logs learning entry.
 	editedMeta := *snap.ToBeUploaded[0].Meta
 	editedMeta.SelectedTitleIndex = 1
 	editedMeta.Title = editedMeta.Titles[1]
 	editedMeta.Description = "Updated CTA\n\n#Shorts"
-	snap, err = svc.SaveShortMetadata(ctx, md, "morning-hook", editedMeta, true)
+	snap, err = svc.SaveShortMetadata(ctx, md, "morning-hook", editedMeta, true, []string{"Too clickbaity"})
 	if err != nil {
 		t.Fatalf("SaveShortMetadata failed: %v", err)
 	}
@@ -124,10 +153,15 @@ func TestShow4AIPackagingLearningsAndMarkUploaded(t *testing.T) {
 		t.Fatalf("expected AIReady + ClientEdited=true, got %+v", snap.ToBeUploaded[0])
 	}
 
-	// 3. Re-run with regeneration feedback -> appends regeneration feedback + logs "regenerate" learning.
-	snap, err = svc.RunAgentPackaging(ctx, md, ag, "", "morning-hook", "Make titles shorter and punchier")
+	// 3. Re-run with regeneration feedback -> reuses LastConversationID ("conv-123") + appends feedback.
+	snap, err = svc.RunAgentPackaging(ctx, md, ag, "", "morning-hook", RunAgentOptions{
+		RegenerationNote: "Make titles shorter and punchier",
+	})
 	if err != nil {
 		t.Fatalf("Regenerate RunAgentPackaging failed: %v", err)
+	}
+	if capturedReqs[1].ConversationID != "conv-123" || !strings.Contains(capturedReqs[1].Prompt, "Make titles shorter and punchier") {
+		t.Fatalf("expected second run to reuse ConversationID with refinement prompt: %+v", capturedReqs[1])
 	}
 	if len(snap.ToBeUploaded[0].Meta.RegenerationFeedback) != 1 {
 		t.Fatalf("expected regeneration feedback preserved: %+v", snap.ToBeUploaded[0].Meta)
@@ -147,8 +181,8 @@ func TestShow4AIPackagingLearningsAndMarkUploaded(t *testing.T) {
 	}
 
 	learnings, err := skillStore.ReadRecentLearnings(10)
-	if err != nil || len(learnings) < 3 {
-		t.Fatalf("expected >= 3 learning entries (ready, regenerate, uploaded), got %d (%v)", len(learnings), err)
+	if err != nil || len(learnings) < 3 || len(learnings[0].ReasonTags) != 1 {
+		t.Fatalf("expected >= 3 learning entries with ReasonTags, got %+v (%v)", learnings, err)
 	}
 
 	// 5. Verify external manual meta.json import works cleanly too.
@@ -160,7 +194,7 @@ func TestShow4AIPackagingLearningsAndMarkUploaded(t *testing.T) {
 	if _, err := svc.ApproveDraft(ctx, md, "manual-pack", 1); err != nil {
 		t.Fatal(err)
 	}
-	promptInfo, err := svc.PrepareAgentPrompt(ctx, md, "manual-pack", "")
+	promptInfo, err := svc.PrepareAgentPrompt(ctx, md, "manual-pack", "", nil)
 	if err != nil || !strings.Contains(promptInfo.Prompt, "manual-pack") {
 		t.Fatalf("PrepareAgentPrompt failed: %v", err)
 	}

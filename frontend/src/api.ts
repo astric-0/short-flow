@@ -1,7 +1,10 @@
 import type {
   AgentPromptInfo,
   AgentStatus,
+  AIBrief,
   BootstrapState,
+  BrandBrainState,
+  BrandProfile,
   DriveItem,
   FeedbackNote,
   FeedbackResult,
@@ -12,6 +15,7 @@ import type {
   PlaybackResult,
   Settings,
   SkillStatus,
+  StylePreset,
   TaskItem,
 } from './types';
 
@@ -33,6 +37,7 @@ export const api = {
   setSidebarCollapsed: (collapsed: boolean): Promise<Settings> =>
     getApp().SetSidebarCollapsed(collapsed),
   pickCacheDir: (): Promise<Settings> => getApp().PickCacheDir(),
+  pickExtraContextDir: (): Promise<Settings> => getApp().PickExtraContextDir(),
   importClientSecretDialog: (): Promise<OAuthStatus> => getApp().ImportClientSecretDialog(),
   importClientSecretJSON: (raw: string): Promise<OAuthStatus> =>
     getApp().ImportClientSecretJSON(raw),
@@ -103,17 +108,27 @@ export const api = {
     getApp().SplitBatchFolderByName(sourceShortId),
   confirmSingleShort: (shortId: string): Promise<PipelineSnapshot> =>
     getApp().ConfirmSingleShort(shortId),
+  saveShortBrief: (shortId: string, brief: AIBrief): Promise<PipelineSnapshot> =>
+    getApp().SaveShortBrief(shortId, brief),
   prepareAgentPrompt: (shortId: string, regenerationNote: string): Promise<AgentPromptInfo> =>
     getApp().PrepareAgentPrompt(shortId, regenerationNote),
-  runAgentPackaging: (shortId: string, regenerationNote: string): Promise<PipelineSnapshot> =>
-    getApp().RunAgentPackaging(shortId, regenerationNote),
+  runAgentPackaging: (
+    shortId: string,
+    regenerationNote: string,
+    brief: AIBrief | null,
+    effortOverride: string,
+    forceFresh: boolean
+  ): Promise<PipelineSnapshot> =>
+    getApp().RunAgentPackaging(shortId, regenerationNote, brief, effortOverride, forceFresh),
   detectExternalMeta: (shortId: string): Promise<PipelineSnapshot> =>
     getApp().DetectExternalMeta(shortId),
   saveShortMetadata: (
     shortId: string,
     meta: MetaData,
-    markReady: boolean
-  ): Promise<PipelineSnapshot> => getApp().SaveShortMetadata(shortId, meta, markReady),
+    markReady: boolean,
+    reasonTags: string[]
+  ): Promise<PipelineSnapshot> =>
+    getApp().SaveShortMetadata(shortId, meta, markReady, reasonTags),
   markAsUploaded: (shortId: string, youtubeUrl: string): Promise<PipelineSnapshot> =>
     getApp().MarkAsUploaded(shortId, youtubeUrl),
   listAgents: (): Promise<AgentStatus[]> => getApp().ListAgents(),
@@ -121,6 +136,11 @@ export const api = {
   installCoreSkill: (): Promise<SkillStatus> => getApp().InstallCoreSkill(),
   readChannelProfile: (): Promise<string> => getApp().ReadChannelProfile(),
   saveChannelProfile: (content: string): Promise<void> => getApp().SaveChannelProfile(content),
+  readBrandBrain: (): Promise<BrandBrainState> => getApp().ReadBrandBrain(),
+  saveBrandProfile: (profile: BrandProfile, rawOverride: string): Promise<BrandBrainState> =>
+    getApp().SaveBrandProfile(profile, rawOverride),
+  saveStylePresets: (presets: StylePreset[]): Promise<BrandBrainState> =>
+    getApp().SaveStylePresets(presets),
   openAgentsFile: (): Promise<void> => getApp().OpenAgentsFile(),
   openSkillDir: (): Promise<void> => getApp().OpenSkillDir(),
   openLogsDir: (): Promise<void> => getApp().OpenLogsDir(),

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  BookOpen,
   Bot,
   Check,
   CheckCircle2,
@@ -14,34 +16,70 @@ import {
   HardDrive,
   Pencil,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Sparkles,
   Square,
+  Tag,
   Upload,
 } from 'lucide-react';
 import { RenameModal } from './RenameModal';
 import type {
+  AgentActivityEvent,
   AgentStatus,
+  AIBrief,
   MetaData,
   PlaybackResult,
   ShortState,
+  StylePreset,
   TaskItem,
 } from '../types';
+
+const STYLE_CHIP_OPTIONS = [
+  'Curiosity Gap',
+  'Direct How-To',
+  'Story / Tension',
+  'Hot Take',
+  'Minimal / Ambient',
+];
+
+const REASON_TAG_OPTIONS = [
+  'Spot on',
+  'Too clickbaity',
+  'Wrong angle',
+  'Too wordy',
+  'Off-brand',
+];
 
 interface ToBeUploadedViewProps {
   items: ShortState[];
   tasks: TaskItem[];
   activeAgent?: AgentStatus;
+  presets: StylePreset[];
+  defaultEffort: string;
+  activityLog: AgentActivityEvent[];
   selectedShortId: string;
   onSelectShortId: (id: string) => void;
   onSyncDrive: () => Promise<void>;
   onEnsurePlayable: (stage: string, shortId: string, version: number) => Promise<PlaybackResult>;
-  onRunAgent: (shortId: string, regenerationNote: string) => Promise<void>;
+  onSaveBrief: (shortId: string, brief: AIBrief) => Promise<void>;
+  onRunAgent: (
+    shortId: string,
+    regenerationNote: string,
+    brief: AIBrief,
+    effortOverride: string,
+    forceFresh: boolean
+  ) => Promise<void>;
   onCopyPrompt: (shortId: string, regenerationNote: string) => Promise<string>;
   onDetectMeta: (shortId: string) => Promise<void>;
   onCancelTask: (taskId: string) => void;
-  onSaveMeta: (shortId: string, meta: MetaData, markReady: boolean) => Promise<void>;
+  onSaveMeta: (
+    shortId: string,
+    meta: MetaData,
+    markReady: boolean,
+    reasonTags: string[]
+  ) => Promise<void>;
   onMarkUploaded: (shortId: string, youtubeUrl: string) => Promise<void>;
   onRenameShortAndFile: (opts: {
     stageKey: string;
@@ -51,6 +89,7 @@ interface ToBeUploadedViewProps {
     version?: number;
     newFileName?: string;
   }) => Promise<void>;
+  onOpenBrandBrain: () => void;
   onOpenPath: (path: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
 }
@@ -67,10 +106,14 @@ export function ToBeUploadedView({
   items,
   tasks,
   activeAgent,
+  presets,
+  defaultEffort,
+  activityLog,
   selectedShortId,
   onSelectShortId,
   onSyncDrive,
   onEnsurePlayable,
+  onSaveBrief,
   onRunAgent,
   onCopyPrompt,
   onDetectMeta,
@@ -78,6 +121,7 @@ export function ToBeUploadedView({
   onSaveMeta,
   onMarkUploaded,
   onRenameShortAndFile,
+  onOpenBrandBrain,
   onOpenPath,
   onOpenExternalUrl,
 }: ToBeUploadedViewProps) {
@@ -94,6 +138,17 @@ export function ToBeUploadedView({
   const [regenInput, setRegenInput] = useState('');
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [rationaleOpen, setRationaleOpen] = useState(true);
+
+  const [brief, setBrief] = useState<AIBrief>({
+    presetId: 'default',
+    angleNotes: '',
+    scriptNotes: '',
+    styleChips: [],
+  });
+  const [briefOpen, setBriefOpen] = useState(true);
+  const [effort, setEffort] = useState(defaultEffort || '');
+  const [stepsOpen, setStepsOpen] = useState(false);
+  const [reasonTags, setReasonTags] = useState<string[]>([]);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -157,7 +212,20 @@ export function ToBeUploadedView({
     setNotice('');
     setRegenInput('');
     setYoutubeUrl('');
+    setReasonTags([]);
+    const curBrief = activeItem?.aiBrief;
+    setBrief({
+      presetId: curBrief?.presetId || 'default',
+      angleNotes: curBrief?.angleNotes || '',
+      scriptNotes: curBrief?.scriptNotes || '',
+      styleChips: [...(curBrief?.styleChips ?? [])],
+    });
+    setBriefOpen(!activeItem?.meta);
   }, [activeItem?.shortId]);
+
+  useEffect(() => {
+    setEffort(defaultEffort || '');
+  }, [defaultEffort]);
 
   useEffect(() => {
     if (!activeItem) {
@@ -221,11 +289,12 @@ export function ToBeUploadedView({
     setNotice('');
     setBusy(true);
     try {
-      await onSaveMeta(activeItem.shortId, payload, markReady);
+      await onSaveMeta(activeItem.shortId, payload, markReady, reasonTags);
+      setReasonTags([]);
       setNotice(
         markReady
           ? 'Saved metadata, synced Drive, logged to learnings.jsonl, and marked Ready.'
-          : 'Saved metadata edits to Drive.'
+          : 'Saved metadata edits & feedback reasons.'
       );
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -234,13 +303,28 @@ export function ToBeUploadedView({
     }
   };
 
-  const handleRunAgent = async (regenNote: string) => {
+  const handleSaveBrief = async () => {
     if (!activeItem) return;
     setError('');
     setNotice('');
     setBusy(true);
     try {
-      await onRunAgent(activeItem.shortId, regenNote);
+      await onSaveBrief(activeItem.shortId, brief);
+      setNotice('Saved AI Brief for this Short.');
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunAgent = async (regenNote: string, forceFresh = false) => {
+    if (!activeItem) return;
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      await onRunAgent(activeItem.shortId, regenNote, brief, effort, forceFresh);
       setRegenInput('');
       setNotice('Agent finished packaging meta.json and synced to Drive.');
     } catch (e: any) {
@@ -249,6 +333,30 @@ export function ToBeUploadedView({
       setBusy(false);
     }
   };
+
+  const toggleStyleChip = (chip: string) => {
+    setBrief((prev) => {
+      const cur = prev.styleChips ?? [];
+      const exists = cur.includes(chip);
+      return {
+        ...prev,
+        styleChips: exists ? cur.filter((c) => c !== chip) : [...cur, chip],
+      };
+    });
+  };
+
+  const toggleReasonTag = (tag: string) => {
+    setReasonTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const shortActivity = useMemo(
+    () => (activityLog ?? []).filter((a) => a.shortId === activeItem?.shortId),
+    [activityLog, activeItem?.shortId]
+  );
+  const safePresets = presets ?? [];
+  const activePreset = safePresets.find((p) => p.id === brief.presetId);
 
   if (safeItems.length === 0) {
     return (
@@ -429,6 +537,19 @@ export function ToBeUploadedView({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenBrandBrain}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-85"
+                  style={{
+                    background: 'var(--accent-soft)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--accent)',
+                  }}
+                  title="Edit Channel DNA, Reference Titles, Format Presets & Learnings"
+                >
+                  <BookOpen size={13} /> Brand Brain
+                </button>
                 {playback?.localPath && (
                   <button
                     type="button"
@@ -454,7 +575,7 @@ export function ToBeUploadedView({
             </div>
 
             <div
-              className="flex-1 rounded-2xl border flex items-center justify-center overflow-hidden min-h-[260px]"
+              className="flex-1 rounded-2xl border flex items-center justify-center overflow-hidden min-h-[190px]"
               style={{ background: '#050508', borderColor: 'var(--border-main)' }}
             >
               {loadingVideo && (
@@ -475,21 +596,159 @@ export function ToBeUploadedView({
               )}
             </div>
 
-            {/* Agent Trigger Bar */}
-            <div className="pt-3 flex flex-wrap items-center gap-2 text-xs">
-              {!isRunning ? (
+            {/* Collapsible Pre-Run Creative Brief (Steers Run 1 & Refinements) */}
+            <div
+              className="mt-2.5 rounded-xl border text-xs"
+              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            >
+              <div className="flex items-center justify-between px-3 py-2">
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => handleRunAgent('')}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white font-semibold hover:opacity-90 disabled:opacity-50"
-                  style={{ background: 'var(--accent)' }}
+                  onClick={() => setBriefOpen((o) => !o)}
+                  className="flex items-center gap-1.5 font-semibold text-left"
                 >
-                  <Sparkles size={13} />
-                  {draftMeta
-                    ? `Re-run ${activeAgent?.id || 'agy'}`
-                    : `Run Agent (${activeAgent?.id || 'agy'})`}
+                  {briefOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  <span>AI Brief &amp; Preset</span>
+                  {activePreset && activePreset.id !== 'default' && (
+                    <span
+                      className="text-[10px] px-1.5 py-0.5 rounded-full font-normal"
+                      style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                    >
+                      {activePreset.name}
+                    </span>
+                  )}
+                  {activeItem.lastConversationId && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-normal">
+                      Session Resumable
+                    </span>
+                  )}
                 </button>
+                {briefOpen && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleSaveBrief}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] hover:opacity-85 disabled:opacity-50"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                  >
+                    <Save size={10} /> Save Brief
+                  </button>
+                )}
+              </div>
+
+              {briefOpen && (
+                <div
+                  className="px-3 pb-3 pt-1.5 border-t space-y-2"
+                  style={{ borderColor: 'var(--border-main)' }}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={brief.presetId || 'default'}
+                      onChange={(e) => setBrief({ ...brief, presetId: e.target.value })}
+                      className="px-2.5 py-1.5 rounded-lg border outline-none text-[11px]"
+                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                      title={activePreset?.description || 'Choose packaging format preset'}
+                    >
+                      {safePresets.length === 0 ? (
+                        <option value="default">Channel Default</option>
+                      ) : (
+                        safePresets.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            Format: {p.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+
+                    <input
+                      type="text"
+                      value={brief.angleNotes || ''}
+                      onChange={(e) => setBrief({ ...brief, angleNotes: e.target.value })}
+                      placeholder="Angle / Hook goal (e.g. Focus on the 0:14 pause cut)..."
+                      className="px-2.5 py-1.5 rounded-lg border outline-none text-[11px]"
+                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {STYLE_CHIP_OPTIONS.map((chip) => {
+                      const active = (brief.styleChips ?? []).includes(chip);
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => toggleStyleChip(chip)}
+                          className="px-2 py-0.5 rounded-full border text-[10px] transition-colors"
+                          style={{
+                            background: active ? 'var(--accent-soft)' : 'var(--bg-app)',
+                            borderColor: active ? 'var(--accent)' : 'var(--border-main)',
+                            color: active ? 'var(--accent)' : 'var(--text-muted)',
+                          }}
+                        >
+                          {chip}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    value={brief.scriptNotes || ''}
+                    onChange={(e) => setBrief({ ...brief, scriptNotes: e.target.value })}
+                    placeholder="Optional script, spoken key quote, guest handle, or sponsor link..."
+                    className="w-full px-2.5 py-1.5 rounded-lg border outline-none text-[11px]"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Agent Trigger Bar */}
+            <div className="pt-2.5 flex flex-wrap items-center gap-2 text-xs">
+              {!isRunning ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleRunAgent('')}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white font-semibold hover:opacity-90 disabled:opacity-50"
+                    style={{ background: 'var(--accent)' }}
+                  >
+                    <Sparkles size={13} />
+                    {draftMeta
+                      ? activeItem.lastConversationId
+                        ? `Re-run / Refine (${activeAgent?.id || 'agy'})`
+                        : `Re-run ${activeAgent?.id || 'agy'}`
+                      : `Run Agent (${activeAgent?.id || 'agy'})`}
+                  </button>
+
+                  <select
+                    value={effort}
+                    onChange={(e) => setEffort(e.target.value)}
+                    className="px-2 py-2 rounded-lg border outline-none text-[11px]"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                    title="Reasoning Effort (--effort): Low is fastest, High is deepest"
+                  >
+                    <option value="">Effort: Default</option>
+                    <option value="low">Effort: Low (Fast)</option>
+                    <option value="medium">Effort: Medium</option>
+                    <option value="high">Effort: High</option>
+                    <option value="xhigh">Effort: X-High</option>
+                  </select>
+
+                  {activeItem.lastConversationId && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleRunAgent('', true)}
+                      className="flex items-center gap-1 px-2.5 py-2 rounded-lg border hover:opacity-85 disabled:opacity-50"
+                      style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                      title="Start a brand-new session ignoring prior conversation memory"
+                    >
+                      <RotateCcw size={12} /> Fresh Pass
+                    </button>
+                  )}
+                </>
               ) : (
                 <button
                   type="button"
@@ -506,9 +765,10 @@ export function ToBeUploadedView({
                 onClick={async () => {
                   setError('');
                   try {
+                    await onSaveBrief(activeItem.shortId, brief);
                     const prompt = await onCopyPrompt(activeItem.shortId, regenInput);
                     await copyWithFeedback('prompt', prompt);
-                    setNotice('Prepared context.json & copied full prompt for your manual agent terminal.');
+                    setNotice('Saved AI Brief, prepared context.json & copied full prompt.');
                   } catch (e: any) {
                     setError(e?.message || String(e));
                   }
@@ -548,6 +808,57 @@ export function ToBeUploadedView({
                 <FileSearch size={13} /> Detect meta.json
               </button>
             </div>
+
+            {/* Live Streamed Progress & Expandable Steps Feed */}
+            {(isRunning || shortActivity.length > 0) && (
+              <div
+                className="mt-2 rounded-xl border px-3 py-2 text-[11px]"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Activity
+                      size={12}
+                      className={isRunning ? 'animate-pulse shrink-0' : 'shrink-0'}
+                      style={{ color: isRunning ? 'var(--accent)' : 'var(--text-muted)' }}
+                    />
+                    <span className="truncate font-medium">
+                      {runningAgentTask?.detail ||
+                        shortActivity[shortActivity.length - 1]?.detail ||
+                        'Waiting for agent steps...'}
+                    </span>
+                  </div>
+                  {shortActivity.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setStepsOpen((o) => !o)}
+                      className="text-[10px] px-1.5 py-0.5 rounded border shrink-0 hover:opacity-85"
+                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                    >
+                      {stepsOpen ? 'Hide Steps' : `Live Steps (${shortActivity.length})`}
+                    </button>
+                  )}
+                </div>
+
+                {stepsOpen && shortActivity.length > 0 && (
+                  <div
+                    className="mt-2 pt-1.5 border-t max-h-28 overflow-y-auto space-y-1 font-mono text-[10px]"
+                    style={{ borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+                  >
+                    {shortActivity.map((ev, i) => (
+                      <div key={i} className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          [{ev.stepType || 'step'}] {ev.detail}
+                        </span>
+                        <span className="shrink-0 opacity-75">
+                          {ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString() : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Right AI Review & YouTube Studio Copy Cockpit */}
@@ -770,6 +1081,33 @@ export function ToBeUploadedView({
                   >
                     Regenerate
                   </button>
+                </div>
+
+                {/* Feedback Reason Pills (logged into learnings.jsonl) */}
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    <Tag size={10} /> Why did you pick / edit this? (Optional — teaches future runs)
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {REASON_TAG_OPTIONS.map((tag) => {
+                      const active = reasonTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => toggleReasonTag(tag)}
+                          className="px-2 py-0.5 rounded-full border text-[10px] transition-colors"
+                          style={{
+                            background: active ? 'var(--accent-soft)' : 'var(--bg-card)',
+                            borderColor: active ? 'var(--accent)' : 'var(--border-main)',
+                            color: active ? 'var(--accent)' : 'var(--text-muted)',
+                          }}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Save / Mark Ready */}

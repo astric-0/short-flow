@@ -100,6 +100,44 @@ export namespace drive {
 
 export namespace main {
 	
+	export class BrandBrainState {
+	    profile: store.BrandProfile;
+	    rawMarkdown: string;
+	    presets: store.StylePreset[];
+	    learnings: store.LearningEntry[];
+	    skill: store.SkillStatus;
+	
+	    static createFrom(source: any = {}) {
+	        return new BrandBrainState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profile = this.convertValues(source["profile"], store.BrandProfile);
+	        this.rawMarkdown = source["rawMarkdown"];
+	        this.presets = this.convertValues(source["presets"], store.StylePreset);
+	        this.learnings = this.convertValues(source["learnings"], store.LearningEntry);
+	        this.skill = this.convertValues(source["skill"], store.SkillStatus);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class BootstrapState {
 	    version: string;
 	    baseDir: string;
@@ -108,6 +146,7 @@ export namespace main {
 	    agentsFilePath: string;
 	    oauth: store.OAuthStatus;
 	    skill: store.SkillStatus;
+	    brandBrain: BrandBrainState;
 	    tasks: tasks.Task[];
 	    pipeline: pipeline.Snapshot;
 	    cacheBytes: number;
@@ -126,6 +165,7 @@ export namespace main {
 	        this.agentsFilePath = source["agentsFilePath"];
 	        this.oauth = this.convertValues(source["oauth"], store.OAuthStatus);
 	        this.skill = this.convertValues(source["skill"], store.SkillStatus);
+	        this.brandBrain = this.convertValues(source["brandBrain"], BrandBrainState);
 	        this.tasks = this.convertValues(source["tasks"], tasks.Task);
 	        this.pipeline = this.convertValues(source["pipeline"], pipeline.Snapshot);
 	        this.cacheBytes = source["cacheBytes"];
@@ -150,6 +190,7 @@ export namespace main {
 		    return a;
 		}
 	}
+	
 	export class LocalFileInfo {
 	    path: string;
 	    name: string;
@@ -171,6 +212,24 @@ export namespace main {
 
 export namespace pipeline {
 	
+	export class AIBrief {
+	    presetId?: string;
+	    angleNotes?: string;
+	    scriptNotes?: string;
+	    styleChips: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new AIBrief(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.presetId = source["presetId"];
+	        this.angleNotes = source["angleNotes"];
+	        this.scriptNotes = source["scriptNotes"];
+	        this.styleChips = source["styleChips"];
+	    }
+	}
 	export class AgentPromptInfo {
 	    shortId: string;
 	    bundleDir: string;
@@ -284,6 +343,8 @@ export namespace pipeline {
 	    feedbackRounds: FeedbackRound[];
 	    singleShortConfirmed?: boolean;
 	    hasDistinctGroups?: boolean;
+	    aiBrief?: AIBrief;
+	    lastConversationId?: string;
 	    meta?: ai.MetaData;
 	    aiError?: string;
 	    driveFolderId?: string;
@@ -310,6 +371,8 @@ export namespace pipeline {
 	        this.feedbackRounds = this.convertValues(source["feedbackRounds"], FeedbackRound);
 	        this.singleShortConfirmed = source["singleShortConfirmed"];
 	        this.hasDistinctGroups = source["hasDistinctGroups"];
+	        this.aiBrief = this.convertValues(source["aiBrief"], AIBrief);
+	        this.lastConversationId = source["lastConversationId"];
 	        this.meta = this.convertValues(source["meta"], ai.MetaData);
 	        this.aiError = source["aiError"];
 	        this.driveFolderId = source["driveFolderId"];
@@ -502,6 +565,70 @@ export namespace store {
 	        this.resolvedCommand = source["resolvedCommand"];
 	    }
 	}
+	export class BrandProfile {
+	    nicheAndAudience: string;
+	    voiceAndTone: string;
+	    titleTargetChars: number;
+	    hookStyles: string[];
+	    includeShortsTag: boolean;
+	    descriptionTemplate: string;
+	    bannedPhrases: string[];
+	    winningExamples: string[];
+	    avoidExamples: string[];
+	    analyticsNotes: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BrandProfile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.nicheAndAudience = source["nicheAndAudience"];
+	        this.voiceAndTone = source["voiceAndTone"];
+	        this.titleTargetChars = source["titleTargetChars"];
+	        this.hookStyles = source["hookStyles"];
+	        this.includeShortsTag = source["includeShortsTag"];
+	        this.descriptionTemplate = source["descriptionTemplate"];
+	        this.bannedPhrases = source["bannedPhrases"];
+	        this.winningExamples = source["winningExamples"];
+	        this.avoidExamples = source["avoidExamples"];
+	        this.analyticsNotes = source["analyticsNotes"];
+	    }
+	}
+	export class LearningEntry {
+	    timestamp: string;
+	    shortId: string;
+	    agentId?: string;
+	    presetId?: string;
+	    aiSuggestedTitles?: string[];
+	    finalTitle: string;
+	    chosenIndex: number;
+	    clientEdited: boolean;
+	    reasonTags?: string[];
+	    regenerationFeedback?: string[];
+	    finalTags?: string[];
+	    action: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LearningEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.timestamp = source["timestamp"];
+	        this.shortId = source["shortId"];
+	        this.agentId = source["agentId"];
+	        this.presetId = source["presetId"];
+	        this.aiSuggestedTitles = source["aiSuggestedTitles"];
+	        this.finalTitle = source["finalTitle"];
+	        this.chosenIndex = source["chosenIndex"];
+	        this.clientEdited = source["clientEdited"];
+	        this.reasonTags = source["reasonTags"];
+	        this.regenerationFeedback = source["regenerationFeedback"];
+	        this.finalTags = source["finalTags"];
+	        this.action = source["action"];
+	    }
+	}
 	export class OAuthStatus {
 	    hasClientSecret: boolean;
 	    hasToken: boolean;
@@ -530,7 +657,9 @@ export namespace store {
 	    cacheDir: string;
 	    maxCacheGb: number;
 	    activeAgentId: string;
+	    agentEffort: string;
 	    agentModels: Record<string, string>;
+	    extraContextDirs: string[];
 	    autoCheckUpdates: boolean;
 	    sidebarCollapsed: boolean;
 	
@@ -547,7 +676,9 @@ export namespace store {
 	        this.cacheDir = source["cacheDir"];
 	        this.maxCacheGb = source["maxCacheGb"];
 	        this.activeAgentId = source["activeAgentId"];
+	        this.agentEffort = source["agentEffort"];
 	        this.agentModels = source["agentModels"];
+	        this.extraContextDirs = source["extraContextDirs"];
 	        this.autoCheckUpdates = source["autoCheckUpdates"];
 	        this.sidebarCollapsed = source["sidebarCollapsed"];
 	    }
@@ -572,6 +703,26 @@ export namespace store {
 	        this.channelProfilePath = source["channelProfilePath"];
 	        this.learningsPath = source["learningsPath"];
 	        this.learningsCount = source["learningsCount"];
+	    }
+	}
+	export class StylePreset {
+	    id: string;
+	    name: string;
+	    description: string;
+	    hookStyles: string[];
+	    instructions: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new StylePreset(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.hookStyles = source["hookStyles"];
+	        this.instructions = source["instructions"];
 	    }
 	}
 

@@ -23,6 +23,25 @@ import (
 
 const AppVersion = "0.3.0-dev"
 
+// BrandBrainState packages structured Brand Profile, format presets, raw markdown, and recent learnings.
+type BrandBrainState struct {
+	Profile     store.BrandProfile    `json:"profile"`
+	RawMarkdown string                `json:"rawMarkdown"`
+	Presets     []store.StylePreset   `json:"presets"`
+	Learnings   []store.LearningEntry `json:"learnings"`
+	Skill       store.SkillStatus     `json:"skill"`
+}
+
+// AgentActivityEvent streams live NDJSON progress steps from an active local AI agent run.
+type AgentActivityEvent struct {
+	ShortID        string `json:"shortId"`
+	StepType       string `json:"stepType"`
+	ToolName       string `json:"toolName,omitempty"`
+	Detail         string `json:"detail"`
+	ConversationID string `json:"conversationId,omitempty"`
+	Timestamp      string `json:"timestamp"`
+}
+
 // BootstrapState is the initial snapshot loaded by the React UI on startup.
 type BootstrapState struct {
 	Version        string              `json:"version"`
@@ -32,6 +51,7 @@ type BootstrapState struct {
 	AgentsFilePath string              `json:"agentsFilePath"`
 	OAuth          store.OAuthStatus   `json:"oauth"`
 	Skill          store.SkillStatus   `json:"skill"`
+	BrandBrain     BrandBrainState     `json:"brandBrain"`
 	Tasks          []tasks.Task        `json:"tasks"`
 	Pipeline       pipeline.Snapshot   `json:"pipeline"`
 	CacheBytes     int64               `json:"cacheBytes"`
@@ -245,9 +265,10 @@ func (a *App) baseCtx() context.Context {
 	return context.Background()
 }
 
-// GetBootstrapState returns settings, agent availability, OAuth/Skill status, pipeline snapshot, and active tasks.
+// GetBootstrapState returns settings, agent availability, OAuth/Skill/BrandBrain status, pipeline snapshot, and active tasks.
 func (a *App) GetBootstrapState() BootstrapState {
 	cacheBytes, _ := a.cache.TotalBytes()
+	bb, _ := a.ReadBrandBrain()
 	return BootstrapState{
 		Version:        AppVersion,
 		BaseDir:        a.baseDir,
@@ -256,6 +277,7 @@ func (a *App) GetBootstrapState() BootstrapState {
 		AgentsFilePath: a.agents.Path(),
 		OAuth:          a.oauth.Status(),
 		Skill:          a.skill.Status(),
+		BrandBrain:     bb,
 		Tasks:          a.tasks.List(),
 		Pipeline:       a.pipeline.Snapshot(),
 		CacheBytes:     cacheBytes,
@@ -299,6 +321,23 @@ func (a *App) PickCacheDir() (store.Settings, error) {
 	}
 	a.cache.SetBaseDir(saved.CacheDir)
 	return saved, nil
+}
+
+// PickExtraContextDir prompts for an additional local folder to expose via --add-dir during AI runs.
+func (a *App) PickExtraContextDir() (store.Settings, error) {
+	if a.pickDir == nil {
+		return store.Settings{}, errors.New("directory picker unavailable")
+	}
+	chosen, err := a.pickDir("Select Additional Reference Folder for AI Context", "")
+	if err != nil {
+		return store.Settings{}, err
+	}
+	if chosen == "" {
+		return a.settings.Get(), nil
+	}
+	cur := a.settings.Get()
+	cur.ExtraContextDirs = append(cur.ExtraContextDirs, chosen)
+	return a.SaveSettings(cur)
 }
 
 // ImportClientSecretDialog prompts the user to select a Google Desktop OAuth JSON file.
@@ -650,17 +689,36 @@ func (a *App) ConfirmSingleShort(shortID string) (pipeline.Snapshot, error) {
 	return snap, nil
 }
 
+// SaveShortBrief persists per-Short creative steering (preset, angle, script, style chips) on state.json and Drive.
+func (a *App) SaveShortBrief(shortID string, brief pipeline.AIBrief) (pipeline.Snapshot, error) {
+	var cli drive.Client
+	if c, err := a.driveClient(a.baseCtx()); err == nil {
+		cli = c
+	}
+	snap, err := a.pipeline.SaveShortBrief(a.baseCtx(), cli, shortID, brief)
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
 // PrepareAgentPrompt caches the video if needed, writes context.json, and returns a manual copy-ready prompt.
 func (a *App) PrepareAgentPrompt(shortID, regenerationNote string) (pipeline.AgentPromptInfo, error) {
 	var cli drive.Client
 	if c, err := a.driveClient(a.baseCtx()); err == nil {
 		cli = c
 	}
-	return a.pipeline.PrepareAgentPrompt(a.baseCtx(), cli, shortID, regenerationNote)
+	return a.pipeline.PrepareAgentPrompt(a.baseCtx(), cli, shortID, regenerationNote, a.settings.Get().ExtraContextDirs)
 }
 
 // RunAgentPackaging triggers the configured local agent on a ToBeUploaded Short and syncs meta.json to Drive.
-func (a *App) RunAgentPackaging(shortID, regenerationNote string) (pipeline.Snapshot, error) {
+func (a *App) RunAgentPackaging(
+	shortID, regenerationNote string,
+	brief *pipeline.AIBrief,
+	effortOverride string,
+	forceFresh bool,
+) (pipeline.Snapshot, error) {
 	cli, err := a.driveClient(a.baseCtx())
 	if err != nil {
 		return pipeline.Snapshot{}, err
@@ -671,13 +729,36 @@ func (a *App) RunAgentPackaging(shortID, regenerationNote string) (pipeline.Snap
 		return pipeline.Snapshot{}, fmt.Errorf("active agent %q not found in agents.json", cfg.ActiveAgentID)
 	}
 	model := cfg.AgentModels[ag.ID]
-	snap, err := a.pipeline.RunAgentPackaging(a.baseCtx(), cli, ag, model, shortID, regenerationNote)
+	effort := effortOverride
+	if effort == "" {
+		effort = cfg.AgentEffort
+	}
+	snap, err := a.pipeline.RunAgentPackaging(a.baseCtx(), cli, ag, model, shortID, pipeline.RunAgentOptions{
+		Effort:           effort,
+		ExtraContextDirs: cfg.ExtraContextDirs,
+		Brief:            brief,
+		RegenerationNote: regenerationNote,
+		ForceFresh:       forceFresh,
+		OnActivity: func(ev ai.ProgressEvent) {
+			a.emit("shortflow:agent-activity", AgentActivityEvent{
+				ShortID:        shortID,
+				StepType:       ev.StepType,
+				ToolName:       ev.ToolName,
+				Detail:         ev.Detail,
+				ConversationID: ev.ConversationID,
+				Timestamp:      time.Now().UTC().Format(time.RFC3339),
+			})
+		},
+	})
 	if err != nil {
 		a.logs.Error("RunAgentPackaging(%s) failed: %v", shortID, err)
 		return pipeline.Snapshot{}, err
 	}
 	a.emit("shortflow:pipeline", snap)
 	a.emit("shortflow:skill", a.skill.Status())
+	if bb, bErr := a.ReadBrandBrain(); bErr == nil {
+		a.emit("shortflow:brandbrain", bb)
+	}
 	return snap, nil
 }
 
@@ -699,18 +780,21 @@ func (a *App) DetectExternalMeta(shortID string) (pipeline.Snapshot, error) {
 }
 
 // SaveShortMetadata persists client edits/title choice, syncs to Drive, and logs learnings.
-func (a *App) SaveShortMetadata(shortID string, meta ai.MetaData, markReady bool) (pipeline.Snapshot, error) {
+func (a *App) SaveShortMetadata(shortID string, meta ai.MetaData, markReady bool, reasonTags []string) (pipeline.Snapshot, error) {
 	cli, err := a.driveClient(a.baseCtx())
 	if err != nil {
 		return pipeline.Snapshot{}, err
 	}
-	snap, err := a.pipeline.SaveShortMetadata(a.baseCtx(), cli, shortID, meta, markReady)
+	snap, err := a.pipeline.SaveShortMetadata(a.baseCtx(), cli, shortID, meta, markReady, reasonTags)
 	if err != nil {
 		a.logs.Error("SaveShortMetadata(%s) failed: %v", shortID, err)
 		return pipeline.Snapshot{}, err
 	}
 	a.emit("shortflow:pipeline", snap)
 	a.emit("shortflow:skill", a.skill.Status())
+	if bb, bErr := a.ReadBrandBrain(); bErr == nil {
+		a.emit("shortflow:brandbrain", bb)
+	}
 	return snap, nil
 }
 
@@ -727,6 +811,9 @@ func (a *App) MarkAsUploaded(shortID, youtubeURL string) (pipeline.Snapshot, err
 	}
 	a.emit("shortflow:pipeline", snap)
 	a.emit("shortflow:skill", a.skill.Status())
+	if bb, bErr := a.ReadBrandBrain(); bErr == nil {
+		a.emit("shortflow:brandbrain", bb)
+	}
 	return snap, nil
 }
 
@@ -761,7 +848,69 @@ func (a *App) ReadChannelProfile() (string, error) {
 
 // SaveChannelProfile persists edits to the client-owned channel-profile.md.
 func (a *App) SaveChannelProfile(content string) error {
-	return a.skill.SaveChannelProfile(content)
+	if err := a.skill.SaveChannelProfile(content); err != nil {
+		return err
+	}
+	if bb, bErr := a.ReadBrandBrain(); bErr == nil {
+		a.emit("shortflow:brandbrain", bb)
+	}
+	return nil
+}
+
+// ReadBrandBrain returns the structured Brand Profile, format presets, raw markdown, and recent learnings.
+func (a *App) ReadBrandBrain() (BrandBrainState, error) {
+	profile, err := a.skill.ReadBrandProfile()
+	if err != nil {
+		return BrandBrainState{}, err
+	}
+	rawMD, err := a.skill.ReadChannelProfile()
+	if err != nil {
+		return BrandBrainState{}, err
+	}
+	presets, err := a.skill.ReadStylePresets()
+	if err != nil {
+		return BrandBrainState{}, err
+	}
+	learnings, err := a.skill.ReadRecentLearnings(30)
+	if err != nil {
+		learnings = []store.LearningEntry{}
+	}
+	if presets == nil {
+		presets = []store.StylePreset{}
+	}
+	return BrandBrainState{
+		Profile:     profile,
+		RawMarkdown: rawMD,
+		Presets:     presets,
+		Learnings:   learnings,
+		Skill:       a.skill.Status(),
+	}, nil
+}
+
+// SaveBrandProfile saves structured Brand Brain settings and compiles channel-profile.md (or writes rawOverride).
+func (a *App) SaveBrandProfile(profile store.BrandProfile, rawOverride string) (BrandBrainState, error) {
+	if _, _, err := a.skill.SaveBrandProfile(profile, rawOverride); err != nil {
+		return BrandBrainState{}, err
+	}
+	bb, err := a.ReadBrandBrain()
+	if err != nil {
+		return BrandBrainState{}, err
+	}
+	a.emit("shortflow:brandbrain", bb)
+	return bb, nil
+}
+
+// SaveStylePresets persists custom packaging format presets atomically.
+func (a *App) SaveStylePresets(presets []store.StylePreset) (BrandBrainState, error) {
+	if _, err := a.skill.SaveStylePresets(presets); err != nil {
+		return BrandBrainState{}, err
+	}
+	bb, err := a.ReadBrandBrain()
+	if err != nil {
+		return BrandBrainState{}, err
+	}
+	a.emit("shortflow:brandbrain", bb)
+	return bb, nil
 }
 
 // OpenAgentsFile opens agents.json in Windows Explorer.
