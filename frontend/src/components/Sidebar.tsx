@@ -5,6 +5,7 @@ import {
   Film,
   PanelLeftClose,
   PanelLeftOpen,
+  SlidersHorizontal,
   Sparkles,
   Wrench,
 } from 'lucide-react';
@@ -21,10 +22,19 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   activeSection: NavSection;
   onSelectSection: (s: NavSection) => void;
+  onOpenSettings: () => void;
   oauth: OAuthStatus;
   skill: SkillStatus;
   activeAgent?: AgentStatus;
   pipeline: PipelineSnapshot;
+}
+
+interface SidebarNavItem {
+  id: NavSection;
+  label: string;
+  badge?: string | number;
+  hasAlert?: boolean;
+  icon: React.ReactNode;
 }
 
 export function Sidebar({
@@ -32,6 +42,7 @@ export function Sidebar({
   onToggleCollapse,
   activeSection,
   onSelectSection,
+  onOpenSettings,
   oauth,
   skill,
   activeAgent,
@@ -41,20 +52,7 @@ export function Sidebar({
   const toBeUploadedCount = pipeline?.toBeUploaded?.length ?? 0;
   const uploadedCount = pipeline?.uploaded?.length ?? 0;
 
-  const navItems: {
-    id: NavSection;
-    label: string;
-    badge?: string | number;
-    hasAlert?: boolean;
-    icon: React.ReactNode;
-  }[] = [
-    {
-      id: 'setup',
-      label: 'Setup & Drive',
-      badge: oauth.hasToken ? 'Ready' : oauth.hasClientSecret ? 'Auth' : 'Setup',
-      hasAlert: !oauth.hasToken,
-      icon: <Wrench size={16} />,
-    },
+  const primaryItems: SidebarNavItem[] = [
     {
       id: 'drafts',
       label: 'Drafts',
@@ -76,7 +74,69 @@ export function Sidebar({
     },
   ];
 
+  const setupItem: SidebarNavItem = {
+    id: 'setup',
+    label: 'Setup & Drive',
+    badge: oauth.hasToken ? 'Ready' : oauth.hasClientSecret ? 'Auth' : 'Setup',
+    hasAlert: !oauth.hasToken,
+    icon: <Wrench size={16} />,
+  };
+
   const driveConnected = oauth.hasClientSecret && oauth.hasToken;
+
+  const renderNavButton = (item: SidebarNavItem) => {
+    const active = activeSection === item.id;
+    const numericCount = typeof item.badge === 'number' ? item.badge : 0;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => onSelectSection(item.id)}
+        title={
+          collapsed
+            ? `${item.label}${item.badge !== undefined ? ` (${item.badge})` : ''}`
+            : undefined
+        }
+        className={`relative w-full flex items-center ${
+          collapsed ? 'justify-center p-2.5' : 'justify-between gap-2 px-2.5 py-2'
+        } rounded-lg text-xs transition-colors border text-left`}
+        style={{
+          background: active ? 'var(--bg-card)' : 'transparent',
+          borderColor: active ? 'var(--border-main)' : 'transparent',
+        }}
+      >
+        <span className="flex items-center gap-2 font-medium min-w-0">
+          <span style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}>
+            {item.icon}
+          </span>
+          {!collapsed && <span className="truncate">{item.label}</span>}
+        </span>
+
+        {!collapsed && item.badge !== undefined && (
+          <span
+            className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+              item.hasAlert ? 'font-semibold' : ''
+            }`}
+            style={{
+              background: item.hasAlert ? 'var(--accent-soft)' : 'var(--bg-muted)',
+              color: item.hasAlert ? 'var(--accent)' : 'var(--text-muted)',
+            }}
+          >
+            {item.badge}
+          </span>
+        )}
+
+        {collapsed && (numericCount > 0 || item.hasAlert) && (
+          <span
+            className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"
+            style={{
+              background: item.hasAlert ? 'var(--accent)' : '#34d399',
+            }}
+          />
+        )}
+      </button>
+    );
+  };
 
   return (
     <aside
@@ -85,6 +145,7 @@ export function Sidebar({
       } border-r flex flex-col justify-between shrink-0 transition-all duration-150`}
       style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-main)' }}
     >
+      {/* Top: Pipeline Queue Stages */}
       <div className="space-y-1.5">
         <div
           className={`flex items-center ${
@@ -110,144 +171,116 @@ export function Sidebar({
           </button>
         </div>
 
-        {navItems.map((item) => {
-          const active = activeSection === item.id;
-          const numericCount = typeof item.badge === 'number' ? item.badge : 0;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectSection(item.id)}
-              title={
-                collapsed
-                  ? `${item.label}${item.badge !== undefined ? ` (${item.badge})` : ''}`
-                  : undefined
-              }
-              className={`relative w-full flex items-center ${
-                collapsed ? 'justify-center p-2.5' : 'justify-between gap-2 px-2.5 py-2'
-              } rounded-lg text-xs transition-colors border text-left`}
-              style={{
-                background: active ? 'var(--bg-card)' : 'transparent',
-                borderColor: active ? 'var(--border-main)' : 'transparent',
-              }}
-            >
-              <span className="flex items-center gap-2 font-medium min-w-0">
-                <span style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}>
-                  {item.icon}
-                </span>
-                {!collapsed && <span className="truncate">{item.label}</span>}
-              </span>
-
-              {!collapsed && item.badge !== undefined && (
-                <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
-                    item.hasAlert ? 'font-semibold' : ''
-                  }`}
-                  style={{
-                    background: item.hasAlert ? 'var(--accent-soft)' : 'var(--bg-muted)',
-                    color: item.hasAlert ? 'var(--accent)' : 'var(--text-muted)',
-                  }}
-                >
-                  {item.badge}
-                </span>
-              )}
-
-              {collapsed && (numericCount > 0 || item.hasAlert) && (
-                <span
-                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"
-                  style={{
-                    background: item.hasAlert ? 'var(--accent)' : '#34d399',
-                  }}
-                />
-              )}
-            </button>
-          );
-        })}
+        {primaryItems.map(renderNavButton)}
       </div>
 
-      {/* Bottom readiness */}
-      {collapsed ? (
-        <div
-          className="flex flex-col items-center gap-2 py-2.5 rounded-xl border"
-          style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          title={`Drive: ${driveConnected ? 'Connected' : 'Pending'} | Agent: ${
-            activeAgent?.available ? 'Ready' : 'Missing'
-          } | Skill: ${skill.agentSkillInstalled ? 'Installed' : 'Pending'}`}
-        >
-          <span
-            className={`w-2.5 h-2.5 rounded-full ${
-              driveConnected
-                ? 'bg-emerald-400'
-                : oauth.hasClientSecret
-                  ? 'bg-amber-400'
-                  : 'bg-zinc-500'
-            }`}
-          />
-          <span
-            className={`w-2.5 h-2.5 rounded-full ${
-              activeAgent?.available ? 'bg-emerald-400' : 'bg-amber-400'
-            }`}
-          />
-          <span
-            className={`w-2.5 h-2.5 rounded-full ${
-              skill.agentSkillInstalled ? 'bg-emerald-400' : 'bg-amber-400'
-            }`}
-          />
-        </div>
-      ) : (
-        <div
-          className="rounded-xl border p-3 text-[11px] space-y-2"
-          style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-        >
-          <div className="font-semibold flex items-center justify-between">
-            <span>Status</span>
-            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-              SHOW-2/3
-            </span>
-          </div>
+      {/* Bottom Left: Setup & Drive, Settings, and Readiness Status */}
+      <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--border-main)' }}>
+        <div className="space-y-1">
+          {renderNavButton(setupItem)}
 
-          <div className="flex items-center justify-between">
-            <span style={{ color: 'var(--text-muted)' }}>Google Drive</span>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title={collapsed ? 'Settings' : undefined}
+            className={`w-full flex items-center ${
+              collapsed ? 'justify-center p-2.5' : 'gap-2 px-2.5 py-2'
+            } rounded-lg text-xs transition-colors border text-left hover:opacity-85`}
+            style={{
+              background: 'transparent',
+              borderColor: 'transparent',
+            }}
+          >
+            <span style={{ color: 'var(--text-muted)' }}>
+              <SlidersHorizontal size={16} />
+            </span>
+            {!collapsed && <span className="font-medium truncate">Settings</span>}
+          </button>
+        </div>
+
+        {collapsed ? (
+          <div
+            className="flex flex-col items-center gap-2 py-2.5 rounded-xl border"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            title={`Drive: ${driveConnected ? 'Connected' : 'Pending'} | Agent: ${
+              activeAgent?.available ? 'Ready' : 'Missing'
+            } | Skill: ${skill.agentSkillInstalled ? 'Installed' : 'Pending'}`}
+          >
             <span
-              className={
+              className={`w-2.5 h-2.5 rounded-full ${
                 driveConnected
-                  ? 'text-emerald-400 font-medium'
+                  ? 'bg-emerald-400'
                   : oauth.hasClientSecret
-                    ? 'text-amber-400'
-                    : 'text-zinc-400'
-              }
-            >
-              {driveConnected ? 'Connected' : oauth.hasClientSecret ? 'Sign in needed' : 'No secret'}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span style={{ color: 'var(--text-muted)' }}>Agent ({activeAgent?.id || 'agy'})</span>
-            <span className={activeAgent?.available ? 'text-emerald-400 font-medium' : 'text-amber-400'}>
-              {activeAgent?.available ? 'On PATH' : 'Not found'}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span style={{ color: 'var(--text-muted)' }}>Core Skill</span>
+                    ? 'bg-amber-400'
+                    : 'bg-zinc-500'
+              }`}
+            />
             <span
-              className={
-                skill.agentSkillInstalled
-                  ? 'text-emerald-400 font-medium flex items-center gap-1'
-                  : 'text-amber-400'
-              }
-            >
-              {skill.agentSkillInstalled ? (
-                <>
-                  <CheckCircle2 size={11} /> Installed
-                </>
-              ) : (
-                'Pending'
-              )}
-            </span>
+              className={`w-2.5 h-2.5 rounded-full ${
+                activeAgent?.available ? 'bg-emerald-400' : 'bg-amber-400'
+              }`}
+            />
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${
+                skill.agentSkillInstalled ? 'bg-emerald-400' : 'bg-amber-400'
+              }`}
+            />
           </div>
-        </div>
-      )}
+        ) : (
+          <div
+            className="rounded-xl border p-3 text-[11px] space-y-2"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+          >
+            <div className="font-semibold flex items-center justify-between">
+              <span>Status</span>
+              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                SHOW-2/3
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span style={{ color: 'var(--text-muted)' }}>Google Drive</span>
+              <span
+                className={
+                  driveConnected
+                    ? 'text-emerald-400 font-medium'
+                    : oauth.hasClientSecret
+                      ? 'text-amber-400'
+                      : 'text-zinc-400'
+                }
+              >
+                {driveConnected ? 'Connected' : oauth.hasClientSecret ? 'Sign in needed' : 'No secret'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span style={{ color: 'var(--text-muted)' }}>Agent ({activeAgent?.id || 'agy'})</span>
+              <span className={activeAgent?.available ? 'text-emerald-400 font-medium' : 'text-amber-400'}>
+                {activeAgent?.available ? 'On PATH' : 'Not found'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span style={{ color: 'var(--text-muted)' }}>Core Skill</span>
+              <span
+                className={
+                  skill.agentSkillInstalled
+                    ? 'text-emerald-400 font-medium flex items-center gap-1'
+                    : 'text-amber-400'
+                }
+              >
+                {skill.agentSkillInstalled ? (
+                  <>
+                    <CheckCircle2 size={11} /> Installed
+                  </>
+                ) : (
+                  'Pending'
+                )}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
     </aside>
   );
 }

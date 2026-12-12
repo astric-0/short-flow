@@ -264,6 +264,7 @@ export function App() {
           onToggleCollapse={handleToggleSidebar}
           activeSection={section}
           onSelectSection={setSection}
+          onOpenSettings={() => setSettingsOpen(true)}
           oauth={boot.oauth}
           skill={boot.skill}
           activeAgent={activeAgent}
