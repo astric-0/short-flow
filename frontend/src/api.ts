@@ -78,6 +78,29 @@ export const api = {
   ): Promise<FeedbackResult> => getApp().RequestChanges(shortId, version, summary, notes),
   approveDraft: (shortId: string, winningVersion: number): Promise<PipelineSnapshot> =>
     getApp().ApproveDraft(shortId, winningVersion),
+  renameShort: (
+    stage: string,
+    shortId: string,
+    displayName: string,
+    newSlug: string
+  ): Promise<PipelineSnapshot> => getApp().RenameShort(stage, shortId, displayName, newSlug),
+  renameVideoFile: (
+    stage: string,
+    shortId: string,
+    version: number,
+    newFileName: string
+  ): Promise<PipelineSnapshot> =>
+    getApp().RenameVideoFile(stage, shortId, version, newFileName),
+  splitVideoToNewShort: (
+    sourceShortId: string,
+    version: number,
+    newSlug: string
+  ): Promise<PipelineSnapshot> =>
+    getApp().SplitVideoToNewShort(sourceShortId, version, newSlug),
+  splitBatchFolderByName: (sourceShortId: string): Promise<PipelineSnapshot> =>
+    getApp().SplitBatchFolderByName(sourceShortId),
+  confirmSingleShort: (shortId: string): Promise<PipelineSnapshot> =>
+    getApp().ConfirmSingleShort(shortId),
   listAgents: (): Promise<AgentStatus[]> => getApp().ListAgents(),
   reloadAgents: (): Promise<AgentStatus[]> => getApp().ReloadAgents(),
   installCoreSkill: (): Promise<SkillStatus> => getApp().InstallCoreSkill(),

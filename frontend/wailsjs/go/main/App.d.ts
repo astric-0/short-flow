@@ -16,6 +16,8 @@ export function CancelTask(arg1:string):Promise<boolean>;
 
 export function CloseWindow():Promise<void>;
 
+export function ConfirmSingleShort(arg1:string):Promise<pipeline.Snapshot>;
+
 export function ConnectGoogleDrive():Promise<main.BootstrapState>;
 
 export function CreateDriveFolder(arg1:string,arg2:string):Promise<drive.Item>;
@@ -58,6 +60,10 @@ export function ReadChannelProfile():Promise<string>;
 
 export function ReloadAgents():Promise<Array<store.AgentStatus>>;
 
+export function RenameShort(arg1:string,arg2:string,arg3:string,arg4:string):Promise<pipeline.Snapshot>;
+
+export function RenameVideoFile(arg1:string,arg2:string,arg3:number,arg4:string):Promise<pipeline.Snapshot>;
+
 export function RequestChanges(arg1:string,arg2:number,arg3:string,arg4:Array<pipeline.FeedbackNote>):Promise<pipeline.FeedbackResult>;
 
 export function SaveChannelProfile(arg1:string):Promise<void>;
@@ -69,6 +75,10 @@ export function SelectDriveRoot(arg1:string,arg2:string):Promise<main.BootstrapS
 export function SetSidebarCollapsed(arg1:boolean):Promise<store.Settings>;
 
 export function ShowAndFocus():Promise<void>;
+
+export function SplitBatchFolderByName(arg1:string):Promise<pipeline.Snapshot>;
+
+export function SplitVideoToNewShort(arg1:string,arg2:number,arg3:string):Promise<pipeline.Snapshot>;
 
 export function SyncDrive():Promise<pipeline.Snapshot>;
 

@@ -209,6 +209,75 @@ export function App() {
     await handleUploadNextVersion(shortId, picked[0].path);
   };
 
+  const handleRenameShortAndFile = async (opts: {
+    stageKey: string;
+    oldShortId: string;
+    displayName: string;
+    newSlug: string;
+    version?: number;
+    newFileName?: string;
+  }) => {
+    const pickList = (snap: PipelineSnapshot) =>
+      opts.stageKey === 'to_be_uploaded'
+        ? snap.toBeUploaded
+        : opts.stageKey === 'uploaded'
+          ? snap.uploaded
+          : snap.drafts;
+
+    const prevFolderId = pickList(boot.pipeline).find(
+      (s) => s.shortId === opts.oldShortId
+    )?.driveFolderId;
+
+    let pipeline = await api.renameShort(
+      opts.stageKey,
+      opts.oldShortId,
+      opts.displayName,
+      opts.newSlug
+    );
+    const list = pickList(pipeline);
+    const normalizedSlug = opts.newSlug
+      .toLowerCase()
+      .trim()
+      .replace(/[_\s]+/g, '-')
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const renamed =
+      (prevFolderId ? list.find((s) => s.driveFolderId === prevFolderId) : undefined) ??
+      list.find((s) => s.shortId === normalizedSlug) ??
+      list.find((s) => s.shortId === opts.oldShortId);
+    const activeSlug = renamed?.shortId || opts.oldShortId;
+    if (opts.version && opts.newFileName && opts.newFileName.trim() !== '') {
+      pipeline = await api.renameVideoFile(
+        opts.stageKey,
+        activeSlug,
+        opts.version,
+        opts.newFileName.trim()
+      );
+    }
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+    setSelectedShortId(activeSlug);
+  };
+
+  const handleSplitVideoToShort = async (
+    sourceShortId: string,
+    version: number,
+    newSlug: string
+  ) => {
+    const pipeline = await api.splitVideoToNewShort(sourceShortId, version, newSlug);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+    if (newSlug.trim()) setSelectedShortId(newSlug.trim());
+  };
+
+  const handleSplitBatchFolder = async (sourceShortId: string) => {
+    const pipeline = await api.splitBatchFolderByName(sourceShortId);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+  };
+
+  const handleConfirmSingleShort = async (shortId: string) => {
+    const pipeline = await api.confirmSingleShort(shortId);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+  };
+
   const handleInstallSkill = async () => {
     const skill = await api.installCoreSkill();
     setBoot((prev) => (prev ? { ...prev, skill } : prev));
@@ -305,6 +374,10 @@ export function App() {
               onRequestChanges={handleRequestChanges}
               onApproveDraft={handleApproveDraft}
               onUploadNextVersion={handlePickAndUploadNextVersion}
+              onRenameShortAndFile={handleRenameShortAndFile}
+              onSplitVideoToShort={handleSplitVideoToShort}
+              onSplitBatchFolder={handleSplitBatchFolder}
+              onConfirmSingleShort={handleConfirmSingleShort}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
               onJumpToSetup={() => setSection('setup')}
@@ -319,6 +392,7 @@ export function App() {
               selectedShortId={selectedShortId}
               onSelectShortId={setSelectedShortId}
               onEnsurePlayable={handleEnsurePlayable}
+              onRenameShortAndFile={handleRenameShortAndFile}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
             />
@@ -332,6 +406,7 @@ export function App() {
               selectedShortId={selectedShortId}
               onSelectShortId={setSelectedShortId}
               onEnsurePlayable={handleEnsurePlayable}
+              onRenameShortAndFile={handleRenameShortAndFile}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
             />

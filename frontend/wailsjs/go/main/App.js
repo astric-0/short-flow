@@ -22,6 +22,10 @@ export function CloseWindow() {
   return window['go']['main']['App']['CloseWindow']();
 }
 
+export function ConfirmSingleShort(arg1) {
+  return window['go']['main']['App']['ConfirmSingleShort'](arg1);
+}
+
 export function ConnectGoogleDrive() {
   return window['go']['main']['App']['ConnectGoogleDrive']();
 }
@@ -106,6 +110,14 @@ export function ReloadAgents() {
   return window['go']['main']['App']['ReloadAgents']();
 }
 
+export function RenameShort(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RenameShort'](arg1, arg2, arg3, arg4);
+}
+
+export function RenameVideoFile(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RenameVideoFile'](arg1, arg2, arg3, arg4);
+}
+
 export function RequestChanges(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RequestChanges'](arg1, arg2, arg3, arg4);
 }
@@ -128,6 +140,14 @@ export function SetSidebarCollapsed(arg1) {
 
 export function ShowAndFocus() {
   return window['go']['main']['App']['ShowAndFocus']();
+}
+
+export function SplitBatchFolderByName(arg1) {
+  return window['go']['main']['App']['SplitBatchFolderByName'](arg1);
+}
+
+export function SplitVideoToNewShort(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SplitVideoToNewShort'](arg1, arg2, arg3);
 }
 
 export function SyncDrive() {

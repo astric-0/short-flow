@@ -566,6 +566,80 @@ func (a *App) ApproveDraft(shortID string, winningVersion int) (pipeline.Snapsho
 	return snap, nil
 }
 
+// RenameShort updates a Short's friendly displayName and/or renames its Drive folder slug & local cache.
+func (a *App) RenameShort(stage, shortID, displayName, newSlug string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.RenameShort(a.baseCtx(), cli, stage, shortID, displayName, newSlug)
+	if err != nil {
+		a.logs.Error("RenameShort(%s/%s) failed: %v", stage, shortID, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// RenameVideoFile renames an individual cut in Drive, state.json, and local cache while keeping version index.
+func (a *App) RenameVideoFile(stage, shortID string, version int, newFileName string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.RenameVideoFile(a.baseCtx(), cli, stage, shortID, version, newFileName)
+	if err != nil {
+		a.logs.Error("RenameVideoFile(%s/%s v%d) failed: %v", stage, shortID, version, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// SplitVideoToNewShort extracts a single cut out of a multi-file Draft folder into its own Short bundle.
+func (a *App) SplitVideoToNewShort(sourceShortID string, version int, newSlug string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.SplitVideoToNewShort(a.baseCtx(), cli, sourceShortID, version, newSlug)
+	if err != nil {
+		a.logs.Error("SplitVideoToNewShort(%s v%d) failed: %v", sourceShortID, version, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// SplitBatchFolderByName groups multi-Short batch folder cuts by filename stem into separate Short folders.
+func (a *App) SplitBatchFolderByName(sourceShortID string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.SplitBatchFolderByName(a.baseCtx(), cli, sourceShortID)
+	if err != nil {
+		a.logs.Error("SplitBatchFolderByName(%s) failed: %v", sourceShortID, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// ConfirmSingleShort marks a multi-file folder as intentionally belonging to one Short.
+func (a *App) ConfirmSingleShort(shortID string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.ConfirmSingleShort(a.baseCtx(), cli, shortID)
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
 // ListAgents re-checks local PATH availability for configured agents.
 func (a *App) ListAgents() []store.AgentStatus {
 	return a.agents.ListStatuses(a.lookPath)

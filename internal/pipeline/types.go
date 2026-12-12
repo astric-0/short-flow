@@ -52,20 +52,23 @@ type FeedbackRound struct {
 
 // ShortState mirrors state.json stored alongside the video bundle in Google Drive.
 type ShortState struct {
-	SchemaVersion   int             `json:"schemaVersion"`
-	ShortID         string          `json:"shortId"`
-	Editor          string          `json:"editor"`
-	Stage           Stage           `json:"stage"`
-	AIStatus        AIStatus        `json:"aiStatus"`
-	LatestVersion   int             `json:"latestVersion"`
-	ApprovedVersion int             `json:"approvedVersion"`
-	Versions        []VersionInfo   `json:"versions"`
-	FeedbackRounds  []FeedbackRound `json:"feedbackRounds"`
-	DriveFolderID   string          `json:"driveFolderId,omitempty"`
-	DriveFolderURL  string          `json:"driveFolderUrl,omitempty"`
-	YouTubeURL      string          `json:"youtubeUrl,omitempty"`
-	PublishedAt     string          `json:"publishedAt,omitempty"`
-	UpdatedAt       string          `json:"updatedAt"`
+	SchemaVersion        int             `json:"schemaVersion"`
+	ShortID              string          `json:"shortId"`
+	DisplayName          string          `json:"displayName,omitempty"`
+	Editor               string          `json:"editor"`
+	Stage                Stage           `json:"stage"`
+	AIStatus             AIStatus        `json:"aiStatus"`
+	LatestVersion        int             `json:"latestVersion"`
+	ApprovedVersion      int             `json:"approvedVersion"`
+	Versions             []VersionInfo   `json:"versions"`
+	FeedbackRounds       []FeedbackRound `json:"feedbackRounds"`
+	SingleShortConfirmed bool            `json:"singleShortConfirmed,omitempty"`
+	HasDistinctGroups    bool            `json:"hasDistinctGroups,omitempty"`
+	DriveFolderID        string          `json:"driveFolderId,omitempty"`
+	DriveFolderURL       string          `json:"driveFolderUrl,omitempty"`
+	YouTubeURL           string          `json:"youtubeUrl,omitempty"`
+	PublishedAt          string          `json:"publishedAt,omitempty"`
+	UpdatedAt            string          `json:"updatedAt"`
 }
 
 // LooseFile represents a raw video file dropped directly into drafts/<editor>/ outside a Short subfolder.

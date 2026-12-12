@@ -551,6 +551,7 @@ func (s *Service) ApproveDraft(ctx context.Context, cli drive.Client, shortID st
 	promotedState := ShortState{
 		SchemaVersion:   1,
 		ShortID:         shortID,
+		DisplayName:     draft.DisplayName,
 		Editor:          draft.Editor,
 		Stage:           StageToBeUploaded,
 		AIStatus:        AIPending,
@@ -676,6 +677,384 @@ func (s *Service) UploadFileToFolder(
 	}
 	s.completeTask(taskID, fmt.Sprintf("Uploaded to %s", folderDisplayName))
 	return uploaded, nil
+}
+
+// RenameShort updates displayName and/or renames the Short's Drive folder slug and local cache directory.
+func (s *Service) RenameShort(ctx context.Context, cli drive.Client, stageKey, shortID, newDisplayName, newSlug string) (Snapshot, error) {
+	if cli == nil {
+		return Snapshot{}, errors.New("Google Drive client is not connected")
+	}
+	s.mu.Lock()
+	snap := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+
+	list, cacheStage := stageSliceAndCache(&snap, stageKey)
+	idx := -1
+	for i := range *list {
+		if (*list)[i].ShortID == shortID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Snapshot{}, fmt.Errorf("short %q not found", shortID)
+	}
+	st := cloneShort((*list)[idx])
+	st.DisplayName = strings.TrimSpace(newDisplayName)
+
+	cleanedSlug := normalizeSlug(newSlug)
+	if cleanedSlug != "" && cleanedSlug != st.ShortID {
+		for _, other := range *list {
+			if other.ShortID == cleanedSlug {
+				return Snapshot{}, fmt.Errorf("a short named %q already exists in this stage", cleanedSlug)
+			}
+		}
+		parentID := parentFolderForShort(snap.Layout, stageKey, st.Editor)
+		if parentID == "" || st.DriveFolderID == "" {
+			return Snapshot{}, errors.New("Drive folder metadata missing; sync Drive first")
+		}
+		if _, err := cli.MoveFile(ctx, st.DriveFolderID, parentID, parentID, cleanedSlug); err != nil {
+			return Snapshot{}, err
+		}
+		if s.cacheMgr != nil {
+			if err := s.cacheMgr.RenameShortDir(cacheStage, st.ShortID, cleanedSlug); err != nil {
+				return Snapshot{}, err
+			}
+		}
+
+		// Keep promoted <YYYY-MM-DD>_<slug>.<ext> filename consistent in ToBeUploaded/Uploaded.
+		if (cacheStage == "to_be_uploaded" || cacheStage == "uploaded") && len(st.Versions) > 0 {
+			oldPrefix := "_" + st.ShortID
+			for vi := range st.Versions {
+				v := &st.Versions[vi]
+				ext := filepath.Ext(v.FileName)
+				base := strings.TrimSuffix(v.FileName, ext)
+				if strings.HasSuffix(base, oldPrefix) {
+					newName := strings.TrimSuffix(base, oldPrefix) + "_" + cleanedSlug + ext
+					moved, err := cli.MoveFile(ctx, v.DriveFileID, st.DriveFolderID, st.DriveFolderID, newName)
+					if err != nil {
+						return Snapshot{}, err
+					}
+					if s.cacheMgr != nil {
+						_ = s.cacheMgr.MoveCachedFile(cacheStage, cleanedSlug, v.FileName, cacheStage, cleanedSlug, moved.Name, moved.ID, moved.ModifiedTime, v.SizeBytes)
+					}
+					v.FileName = moved.Name
+					if moved.ModifiedTime != "" {
+						v.ModifiedTime = moved.ModifiedTime
+					}
+				}
+			}
+		}
+		st.ShortID = cleanedSlug
+	}
+
+	st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
+	if st.DriveFolderID != "" {
+		if err := s.writeStateToDrive(ctx, cli, st.DriveFolderID, st); err != nil {
+			return Snapshot{}, err
+		}
+	}
+
+	(*list)[idx] = st
+	sortShorts(*list)
+
+	s.mu.Lock()
+	s.snapshot = snap
+	s.refreshCacheFlagsLocked()
+	_ = s.saveIndexLocked()
+	out := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+	return out, nil
+}
+
+// RenameVideoFile renames an individual cut inside Drive, state.json, and local cache without losing its version index.
+func (s *Service) RenameVideoFile(ctx context.Context, cli drive.Client, stageKey, shortID string, version int, newFileName string) (Snapshot, error) {
+	if cli == nil {
+		return Snapshot{}, errors.New("Google Drive client is not connected")
+	}
+	cleanName := sanitizeFileRename(newFileName)
+	if cleanName == "" {
+		return Snapshot{}, errors.New("file name cannot be empty")
+	}
+
+	s.mu.Lock()
+	snap := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+
+	list, cacheStage := stageSliceAndCache(&snap, stageKey)
+	idx := -1
+	for i := range *list {
+		if (*list)[i].ShortID == shortID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Snapshot{}, fmt.Errorf("short %q not found", shortID)
+	}
+	st := cloneShort((*list)[idx])
+
+	vIdx := -1
+	for i := range st.Versions {
+		if st.Versions[i].Version == version {
+			vIdx = i
+			break
+		}
+	}
+	if vIdx < 0 {
+		return Snapshot{}, fmt.Errorf("version v%d not found in %q", version, shortID)
+	}
+	orig := st.Versions[vIdx]
+	if filepath.Ext(cleanName) == "" {
+		ext := filepath.Ext(orig.FileName)
+		if ext == "" {
+			ext = ".mp4"
+		}
+		cleanName += ext
+	}
+	if cleanName == orig.FileName {
+		return snap, nil
+	}
+
+	moved, err := cli.MoveFile(ctx, orig.DriveFileID, st.DriveFolderID, st.DriveFolderID, cleanName)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if s.cacheMgr != nil {
+		if err := s.cacheMgr.MoveCachedFile(cacheStage, st.ShortID, orig.FileName, cacheStage, st.ShortID, moved.Name, moved.ID, moved.ModifiedTime, orig.SizeBytes); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	st.Versions[vIdx].FileName = moved.Name
+	if moved.ModifiedTime != "" {
+		st.Versions[vIdx].ModifiedTime = moved.ModifiedTime
+	}
+	st.HasDistinctGroups = !st.SingleShortConfirmed && hasDistinctVideoStems(st.Versions)
+	st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
+
+	if err := s.writeStateToDrive(ctx, cli, st.DriveFolderID, st); err != nil {
+		return Snapshot{}, err
+	}
+
+	(*list)[idx] = st
+	s.mu.Lock()
+	s.snapshot = snap
+	s.refreshCacheFlagsLocked()
+	_ = s.saveIndexLocked()
+	out := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+	return out, nil
+}
+
+// SplitVideoToNewShort extracts a single cut from a multi-file Draft folder into its own <newSlug>/ bundle.
+func (s *Service) SplitVideoToNewShort(ctx context.Context, cli drive.Client, sourceShortID string, version int, newSlug string) (Snapshot, error) {
+	if cli == nil {
+		return Snapshot{}, errors.New("Google Drive client is not connected")
+	}
+	s.mu.Lock()
+	snap := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+
+	srcIdx := -1
+	for i := range snap.Drafts {
+		if snap.Drafts[i].ShortID == sourceShortID {
+			srcIdx = i
+			break
+		}
+	}
+	if srcIdx < 0 {
+		return Snapshot{}, fmt.Errorf("draft %q not found", sourceShortID)
+	}
+	src := cloneShort(snap.Drafts[srcIdx])
+	if len(src.Versions) < 2 {
+		return Snapshot{}, errors.New("this Short only has one video; use Rename instead")
+	}
+
+	var cut *VersionInfo
+	remaining := make([]VersionInfo, 0, len(src.Versions)-1)
+	for i := range src.Versions {
+		if src.Versions[i].Version == version && cut == nil {
+			v := src.Versions[i]
+			cut = &v
+		} else {
+			remaining = append(remaining, src.Versions[i])
+		}
+	}
+	if cut == nil {
+		return Snapshot{}, fmt.Errorf("version v%d not found in %q", version, sourceShortID)
+	}
+
+	targetSlug := normalizeSlug(newSlug)
+	if targetSlug == "" {
+		stem := batchStem(cut.FileName)
+		if stem == "" {
+			stem = sourceShortID + "-split"
+		}
+		targetSlug = uniqueDraftSlug(snap.Drafts, stem)
+	} else {
+		for _, d := range snap.Drafts {
+			if d.ShortID == targetSlug {
+				return Snapshot{}, fmt.Errorf("draft %q already exists", targetSlug)
+			}
+		}
+	}
+
+	editorID := snap.Layout.EditorIDs[src.Editor]
+	if editorID == "" {
+		return Snapshot{}, fmt.Errorf("editor lane %q missing", src.Editor)
+	}
+	newFolder, err := cli.EnsureFolder(ctx, editorID, targetSlug)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	moved, err := cli.MoveFile(ctx, cut.DriveFileID, src.DriveFolderID, newFolder.ID, cut.FileName)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if s.cacheMgr != nil {
+		_ = s.cacheMgr.MoveCachedFile("drafts", src.ShortID, cut.FileName, "drafts", targetSlug, moved.Name, moved.ID, moved.ModifiedTime, cut.SizeBytes)
+	}
+
+	nowStr := s.now().UTC().Format(time.RFC3339)
+	newState := ShortState{
+		SchemaVersion: 1,
+		ShortID:       targetSlug,
+		Editor:        src.Editor,
+		Stage:         StageDraftNeedsReview,
+		AIStatus:      AINone,
+		LatestVersion: 1,
+		Versions: []VersionInfo{{
+			Version:      1,
+			FileName:     moved.Name,
+			DriveFileID:  moved.ID,
+			SizeBytes:    cut.SizeBytes,
+			ModifiedTime: moved.ModifiedTime,
+			UploadedAt:   cut.UploadedAt,
+		}},
+		DriveFolderID:  newFolder.ID,
+		DriveFolderURL: drive.FolderURL(newFolder.ID),
+		UpdatedAt:      nowStr,
+	}
+	if err := s.writeStateToDrive(ctx, cli, newFolder.ID, newState); err != nil {
+		return Snapshot{}, err
+	}
+
+	src.Versions = remaining
+	if len(remaining) > 0 {
+		src.LatestVersion = remaining[len(remaining)-1].Version
+	}
+	src.HasDistinctGroups = !src.SingleShortConfirmed && hasDistinctVideoStems(src.Versions)
+	src.UpdatedAt = nowStr
+	if err := s.writeStateToDrive(ctx, cli, src.DriveFolderID, src); err != nil {
+		return Snapshot{}, err
+	}
+
+	return s.SyncAll(ctx, cli, snap.Layout.RootID, snap.Layout.RootName, src.Editor)
+}
+
+// SplitBatchFolderByName groups videos inside a batch Draft folder by filename stem (preserving _v1/_v2 together) into separate Short folders.
+func (s *Service) SplitBatchFolderByName(ctx context.Context, cli drive.Client, sourceShortID string) (Snapshot, error) {
+	if cli == nil {
+		return Snapshot{}, errors.New("Google Drive client is not connected")
+	}
+	s.mu.Lock()
+	snap := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+
+	var src *ShortState
+	for i := range snap.Drafts {
+		if snap.Drafts[i].ShortID == sourceShortID {
+			d := cloneShort(snap.Drafts[i])
+			src = &d
+			break
+		}
+	}
+	if src == nil {
+		return Snapshot{}, fmt.Errorf("draft %q not found", sourceShortID)
+	}
+
+	groups := groupVersionsByStem(src.Versions, sourceShortID)
+	if len(groups) < 2 {
+		return Snapshot{}, errors.New("videos in this folder do not form multiple distinct Short groups")
+	}
+	editorID := snap.Layout.EditorIDs[src.Editor]
+	if editorID == "" {
+		return Snapshot{}, fmt.Errorf("editor lane %q missing", src.Editor)
+	}
+
+	stems := make([]string, 0, len(groups))
+	for stem := range groups {
+		stems = append(stems, stem)
+	}
+	sort.Strings(stems)
+
+	usedSlugs := append([]ShortState(nil), snap.Drafts...)
+	for _, stem := range stems {
+		cuts := groups[stem]
+		targetSlug := uniqueDraftSlug(usedSlugs, stem)
+		usedSlugs = append(usedSlugs, ShortState{ShortID: targetSlug})
+
+		folder, err := cli.EnsureFolder(ctx, editorID, targetSlug)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		for _, c := range cuts {
+			moved, err := cli.MoveFile(ctx, c.DriveFileID, src.DriveFolderID, folder.ID, c.FileName)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			if s.cacheMgr != nil {
+				_ = s.cacheMgr.MoveCachedFile("drafts", src.ShortID, c.FileName, "drafts", targetSlug, moved.Name, moved.ID, moved.ModifiedTime, c.SizeBytes)
+			}
+		}
+	}
+
+	// Archive the emptied batch container under _archive/drafts/<editor>/ without deleting anything.
+	if snap.Layout.ArchiveDraftsID != "" && src.DriveFolderID != "" {
+		archEd, err := cli.EnsureFolder(ctx, snap.Layout.ArchiveDraftsID, src.Editor)
+		if err == nil {
+			_, _ = cli.MoveFile(ctx, src.DriveFolderID, editorID, archEd.ID, src.ShortID+"-batch")
+		}
+	}
+
+	return s.SyncAll(ctx, cli, snap.Layout.RootID, snap.Layout.RootName, src.Editor)
+}
+
+// ConfirmSingleShort dismisses batch-split warnings for a folder whose files truly belong to one Short.
+func (s *Service) ConfirmSingleShort(ctx context.Context, cli drive.Client, shortID string) (Snapshot, error) {
+	if cli == nil {
+		return Snapshot{}, errors.New("Google Drive client is not connected")
+	}
+	s.mu.Lock()
+	snap := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+
+	idx := -1
+	for i := range snap.Drafts {
+		if snap.Drafts[i].ShortID == shortID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Snapshot{}, fmt.Errorf("draft %q not found", shortID)
+	}
+	st := cloneShort(snap.Drafts[idx])
+	st.SingleShortConfirmed = true
+	st.HasDistinctGroups = false
+	st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
+
+	if err := s.writeStateToDrive(ctx, cli, st.DriveFolderID, st); err != nil {
+		return Snapshot{}, err
+	}
+	snap.Drafts[idx] = st
+
+	s.mu.Lock()
+	s.snapshot = snap
+	_ = s.saveIndexLocked()
+	out := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+	return out, nil
 }
 
 // UploadNewShortDraft creates drafts/<editor>/<slug>/v1.<ext> from a local video file and mirrors it to cache.
@@ -883,6 +1262,10 @@ func (s *Service) reconcileDraftFolder(ctx context.Context, cli drive.Client, ed
 	if len(updatedVersions) > 0 {
 		st.LatestVersion = updatedVersions[len(updatedVersions)-1].Version
 	}
+	if len(st.FeedbackRounds) > 0 {
+		st.SingleShortConfirmed = true
+	}
+	st.HasDistinctGroups = !st.SingleShortConfirmed && hasDistinctVideoStems(updatedVersions)
 	if newCutAdded {
 		st.Stage = StageDraftNeedsReview
 	}
@@ -949,8 +1332,15 @@ func (s *Service) scanPublishedStage(ctx context.Context, cli drive.Client, pare
 			}
 		}
 		st.Stage = stage
+		st.ShortID = folder.Name
 		st.DriveFolderID = folder.ID
 		st.DriveFolderURL = drive.FolderURL(folder.ID)
+		if st.Versions == nil {
+			st.Versions = []VersionInfo{}
+		}
+		if st.FeedbackRounds == nil {
+			st.FeedbackRounds = []FeedbackRound{}
+		}
 		out = append(out, st)
 	}
 	return out, nil
@@ -1115,6 +1505,88 @@ func formatCopyFeedbackMessage(st ShortState, r FeedbackRound) string {
 		lines = append(lines, "Drive folder: "+st.DriveFolderURL)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func stageSliceAndCache(snap *Snapshot, stageKey string) (*[]ShortState, string) {
+	switch stageKey {
+	case "to_be_uploaded":
+		return &snap.ToBeUploaded, "to_be_uploaded"
+	case "uploaded":
+		return &snap.Uploaded, "uploaded"
+	default:
+		return &snap.Drafts, "drafts"
+	}
+}
+
+func parentFolderForShort(layout drive.RootLayout, stageKey, editor string) string {
+	switch stageKey {
+	case "to_be_uploaded":
+		return layout.ToBeUploadedID
+	case "uploaded":
+		return layout.UploadedID
+	default:
+		return layout.EditorIDs[editor]
+	}
+}
+
+func sanitizeFileRename(in string) string {
+	cleaned := strings.TrimSpace(filepath.Base(strings.ReplaceAll(in, "\\", "/")))
+	if cleaned == "" || cleaned == "." || cleaned == ".." {
+		return ""
+	}
+	return cleaned
+}
+
+func batchStem(fileName string) string {
+	base := strings.TrimSuffix(fileName, filepath.Ext(fileName))
+	stripped := versionRegex.ReplaceAllString(base, " ")
+	return normalizeSlug(stripped)
+}
+
+func hasDistinctVideoStems(versions []VersionInfo) bool {
+	if len(versions) < 2 {
+		return false
+	}
+	stems := make(map[string]struct{})
+	for _, v := range versions {
+		stem := batchStem(v.FileName)
+		if stem != "" {
+			stems[stem] = struct{}{}
+		}
+	}
+	return len(stems) >= 2
+}
+
+func groupVersionsByStem(versions []VersionInfo, fallback string) map[string][]VersionInfo {
+	groups := make(map[string][]VersionInfo)
+	for _, v := range versions {
+		stem := batchStem(v.FileName)
+		if stem == "" {
+			stem = fallback
+		}
+		groups[stem] = append(groups[stem], v)
+	}
+	return groups
+}
+
+func uniqueDraftSlug(existing []ShortState, desired string) string {
+	base := normalizeSlug(desired)
+	if base == "" {
+		base = "short"
+	}
+	used := make(map[string]bool, len(existing))
+	for _, d := range existing {
+		used[d.ShortID] = true
+	}
+	if !used[base] {
+		return base
+	}
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s-%d", base, i)
+		if !used[candidate] {
+			return candidate
+		}
+	}
 }
 
 func detectMimeType(fileName string) string {

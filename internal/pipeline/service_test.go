@@ -382,3 +382,138 @@ func TestUploadToAnyFolderAndDraftVersions(t *testing.T) {
 		t.Fatalf("UploadNextDraftVersion failed: %v (%+v)", err, snap)
 	}
 }
+
+func TestRenameShortVideoFileAndBatchSplitting(t *testing.T) {
+	baseDir := t.TempDir()
+	cacheMgr := cache.NewManager(t.TempDir())
+	mediaSrv, err := media.Start()
+	if err != nil {
+		t.Fatalf("media.Start failed: %v", err)
+	}
+	defer mediaSrv.Close()
+
+	tracker := tasks.NewTracker(nil)
+	svc, err := NewService(baseDir, cacheMgr, mediaSrv, tracker)
+	if err != nil {
+		t.Fatalf("NewService failed: %v", err)
+	}
+	svc.now = func() time.Time { return time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC) }
+
+	md := newMockDrive()
+	ctx := context.Background()
+	layout, err := svc.BootstrapRoot(ctx, md, "", "ShortFlow", "editor-1")
+	if err != nil {
+		t.Fatalf("BootstrapRoot failed: %v", err)
+	}
+
+	// 1. Editor drops multiple Shorts with versions into one batch folder "Week1".
+	batch := md.putFolder(layout.EditorIDs["editor-1"], "Week1")
+	md.putFile(batch.ID, "gym_v1.mp4", []byte("GYM_V1"))
+	md.putFile(batch.ID, "gym_v2.mp4", []byte("GYM_V2"))
+	md.putFile(batch.ID, "sleep_v1.mp4", []byte("SLEEP_V1"))
+
+	snap, err := svc.SyncAll(ctx, md, layout.RootID, "ShortFlow", "editor-1")
+	if err != nil {
+		t.Fatalf("SyncAll batch failed: %v", err)
+	}
+	if len(snap.Drafts) != 1 || !snap.Drafts[0].HasDistinctGroups {
+		t.Fatalf("expected HasDistinctGroups=true on Week1 batch, got %+v", snap.Drafts)
+	}
+
+	// Cache gym_v1.mp4 before splitting to verify local cache relocates without re-download.
+	if _, err := svc.EnsureVideoPlayable(ctx, md, "drafts", "Week1", 1); err != nil {
+		t.Fatalf("cache gym_v1 before split failed: %v", err)
+	}
+
+	// 2. Group & Split batch folder by stem -> creates gym/ (v1, v2) and sleep/ (v1).
+	snap, err = svc.SplitBatchFolderByName(ctx, md, "Week1")
+	if err != nil {
+		t.Fatalf("SplitBatchFolderByName failed: %v", err)
+	}
+	if len(snap.Drafts) != 2 {
+		t.Fatalf("expected 2 Shorts after split, got %d (%+v)", len(snap.Drafts), snap.Drafts)
+	}
+
+	var gym, sleep *ShortState
+	for i := range snap.Drafts {
+		switch snap.Drafts[i].ShortID {
+		case "gym":
+			gym = &snap.Drafts[i]
+		case "sleep":
+			sleep = &snap.Drafts[i]
+		}
+	}
+	if gym == nil || len(gym.Versions) != 2 || !gym.Versions[0].Cached || gym.HasDistinctGroups {
+		t.Fatalf("unexpected gym split state: %+v", gym)
+	}
+	if sleep == nil || len(sleep.Versions) != 1 || sleep.Versions[0].Version != 1 {
+		t.Fatalf("unexpected sleep split state: %+v", sleep)
+	}
+
+	// 3. Rename individual video file while preserving version 1 and cache hit.
+	snap, err = svc.RenameVideoFile(ctx, md, "drafts", "gym", 1, "protein-hook-cut-1")
+	if err != nil {
+		t.Fatalf("RenameVideoFile failed: %v", err)
+	}
+	gymAfterRename := snap.Drafts[0]
+	if gymAfterRename.ShortID != "gym" {
+		gymAfterRename = snap.Drafts[1]
+	}
+	if gymAfterRename.Versions[0].FileName != "protein-hook-cut-1.mp4" || gymAfterRename.Versions[0].Version != 1 || !gymAfterRename.Versions[0].Cached {
+		t.Fatalf("unexpected renamed video file state: %+v", gymAfterRename.Versions[0])
+	}
+
+	// 4. Rename Short (DisplayName + Slug) and verify cache & Drive survive.
+	snap, err = svc.RenameShort(ctx, md, "drafts", "gym", "Gym Protein Myth — Hook A", "gym-protein-myth")
+	if err != nil {
+		t.Fatalf("RenameShort failed: %v", err)
+	}
+	play, err := svc.EnsureVideoPlayable(ctx, md, "drafts", "gym-protein-myth", 1)
+	if err != nil || !play.CacheHit {
+		t.Fatalf("expected cache hit after RenameShort, hit=%v err=%v", play.CacheHit, err)
+	}
+
+	// 5. Approve and verify DisplayName carries to ToBeUploaded, and RenameShort in ToBeUploaded renames promoted file.
+	snap, err = svc.ApproveDraft(ctx, md, "gym-protein-myth", 2)
+	if err != nil || len(snap.ToBeUploaded) != 1 || snap.ToBeUploaded[0].DisplayName != "Gym Protein Myth — Hook A" {
+		t.Fatalf("ApproveDraft failed to preserve DisplayName: %+v (%v)", snap.ToBeUploaded, err)
+	}
+	snap, err = svc.RenameShort(ctx, md, "to_be_uploaded", "gym-protein-myth", "Final Gym Hook", "final-gym-hook")
+	if err != nil {
+		t.Fatalf("RenameShort in ToBeUploaded failed: %v", err)
+	}
+	if snap.ToBeUploaded[0].ShortID != "final-gym-hook" || snap.ToBeUploaded[0].Versions[0].FileName != "2026-12-12_final-gym-hook.mp4" {
+		t.Fatalf("unexpected ToBeUploaded state after RenameShort: %+v", snap.ToBeUploaded[0])
+	}
+
+	// 6. Test SplitVideoToNewShort and ConfirmSingleShort on a 2-cut folder.
+	mix := md.putFolder(layout.EditorIDs["editor-1"], "mixed")
+	md.putFile(mix.ID, "alpha.mp4", []byte("ALPHA"))
+	md.putFile(mix.ID, "beta.mp4", []byte("BETA"))
+	snap, err = svc.SyncAll(ctx, md, layout.RootID, "ShortFlow", "editor-1")
+	if err != nil {
+		t.Fatalf("SyncAll mixed failed: %v", err)
+	}
+	snap, err = svc.ConfirmSingleShort(ctx, md, "mixed")
+	if err != nil {
+		t.Fatalf("ConfirmSingleShort failed: %v", err)
+	}
+	for _, d := range snap.Drafts {
+		if d.ShortID == "mixed" && d.HasDistinctGroups {
+			t.Fatalf("expected ConfirmSingleShort to clear HasDistinctGroups: %+v", d)
+		}
+	}
+	snap, err = svc.SplitVideoToNewShort(ctx, md, "mixed", 2, "beta-short")
+	if err != nil {
+		t.Fatalf("SplitVideoToNewShort failed: %v", err)
+	}
+	foundBeta := false
+	for _, d := range snap.Drafts {
+		if d.ShortID == "beta-short" && len(d.Versions) == 1 && d.Versions[0].FileName == "beta.mp4" {
+			foundBeta = true
+		}
+	}
+	if !foundBeta {
+		t.Fatalf("expected beta-short after SplitVideoToNewShort: %+v", snap.Drafts)
+	}
+}

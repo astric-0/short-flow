@@ -119,6 +119,7 @@ export interface FeedbackRound {
 export interface ShortState {
   schemaVersion: number;
   shortId: string;
+  displayName?: string;
   editor: string;
   stage: ShortStage;
   aiStatus: AIStatus;
@@ -126,6 +127,8 @@ export interface ShortState {
   approvedVersion: number;
   versions: VersionInfo[];
   feedbackRounds: FeedbackRound[];
+  singleShortConfirmed?: boolean;
+  hasDistinctGroups?: boolean;
   driveFolderId?: string;
   driveFolderUrl?: string;
   youtubeUrl?: string;

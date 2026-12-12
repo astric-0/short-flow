@@ -11,12 +11,16 @@ import {
   FolderPlus,
   HardDrive,
   MessageSquarePlus,
+  Pencil,
   Plus,
   RefreshCw,
+  Scissors,
+  Search,
   Send,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { RenameModal } from './RenameModal';
 import type {
   FeedbackNote,
   FeedbackResult,
@@ -43,6 +47,17 @@ interface DraftsViewProps {
   ) => Promise<FeedbackResult>;
   onApproveDraft: (shortId: string, winningVersion: number) => Promise<void>;
   onUploadNextVersion: (shortId: string) => Promise<void>;
+  onRenameShortAndFile: (opts: {
+    stageKey: string;
+    oldShortId: string;
+    displayName: string;
+    newSlug: string;
+    version?: number;
+    newFileName?: string;
+  }) => Promise<void>;
+  onSplitVideoToShort: (sourceShortId: string, version: number, newSlug: string) => Promise<void>;
+  onSplitBatchFolder: (sourceShortId: string) => Promise<void>;
+  onConfirmSingleShort: (shortId: string) => Promise<void>;
   onOpenPath: (path: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
   onJumpToSetup: () => void;
@@ -75,11 +90,19 @@ export function DraftsView({
   onRequestChanges,
   onApproveDraft,
   onUploadNextVersion,
+  onRenameShortAndFile,
+  onSplitVideoToShort,
+  onSplitBatchFolder,
+  onConfirmSingleShort,
   onOpenPath,
   onOpenExternalUrl,
   onJumpToSetup,
 }: DraftsViewProps) {
   const [filter, setFilter] = useState<'all' | 'needs_review' | 'changes_requested'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [splitPromptOpen, setSplitPromptOpen] = useState(false);
+  const [splitSlug, setSplitSlug] = useState('');
   const [selectedVersion, setSelectedVersion] = useState<number>(0);
   const [playback, setPlayback] = useState<PlaybackResult | null>(null);
   const [loadingVideo, setLoadingVideo] = useState(false);
@@ -104,12 +127,27 @@ export function DraftsView({
   const looseList = pipeline?.looseDrafts ?? [];
 
   const filteredDrafts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return draftsList.filter((d) => {
-      if (filter === 'needs_review') return d.stage === 'draft_needs_review';
-      if (filter === 'changes_requested') return d.stage === 'draft_changes_requested';
-      return true;
+      if (filter === 'needs_review' && d.stage !== 'draft_needs_review') return false;
+      if (filter === 'changes_requested' && d.stage !== 'draft_changes_requested') return false;
+      if (!q) return true;
+      if (d.shortId.toLowerCase().includes(q)) return true;
+      if ((d.displayName || '').toLowerCase().includes(q)) return true;
+      if (d.editor.toLowerCase().includes(q)) return true;
+      if ((d.versions ?? []).some((v) => v.fileName.toLowerCase().includes(q))) return true;
+      if (
+        (d.feedbackRounds ?? []).some(
+          (r) =>
+            r.summary.toLowerCase().includes(q) ||
+            (r.notes ?? []).some((n) => n.text.toLowerCase().includes(q))
+        )
+      ) {
+        return true;
+      }
+      return false;
     });
-  }, [draftsList, filter]);
+  }, [draftsList, filter, searchQuery]);
 
   const activeDraft: ShortState | undefined = useMemo(() => {
     return (
@@ -138,6 +176,8 @@ export function DraftsView({
     setCopied(false);
     setActionError('');
     setConfirmApprove(false);
+    setSplitPromptOpen(false);
+    setSplitSlug('');
   }, [activeDraft?.shortId]);
 
   useEffect(() => {
@@ -385,6 +425,22 @@ export function DraftsView({
             </button>
           </div>
 
+          <div className="relative">
+            <Search
+              size={12}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: 'var(--text-muted)' }}
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search titles, slugs, filenames..."
+              className="w-full pl-7 pr-2.5 py-1 rounded-lg border text-[11px] outline-none"
+              style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+            />
+          </div>
+
           <div className="flex items-center gap-1 text-[10px]">
             {(
               [
@@ -441,7 +497,16 @@ export function DraftsView({
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold truncate">{d.shortId}</span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">
+                        {d.displayName || d.shortId}
+                      </div>
+                      {d.displayName && (
+                        <div className="text-[10px] font-mono truncate" style={{ color: 'var(--text-muted)' }}>
+                          {d.shortId}
+                        </div>
+                      )}
+                    </div>
                     <span
                       className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium shrink-0 ${
                         isNeedsReview
@@ -486,16 +551,35 @@ export function DraftsView({
           <div className="flex-1 flex flex-col p-4 min-w-0 min-h-0">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
               <div className="flex items-center gap-2 min-w-0">
-                <h2 className="text-sm font-semibold truncate">{activeDraft.shortId}</h2>
+                <h2 className="text-sm font-semibold truncate">
+                  {activeDraft.displayName || activeDraft.shortId}
+                </h2>
+                {activeDraft.displayName && (
+                  <span
+                    className="text-[10px] font-mono px-1.5 py-0.5 rounded border truncate max-w-[160px]"
+                    style={{ borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+                  >
+                    {activeDraft.shortId}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRenameOpen(true)}
+                  className="p-1 rounded border hover:opacity-85 shrink-0"
+                  style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  title="Rename Short title, folder slug, or video filename"
+                >
+                  <Pencil size={12} />
+                </button>
                 <span
-                  className="text-[11px] px-2 py-0.5 rounded-full border"
+                  className="text-[11px] px-2 py-0.5 rounded-full border shrink-0"
                   style={{ borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
                 >
                   {activeDraft.editor}
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {activeDraft.versions.map((v) => {
                   const active = v.version === selectedVersion;
                   return (
@@ -508,12 +592,31 @@ export function DraftsView({
                         background: active ? 'var(--accent-soft)' : 'var(--bg-card)',
                         borderColor: active ? 'var(--accent)' : 'var(--border-main)',
                       }}
+                      title={v.fileName}
                     >
                       <span>v{v.version}</span>
                       {v.cached && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
                     </button>
                   );
                 })}
+
+                {activeDraft.versions.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = activeDraft.versions.find((v) => v.version === selectedVersion);
+                      setSplitSlug(
+                        (cur?.fileName || '').replace(/\.[^.]+$/, '').replace(/[_-]?v\d+$/i, '')
+                      );
+                      setSplitPromptOpen((o) => !o);
+                    }}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg border text-xs hover:opacity-85"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                    title="Split this cut out into its own separate Short folder"
+                  >
+                    <Scissors size={12} />
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -561,6 +664,106 @@ export function DraftsView({
                 )}
               </div>
             </div>
+
+            {/* Batch multi-Short folder warning or manual split prompt */}
+            {activeDraft.hasDistinctGroups && !activeDraft.singleShortConfirmed && (
+              <div
+                className="mb-2.5 rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                style={{ background: 'var(--accent-soft)', borderColor: 'var(--accent)' }}
+              >
+                <div>
+                  <span className="font-semibold">Multiple distinct video names detected in this folder.</span>{' '}
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    Are these different Shorts or versions of one Short?
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={async () => {
+                      setActionError('');
+                      setSubmitting(true);
+                      try {
+                        await onSplitBatchFolder(activeDraft.shortId);
+                      } catch (err: any) {
+                        setActionError(err?.message || String(err));
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-white font-medium hover:opacity-90"
+                    style={{ background: 'var(--accent)' }}
+                  >
+                    Group &amp; Split into Separate Shorts
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={async () => {
+                      setActionError('');
+                      setSubmitting(true);
+                      try {
+                        await onConfirmSingleShort(activeDraft.shortId);
+                      } catch (err: any) {
+                        setActionError(err?.message || String(err));
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg border hover:opacity-85"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  >
+                    Keep as 1 Short
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {splitPromptOpen && (
+              <div
+                className="mb-2.5 rounded-xl border p-2.5 flex flex-wrap items-center gap-2 text-xs"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--accent)' }}
+              >
+                <span className="font-medium">Extract v{selectedVersion} to new Short slug:</span>
+                <input
+                  type="text"
+                  value={splitSlug}
+                  onChange={(e) => setSplitSlug(e.target.value)}
+                  placeholder="new-short-slug"
+                  className="flex-1 min-w-[140px] px-2.5 py-1 rounded-lg border font-mono outline-none"
+                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                />
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={async () => {
+                    setActionError('');
+                    setSubmitting(true);
+                    try {
+                      await onSplitVideoToShort(activeDraft.shortId, selectedVersion, splitSlug);
+                      setSplitPromptOpen(false);
+                    } catch (err: any) {
+                      setActionError(err?.message || String(err));
+                    } finally {
+                      setSubmitting(false);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg text-white font-medium hover:opacity-90"
+                  style={{ background: 'var(--accent)' }}
+                >
+                  Split Cut
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSplitPromptOpen(false)}
+                  className="px-2 py-1 rounded-lg border hover:opacity-85"
+                  style={{ borderColor: 'var(--border-main)' }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
 
             {/* Video Container */}
             <div
@@ -799,6 +1002,14 @@ export function DraftsView({
           </div>
         </div>
       )}
+      <RenameModal
+        open={renameOpen}
+        stageKey="drafts"
+        item={activeDraft}
+        activeVersion={activeDraft?.versions?.find((v) => v.version === selectedVersion)}
+        onClose={() => setRenameOpen(false)}
+        onSave={onRenameShortAndFile}
+      />
     </div>
   );
 }

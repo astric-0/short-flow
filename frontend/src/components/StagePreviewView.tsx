@@ -5,8 +5,11 @@ import {
   ExternalLink,
   FolderOpen,
   HardDrive,
+  Pencil,
+  Search,
   Sparkles,
 } from 'lucide-react';
+import { RenameModal } from './RenameModal';
 import type { PlaybackResult, ShortState } from '../types';
 
 interface StagePreviewViewProps {
@@ -16,6 +19,14 @@ interface StagePreviewViewProps {
   selectedShortId: string;
   onSelectShortId: (id: string) => void;
   onEnsurePlayable: (stage: string, shortId: string, version: number) => Promise<PlaybackResult>;
+  onRenameShortAndFile: (opts: {
+    stageKey: string;
+    oldShortId: string;
+    displayName: string;
+    newSlug: string;
+    version?: number;
+    newFileName?: string;
+  }) => Promise<void>;
   onOpenPath: (path: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
 }
@@ -27,16 +38,35 @@ export function StagePreviewView({
   selectedShortId,
   onSelectShortId,
   onEnsurePlayable,
+  onRenameShortAndFile,
   onOpenPath,
   onOpenExternalUrl,
 }: StagePreviewViewProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [renameOpen, setRenameOpen] = useState(false);
   const [playback, setPlayback] = useState<PlaybackResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
 
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((item) => {
+      if (item.shortId.toLowerCase().includes(q)) return true;
+      if ((item.displayName || '').toLowerCase().includes(q)) return true;
+      if (item.editor.toLowerCase().includes(q)) return true;
+      if ((item.versions ?? []).some((v) => v.fileName.toLowerCase().includes(q))) return true;
+      return false;
+    });
+  }, [items, searchQuery]);
+
   const activeItem = useMemo(() => {
-    return items.find((i) => i.shortId === selectedShortId) ?? items[0];
-  }, [items, selectedShortId]);
+    return (
+      items.find((i) => i.shortId === selectedShortId) ??
+      filteredItems[0] ??
+      items[0]
+    );
+  }, [items, filteredItems, selectedShortId]);
 
   useEffect(() => {
     if (activeItem && activeItem.shortId !== selectedShortId) {
@@ -95,62 +125,114 @@ export function StagePreviewView({
   return (
     <div className="h-full flex min-h-0">
       <div
-        className="w-72 border-r flex flex-col shrink-0 overflow-y-auto p-2.5 space-y-2"
+        className="w-72 border-r flex flex-col shrink-0 min-h-0"
         style={{ borderColor: 'var(--border-main)', background: 'var(--bg-sidebar)' }}
       >
-        <div className="text-xs font-semibold px-1 pb-1">
-          {title} ({items.length})
+        <div className="p-2.5 border-b space-y-2" style={{ borderColor: 'var(--border-main)' }}>
+          <div className="text-xs font-semibold px-0.5">
+            {title} ({items.length})
+          </div>
+          <div className="relative">
+            <Search
+              size={12}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: 'var(--text-muted)' }}
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search titles, slugs, filenames..."
+              className="w-full pl-7 pr-2.5 py-1 rounded-lg border text-[11px] outline-none"
+              style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+            />
+          </div>
         </div>
-        {items.map((item) => {
-          const selected = activeItem?.shortId === item.shortId;
-          const v = item.versions[0];
-          return (
-            <button
-              key={item.shortId}
-              type="button"
-              onClick={() => onSelectShortId(item.shortId)}
-              className="w-full text-left rounded-xl border p-2.5 space-y-1 transition-colors"
-              style={{
-                background: selected ? 'var(--bg-card)' : 'var(--bg-app)',
-                borderColor: selected ? 'var(--accent)' : 'var(--border-main)',
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold truncate">{item.shortId}</span>
-                <span
-                  className="text-[10px] px-1.5 py-0.5 rounded-full"
-                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-                >
-                  {stageKey === 'to_be_uploaded' ? `AI: ${item.aiStatus}` : 'Published'}
-                </span>
-              </div>
-              <div
-                className="flex items-center justify-between text-[11px]"
-                style={{ color: 'var(--text-muted)' }}
+
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+          {filteredItems.map((item) => {
+            const selected = activeItem?.shortId === item.shortId;
+            const v = item.versions[0];
+            return (
+              <button
+                key={item.shortId}
+                type="button"
+                onClick={() => onSelectShortId(item.shortId)}
+                className="w-full text-left rounded-xl border p-2.5 space-y-1 transition-colors"
+                style={{
+                  background: selected ? 'var(--bg-card)' : 'var(--bg-app)',
+                  borderColor: selected ? 'var(--accent)' : 'var(--border-main)',
+                }}
               >
-                <span className="truncate">{v?.fileName || item.shortId}</span>
-                {v?.cached && (
-                  <span className="text-emerald-400 flex items-center gap-0.5 shrink-0">
-                    <HardDrive size={10} /> Cached
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">
+                      {item.displayName || item.shortId}
+                    </div>
+                    {item.displayName && (
+                      <div className="text-[10px] font-mono truncate" style={{ color: 'var(--text-muted)' }}>
+                        {item.shortId}
+                      </div>
+                    )}
+                  </div>
+                  <span
+                    className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0"
+                    style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  >
+                    {stageKey === 'to_be_uploaded' ? `AI: ${item.aiStatus}` : 'Published'}
                   </span>
-                )}
-              </div>
-            </button>
-          );
-        })}
+                </div>
+                <div
+                  className="flex items-center justify-between text-[11px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <span className="truncate">{v?.fileName || item.shortId}</span>
+                  {v?.cached && (
+                    <span className="text-emerald-400 flex items-center gap-0.5 shrink-0">
+                      <HardDrive size={10} /> Cached
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {activeItem && (
         <div className="flex-1 flex flex-col lg:flex-row min-w-0 min-h-0">
           <div className="flex-1 flex flex-col p-4 min-w-0 min-h-0">
             <div className="flex items-center justify-between pb-3 gap-2">
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold truncate">{activeItem.shortId}</h2>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Promoted from {activeItem.editor || 'editor'} (approved v{activeItem.approvedVersion || 1})
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold truncate">
+                      {activeItem.displayName || activeItem.shortId}
+                    </h2>
+                    {activeItem.displayName && (
+                      <span
+                        className="text-[10px] font-mono px-1.5 py-0.5 rounded border truncate"
+                        style={{ borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+                      >
+                        {activeItem.shortId}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setRenameOpen(true)}
+                      className="p-1 rounded border hover:opacity-85 shrink-0"
+                      style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                      title="Rename Short title, folder slug, or video filename"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Promoted from {activeItem.editor || 'editor'} (approved v{activeItem.approvedVersion || 1})
+                  </div>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {playback?.localPath && (
                   <button
                     type="button"
@@ -241,6 +323,15 @@ export function StagePreviewView({
           </div>
         </div>
       )}
+
+      <RenameModal
+        open={renameOpen}
+        stageKey={stageKey}
+        item={activeItem}
+        activeVersion={activeItem?.versions?.[0]}
+        onClose={() => setRenameOpen(false)}
+        onSave={onRenameShortAndFile}
+      />
     </div>
   );
 }

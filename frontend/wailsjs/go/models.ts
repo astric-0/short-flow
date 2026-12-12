@@ -209,6 +209,7 @@ export namespace pipeline {
 	export class ShortState {
 	    schemaVersion: number;
 	    shortId: string;
+	    displayName?: string;
 	    editor: string;
 	    stage: string;
 	    aiStatus: string;
@@ -216,6 +217,8 @@ export namespace pipeline {
 	    approvedVersion: number;
 	    versions: VersionInfo[];
 	    feedbackRounds: FeedbackRound[];
+	    singleShortConfirmed?: boolean;
+	    hasDistinctGroups?: boolean;
 	    driveFolderId?: string;
 	    driveFolderUrl?: string;
 	    youtubeUrl?: string;
@@ -230,6 +233,7 @@ export namespace pipeline {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.schemaVersion = source["schemaVersion"];
 	        this.shortId = source["shortId"];
+	        this.displayName = source["displayName"];
 	        this.editor = source["editor"];
 	        this.stage = source["stage"];
 	        this.aiStatus = source["aiStatus"];
@@ -237,6 +241,8 @@ export namespace pipeline {
 	        this.approvedVersion = source["approvedVersion"];
 	        this.versions = this.convertValues(source["versions"], VersionInfo);
 	        this.feedbackRounds = this.convertValues(source["feedbackRounds"], FeedbackRound);
+	        this.singleShortConfirmed = source["singleShortConfirmed"];
+	        this.hasDistinctGroups = source["hasDistinctGroups"];
 	        this.driveFolderId = source["driveFolderId"];
 	        this.driveFolderUrl = source["driveFolderUrl"];
 	        this.youtubeUrl = source["youtubeUrl"];

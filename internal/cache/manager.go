@@ -215,6 +215,63 @@ func (m *Manager) PromoteCopy(srcPath string, dst Spec) (string, error) {
 	return target, nil
 }
 
+// RenameShortDir moves a Short's local cache directory when its slug changes (zero re-download).
+func (m *Manager) RenameShortDir(stage, oldShortID, newShortID string) error {
+	base := m.BaseDir()
+	if strings.TrimSpace(base) == "" || oldShortID == "" || newShortID == "" || oldShortID == newShortID {
+		return nil
+	}
+	stageSeg := sanitizeSegment(stage, "drafts")
+	oldDir := filepath.Join(base, stageSeg, sanitizeSegment(oldShortID, "short"))
+	newDir := filepath.Join(base, stageSeg, sanitizeSegment(newShortID, "short"))
+	if _, err := os.Stat(oldDir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if _, err := os.Stat(newDir); err == nil {
+		return fmt.Errorf("local cache directory %s already exists", newDir)
+	}
+	return os.Rename(oldDir, newDir)
+}
+
+// MoveCachedFile relocates a cached video and its .cachemeta.json to another stage/short/filename via os.Rename.
+func (m *Manager) MoveCachedFile(
+	srcStage, srcShortID, srcFileName string,
+	dstStage, dstShortID, dstFileName string,
+	driveFileID, modifiedTime string, sizeBytes int64,
+) error {
+	srcPath, err := m.TargetPath(Spec{Stage: srcStage, ShortID: srcShortID, FileName: srcFileName})
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(srcPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	dstPath, err := m.TargetPath(Spec{Stage: dstStage, ShortID: dstShortID, FileName: dstFileName})
+	if err != nil {
+		return err
+	}
+	if srcPath == dstPath {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(srcPath, dstPath); err != nil {
+		return err
+	}
+	if _, err := os.Stat(metaPath(srcPath)); err == nil {
+		_ = os.Rename(metaPath(srcPath), metaPath(dstPath))
+	}
+	meta := cacheMeta{
+		DriveFileID:  driveFileID,
+		ModifiedTime: modifiedTime,
+		SizeBytes:    sizeBytes,
+		CachedAt:     time.Now().UTC().Format(time.RFC3339),
+	}
+	raw, _ := json.MarshalIndent(meta, "", "  ")
+	return store.WriteAtomic(metaPath(dstPath), append(raw, '\n'))
+}
+
 // TotalBytes computes total cached video bytes currently stored under baseDir.
 func (m *Manager) TotalBytes() (int64, error) {
 	base := m.BaseDir()
