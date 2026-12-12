@@ -1,0 +1,143 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSettingsStoreDefaultsClampingAndPersistence(t *testing.T) {
+	base := t.TempDir()
+	st, err := NewSettingsStore(base)
+	if err != nil {
+		t.Fatalf("NewSettingsStore failed: %v", err)
+	}
+	got := st.Get()
+	if got.Theme != "dark" || got.MaxCacheGB != 10 || got.ActiveAgentID != "agy" {
+		t.Fatalf("unexpected defaults: %+v", got)
+	}
+
+	got.Theme = "invalid-theme"
+	got.MaxCacheGB = 999
+	got.InitialEditor = "editor-maya"
+	got.CacheDir = filepath.Join(base, "hijack")
+	saved, err := st.Save(got)
+	if err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	if saved.Theme != "dark" || saved.MaxCacheGB != 200 || saved.InitialEditor != "editor-maya" {
+		t.Fatalf("unexpected clamped save: %+v", saved)
+	}
+	// Save must preserve existing CacheDir unless SetCacheDir is called.
+	if saved.CacheDir != filepath.Join(base, "cache") {
+		t.Fatalf("Save should preserve CacheDir, got %q", saved.CacheDir)
+	}
+
+	newCache := filepath.Join(base, "custom-cache")
+	updated, err := st.SetCacheDir(newCache)
+	if err != nil || updated.CacheDir != newCache {
+		t.Fatalf("SetCacheDir failed: %v (%+v)", err, updated)
+	}
+
+	// Reload from disk.
+	reloaded, err := NewSettingsStore(base)
+	if err != nil {
+		t.Fatalf("reload failed: %v", err)
+	}
+	if reloaded.Get().InitialEditor != "editor-maya" || reloaded.Get().CacheDir != newCache {
+		t.Fatalf("unexpected reloaded settings: %+v", reloaded.Get())
+	}
+
+	// Verify custom themes including cosmic purple persist without fallback clamping.
+	purpleSaved, err := reloaded.Save(Settings{Theme: "purple"})
+	if err != nil || purpleSaved.Theme != "purple" {
+		t.Fatalf("expected purple theme to persist, got %q (%v)", purpleSaved.Theme, err)
+	}
+}
+
+func TestSettingsStoreFailsLoudlyOnCorruptJSON(t *testing.T) {
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "settings.json"), []byte("{corrupt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewSettingsStore(base); err == nil {
+		t.Fatal("expected parse error on corrupt settings.json")
+	}
+}
+
+func TestAgentStoreSeedingAndAvailability(t *testing.T) {
+	base := t.TempDir()
+	as, err := NewAgentStore(base)
+	if err != nil {
+		t.Fatalf("NewAgentStore failed: %v", err)
+	}
+	statuses := as.ListStatuses(func(cmd string) (string, error) {
+		if cmd == "agy" {
+			return `C:\bin\agy.exe`, nil
+		}
+		return "", errors.New("not found")
+	})
+	if len(statuses) != 3 {
+		t.Fatalf("expected 3 default agents, got %d", len(statuses))
+	}
+	if !statuses[0].Available || statuses[0].ResolvedCommand != `C:\bin\agy.exe` {
+		t.Fatalf("expected agy available, got %+v", statuses[0])
+	}
+	if statuses[1].Available {
+		t.Fatalf("expected claude unavailable, got %+v", statuses[1])
+	}
+}
+
+func TestOAuthStoreImportValidation(t *testing.T) {
+	base := t.TempDir()
+	osStore := NewOAuthStore(base)
+
+	// Reject web-app OAuth JSON clearly.
+	webJSON := []byte(`{"web":{"client_id":"123","client_secret":"sec"}}`)
+	if _, err := osStore.ImportClientSecret(webJSON); err == nil || !strings.Contains(err.Error(), "Desktop app") {
+		t.Fatalf("expected Desktop app guidance error, got %v", err)
+	}
+
+	// Accept installed Desktop JSON and mask preview.
+	desktopJSON := []byte(`{"installed":{"client_id":"1234567890abcdef.apps.googleusercontent.com","client_secret":"topsecret"}}`)
+	st, err := osStore.ImportClientSecret(desktopJSON)
+	if err != nil {
+		t.Fatalf("ImportClientSecret failed: %v", err)
+	}
+	if !st.HasClientSecret || st.HasToken || strings.Contains(st.ClientIDPreview, "topsecret") {
+		t.Fatalf("unexpected OAuth status: %+v", st)
+	}
+}
+
+func TestSkillStoreUpdatesCoreButPreservesClientFiles(t *testing.T) {
+	base := t.TempDir()
+	agentSkillDir := filepath.Join(t.TempDir(), "short-flow")
+	ss := NewSkillStore(base, agentSkillDir)
+
+	if _, err := ss.EnsureFiles(); err != nil {
+		t.Fatalf("initial EnsureFiles failed: %v", err)
+	}
+	customProfile := "# Custom Client Profile\nKeep hooks under 45 chars.\n"
+	if err := ss.SaveChannelProfile(customProfile); err != nil {
+		t.Fatalf("SaveChannelProfile failed: %v", err)
+	}
+	learningsPath := filepath.Join(base, "skill", "learnings.jsonl")
+	if err := os.WriteFile(learningsPath, []byte("{\"title\":\"My Win\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Re-running EnsureFiles & InstallCoreToAgentDir must refresh SKILL.md without clobbering profile/learnings.
+	st, err := ss.InstallCoreToAgentDir()
+	if err != nil {
+		t.Fatalf("InstallCoreToAgentDir failed: %v", err)
+	}
+	if !st.AgentSkillInstalled || st.LearningsCount != 1 {
+		t.Fatalf("unexpected skill status: %+v", st)
+	}
+	gotProfile, err := ss.ReadChannelProfile()
+	if err != nil || gotProfile != customProfile {
+		t.Fatalf("channel-profile.md was overwritten or unreadable: %q (%v)", gotProfile, err)
+	}
+}

@@ -1,0 +1,319 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  Bot,
+  CheckCircle2,
+  Cloud,
+  Contrast,
+  Download,
+  Minus,
+  Moon,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Sun,
+  X,
+  XCircle,
+} from 'lucide-react';
+import type { AgentStatus, OAuthStatus, TaskItem, ThemeMode } from '../types';
+
+interface TitleBarProps {
+  version: string;
+  theme: ThemeMode;
+  oauth: OAuthStatus;
+  driveRootName: string;
+  activeAgent?: AgentStatus;
+  tasks: TaskItem[];
+  onCycleTheme: () => void;
+  onOpenSettings: () => void;
+  onJumpToSetup: () => void;
+  onCancelTask: (id: string) => void;
+  onMinimize: () => void;
+  onToggleMaximize: () => void;
+  onClose: () => void;
+}
+
+export function TitleBar({
+  version,
+  theme,
+  oauth,
+  driveRootName,
+  activeAgent,
+  tasks,
+  onCycleTheme,
+  onOpenSettings,
+  onJumpToSetup,
+  onCancelTask,
+  onMinimize,
+  onToggleMaximize,
+  onClose,
+}: TitleBarProps) {
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setPopoverOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPopoverOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [popoverOpen]);
+
+  const running = tasks.filter((t) => t.status === 'running');
+  const lead = running[0] ?? tasks[0];
+  const driveConnected = oauth.hasClientSecret && oauth.hasToken;
+
+  const renderTaskIcon = (task: TaskItem) => {
+    if (task.status === 'failed') {
+      return <XCircle size={13} className="text-rose-400 shrink-0" />;
+    }
+    if (task.status === 'done') {
+      return <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />;
+    }
+    switch (task.kind) {
+      case 'cache':
+        return <Download size={13} className="text-sky-400 animate-pulse shrink-0" />;
+      case 'agent':
+        return <Sparkles size={13} className="text-amber-400 animate-pulse shrink-0" />;
+      case 'sync':
+        return <RefreshCw size={13} className="text-emerald-400 animate-spin shrink-0" />;
+      default:
+        return <Activity size={13} className="text-rose-400 animate-pulse shrink-0" />;
+    }
+  };
+
+  const renderThemeIcon = () => {
+    if (theme === 'light') return <Sun size={13} />;
+    if (theme === 'black') return <Contrast size={13} />;
+    if (theme === 'purple') return <Sparkles size={13} className="text-pink-400" />;
+    return <Moon size={13} />;
+  };
+
+  return (
+    <header
+      className="drag-region relative flex items-center justify-between gap-3 h-11 px-3 border-b shrink-0"
+      style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-main)' }}
+    >
+      {/* Left: Brand & Drive status */}
+      <div className="no-drag flex items-center gap-2.5 min-w-0">
+        <div
+          className="w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold text-white shrink-0"
+          style={{ background: 'var(--accent)' }}
+        >
+          SF
+        </div>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-xs font-semibold tracking-tight">ShortFlow</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded border opacity-70" style={{ borderColor: 'var(--border-main)' }}>
+            v{version}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={onJumpToSetup}
+          className="hidden sm:flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-full border hover:opacity-85 transition-opacity"
+          style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+          title="Google Drive setup & folder status"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              driveConnected
+                ? 'bg-emerald-400'
+                : oauth.hasClientSecret
+                  ? 'bg-amber-400'
+                  : 'bg-zinc-400'
+            }`}
+          />
+          <Cloud size={12} style={{ color: 'var(--text-muted)' }} />
+          <span className="truncate max-w-[140px]">
+            {driveConnected
+              ? driveRootName
+              : oauth.hasClientSecret
+                ? 'Connect Drive'
+                : 'Setup Needed'}
+          </span>
+        </button>
+      </div>
+
+      {/* Center: Seamless Live Activity Pill */}
+      <div className="no-drag relative flex items-center justify-center min-w-0" ref={popoverRef}>
+        <button
+          type="button"
+          onClick={() => setPopoverOpen((o) => !o)}
+          className="flex items-center gap-2 px-3 py-1 rounded-full border text-[11px] transition-colors max-w-[340px]"
+          style={{
+            background: running.length > 0 ? 'var(--accent-soft)' : 'var(--bg-card)',
+            borderColor: running.length > 0 ? 'var(--accent)' : 'var(--border-main)',
+          }}
+          title="Background tasks (Drive sync, video cache, agent runs)"
+        >
+          {lead ? (
+            <>
+              {renderTaskIcon(lead)}
+              <span className="truncate font-medium">{lead.title}</span>
+              {lead.progress >= 0 && lead.status === 'running' && (
+                <span className="text-[10px] font-mono opacity-80 shrink-0">
+                  {lead.progress}%
+                </span>
+              )}
+              {running.length > 1 && (
+                <span
+                  className="text-[10px] px-1.5 rounded-full font-semibold shrink-0"
+                  style={{ background: 'var(--bg-muted)' }}
+                >
+                  +{running.length - 1}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              <Activity size={12} style={{ color: 'var(--text-muted)' }} />
+              <span style={{ color: 'var(--text-muted)' }} className="truncate">
+                {oauth.hasClientSecret ? 'Idle · Ready for Drive' : 'Idle · Complete Setup'}
+              </span>
+            </>
+          )}
+        </button>
+
+        {popoverOpen && (
+          <div
+            className="absolute top-full mt-2 w-80 rounded-xl border shadow-2xl p-2.5 z-50 text-xs"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+          >
+            <div className="flex items-center justify-between pb-2 mb-2 border-b" style={{ borderColor: 'var(--border-main)' }}>
+              <span className="font-semibold">Background Tasks</span>
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {running.length} active
+              </span>
+            </div>
+
+            {tasks.length === 0 ? (
+              <div className="py-5 text-center text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                No background downloads, Drive syncs, or agent runs yet.
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+                {tasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className="p-2 rounded-lg border"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {renderTaskIcon(t)}
+                        <span className="font-medium truncate">{t.title}</span>
+                      </div>
+                      {t.status === 'running' && t.cancellable && (
+                        <button
+                          type="button"
+                          onClick={() => onCancelTask(t.id)}
+                          className="text-[10px] px-1.5 py-0.5 rounded border hover:opacity-80 text-rose-400 shrink-0"
+                          style={{ borderColor: 'var(--border-main)' }}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                    {(t.detail || t.error) && (
+                      <div
+                        className="mt-1 text-[11px] truncate"
+                        style={{ color: t.error ? '#f87171' : 'var(--text-muted)' }}
+                      >
+                        {t.error || t.detail}
+                      </div>
+                    )}
+                    {t.status === 'running' && t.progress >= 0 && (
+                      <div className="mt-1.5 h-1 rounded-full overflow-hidden" style={{ background: 'var(--bg-muted)' }}>
+                        <div
+                          className="h-full transition-all"
+                          style={{ width: `${t.progress}%`, background: 'var(--accent)' }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Right: Agent pill + Controls + Window Chrome */}
+      <div className="no-drag flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] hover:opacity-85"
+          style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+          title="Configure local AI agent (agy / claude / gemini / custom)"
+        >
+          <Bot size={12} style={{ color: 'var(--accent)' }} />
+          <span>{activeAgent?.id || 'agy'}</span>
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              activeAgent?.available ? 'bg-emerald-400' : 'bg-amber-400'
+            }`}
+          />
+        </button>
+
+        <button
+          type="button"
+          onClick={onCycleTheme}
+          className="p-1.5 rounded-md hover:opacity-75"
+          title={`Theme: ${theme} (click to cycle)`}
+        >
+          {renderThemeIcon()}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="p-1.5 rounded-md hover:opacity-75"
+          title="Settings"
+        >
+          <SlidersHorizontal size={13} />
+        </button>
+
+        <span className="mx-1 h-4 w-px" style={{ background: 'var(--border-main)' }} />
+
+        <button
+          type="button"
+          onClick={onMinimize}
+          className="p-1.5 rounded-md hover:opacity-75"
+          title="Minimize"
+        >
+          <Minus size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={onToggleMaximize}
+          className="p-1.5 rounded-md hover:opacity-75"
+          title="Maximize / Restore"
+        >
+          <Square size={11} />
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1.5 rounded-md hover:bg-rose-500/20 hover:text-rose-400"
+          title="Close"
+        >
+          <X size={13} />
+        </button>
+      </div>
+    </header>
+  );
+}

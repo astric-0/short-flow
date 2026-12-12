@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+:root {
+  --bg-app: #f6f4ef;
+  --bg-sidebar: #ece7dc;
+  --bg-card: #ffffff;
+  --bg-muted: #e3dcd0;
+  --text-main: #18181b;
+  --text-muted: #52525b;
+  --border-main: #d6cfc0;
+  --accent: #e11d48;
+  --accent-soft: rgba(225, 29, 72, 0.12);
+  --scroll-thumb: rgba(82, 82, 91, 0.25);
+  --scroll-thumb-hover: rgba(82, 82, 91, 0.5);
+  color-scheme: light;
+}
+
+.dark {
+  --bg-app: #0c1220;
+  --bg-sidebar: #090e1a;
+  --bg-card: #141d31;
+  --bg-muted: #1e2942;
+  --text-main: #e2e8f0;
+  --text-muted: #94a3b8;
+  --border-main: #24314a;
+  --accent: #f43f5e;
+  --accent-soft: rgba(244, 63, 94, 0.14);
+  --scroll-thumb: rgba(148, 163, 184, 0.22);
+  --scroll-thumb-hover: rgba(148, 163, 184, 0.45);
+  color-scheme: dark;
+}
+
+.black {
+  --bg-app: #000000;
+  --bg-sidebar: #060608;
+  --bg-card: #0d0d11;
+  --bg-muted: #17171d;
+  --text-main: #f4f4f5;
+  --text-muted: #71717a;
+  --border-main: #222229;
+  --accent: #f43f5e;
+  --accent-soft: rgba(244, 63, 94, 0.16);
+  --scroll-thumb: rgba(161, 161, 170, 0.2);
+  --scroll-thumb-hover: rgba(161, 161, 170, 0.45);
+  color-scheme: dark;
+}
+
+.purple {
+  --bg-app: #140a24;
+  --bg-sidebar: #1c0f32;
+  --bg-card: #241440;
+  --bg-muted: #341d5a;
+  --text-main: #fdf2f8;
+  --text-muted: #d8b4fe;
+  --border-main: #532c84;
+  --accent: #ec4899;
+  --accent-soft: rgba(236, 72, 153, 0.2);
+  --scroll-thumb: rgba(244, 114, 182, 0.32);
+  --scroll-thumb-hover: rgba(244, 114, 182, 0.58);
+  color-scheme: dark;
+}
+
+.purple #root {
+  background-image:
+    radial-gradient(circle at 88% 12%, rgba(236, 72, 153, 0.16), transparent 40%),
+    radial-gradient(circle at 14% 86%, rgba(168, 85, 247, 0.18), transparent 45%);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  user-select: none;
+}
+
+textarea,
+input,
+pre,
+code {
+  user-select: text;
+}
+
+.drag-region {
+  --wails-draggable: drag;
+}
+
+.no-drag {
+  --wails-draggable: no-drag;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+}

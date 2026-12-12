@@ -12,8 +12,9 @@ Instructions for AI coding agents and developers working on **ShortFlow (`SHOW`)
 
 | Path | Purpose |
 |---|---|
-| `main.go` | Wails v2 app configuration (`1180x760`, min `900x600`), `SingleInstanceLock`, asset embedding, startup error dialog |
-| `app.go` | Wails-bound backend methods (`SyncDrive`, `SelectVideo`, `RequestChanges`, `ApproveDraft`, `RunAgent`, `StopAgent`, `SaveMetaEdits`, `MarkUploaded`, `CheckForUpdate`, etc.) |
+| `main.go` | Wails v2 frameless window configuration (`1180x760`, min `900x600`), `SingleInstanceLock`, asset embedding, startup error dialog |
+| `app.go` | Wails-bound backend methods (`GetBootstrapState`, `SaveSettings`, `ListAgents`, `ImportClientSecret`, `SyncDrive`, `SelectVideo`, `RequestChanges`, `ApproveDraft`, `RunAgent`, `CancelTask`, `SaveMetaEdits`, `MarkUploaded`, `CheckForUpdate`, etc.) |
+| `internal/tasks/` | Thread-safe background task tracker emitting `shortflow:tasks` events to drive the seamless title-bar Activity Pill & cancellation |
 | `internal/drive/` | `DriveClient` interface, Google Drive v3 API client, loopback PKCE OAuth using client-imported `client_secret.json`, folder bootstrap & promotion moves |
 | `internal/cache/` | On-demand `.mp4` download manager, cache validity checks (`driveFileId`, `modifiedTime`, `sizeBytes`), LRU eviction |
 | `internal/media/` | Local `127.0.0.1:0` HTTP `206 Partial Content` Range server (`http.ServeContent`) gated by per-launch session token |

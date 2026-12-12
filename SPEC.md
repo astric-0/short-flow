@@ -147,7 +147,7 @@ All pipeline state lives under one chosen Drive root folder (default name: `Shor
 
 ### Local App Persistence (`%LOCALAPPDATA%\short-flow\`)
 All JSON writes use `writeAtomic` (`<file>.tmp` + `os.Rename`). Never store Google OAuth tokens inside Google Drive.
-- `settings.json`: Drive root folder ID, cache path, cache max GB, active agent ID, selected model/effort, theme (`dark` | `black` | `light`), auto-update preference.
+- `settings.json`: Drive root folder ID, cache path, cache max GB, active agent ID, selected model/effort, theme (`dark` | `black` | `purple` | `light`), auto-update preference.
 - `oauth/client_secret.json` & `oauth/token.json`: Client-imported Google OAuth Desktop credentials and local refresh token.
 - `agents.json`: Configurable local agent presets (`agy`, `claude`, `gemini`, `custom`) using `prof`-style command + ACP/one-shot settings.
 - `skill/channel-profile.md`: Client-editable channel voice, niche rules, CTA conventions, and forbidden terms (**never overwritten on update**).
@@ -202,9 +202,14 @@ When triggering AI on `ToBeUploaded/<short-slug>/`:
 
 ## 7. Desktop UI Architecture (`frontend/` + `app.go`)
 
-Clean, uncluttered landscape-first workspace (`1180×760`, min `900×600`, single-instance lock, themeable Slate Dark / Pure Black OLED / Warm Light):
+Clean, uncluttered landscape-first workspace (`1180×760`, min `900×600`, `Frameless: true` with native Windows resize edges/Snap, `SingleInstanceLock`, themeable Slate Dark / Pure Black OLED / Cosmic Purple / Warm Light):
 
-1. **Top Bar:** App title (`ShortFlow`), active Drive sync status + manual `Sync Now` button, active Agent badge (`agy` / custom), Update available pill (when a newer GitHub Release exists), `Settings`.
+1. **Row 1 — Seamless Hybrid Title Bar (`drag-region`, `42px`):**
+   - **Left (`no-drag`):** `ShortFlow` emblem + Drive readiness pill (`Setup needed` / `Connected`).
+   - **Center (clickable `Live Activity Pill`, `no-drag` inside `drag-region`):**
+     - Surfaces real-time background task status without eating workspace height: `Syncing Drive`, `⬇ Caching <short> (64%)` (whether triggered on-click or by AI pre-cache), or `✦ agy packaging <short>...`.
+     - Clicking the pill opens a compact **Background Tasks Popover** listing active and recent tasks (`running` / `done` / `failed` / `canceled`) with per-task **Cancel** / **Jump to Short** controls.
+   - **Right (`no-drag`):** `Sync Drive`, active Agent status pill (`agy` + `PATH` availability), `Update available` pill (when applicable), Theme cycle, `Settings`, and native `Minimize / Maximize / Close` window controls.
 2. **Left Navigation Rail (Queue Stages with live counts):**
    - `Drafts` (filterable by editor / `Needs Review` / `Changes Requested`; shows loose `.mp4` intake banner if any exist)
    - `To Be Uploaded` (grouped/filterable by `Needs AI`, `AI Done — Review`, `Ready to Publish`)
