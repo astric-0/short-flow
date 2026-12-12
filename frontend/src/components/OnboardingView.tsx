@@ -313,7 +313,7 @@ export function OnboardingView({
                 Active Root: <code>{pipeline.layout.rootName}</code>
               </div>
               <div style={{ color: 'var(--text-muted)' }}>
-                Drafts: {pipeline.drafts.length} · Loose files: {pipeline.looseDrafts.length} · ToBeUploaded: {pipeline.toBeUploaded.length} · Uploaded: {pipeline.uploaded.length}
+                Drafts: {pipeline?.drafts?.length ?? 0} · Loose files: {pipeline?.looseDrafts?.length ?? 0} · ToBeUploaded: {pipeline?.toBeUploaded?.length ?? 0} · Uploaded: {pipeline?.uploaded?.length ?? 0}
               </div>
             </div>
             {rootFolderUrl && (

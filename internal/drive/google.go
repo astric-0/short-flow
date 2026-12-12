@@ -164,7 +164,7 @@ func (g *GoogleClient) CopyFile(ctx context.Context, fileID, toParentID, newName
 }
 
 func (g *GoogleClient) listQuery(ctx context.Context, q string) ([]Item, error) {
-	var out []Item
+	out := []Item{}
 	pageToken := ""
 	for {
 		call := g.svc.Files.List().

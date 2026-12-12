@@ -45,9 +45,7 @@ func NewService(baseDir string, cacheMgr *cache.Manager, mediaSrv *media.Server,
 		mediaSrv:  mediaSrv,
 		tracker:   tracker,
 		now:       time.Now,
-		snapshot: Snapshot{
-			Layout: drive.RootLayout{EditorIDs: map[string]string{}},
-		},
+		snapshot:  emptySnapshot(),
 	}
 	raw, err := readFileIfExists(s.indexPath)
 	if err != nil {
@@ -56,10 +54,7 @@ func NewService(baseDir string, cacheMgr *cache.Manager, mediaSrv *media.Server,
 	if len(raw) > 0 {
 		var loaded Snapshot
 		if json.Unmarshal(raw, &loaded) == nil {
-			if loaded.Layout.EditorIDs == nil {
-				loaded.Layout.EditorIDs = map[string]string{}
-			}
-			s.snapshot = loaded
+			s.snapshot = normalizeSnapshot(loaded)
 		}
 	}
 	s.refreshCacheFlagsLocked()
@@ -1022,14 +1017,30 @@ func sortShorts(list []ShortState) {
 
 func cloneShort(in ShortState) ShortState {
 	out := in
-	out.Versions = append([]VersionInfo(nil), in.Versions...)
+	out.Versions = make([]VersionInfo, len(in.Versions))
+	copy(out.Versions, in.Versions)
 	out.FeedbackRounds = make([]FeedbackRound, len(in.FeedbackRounds))
 	for i, r := range in.FeedbackRounds {
 		rc := r
-		rc.Notes = append([]FeedbackNote(nil), r.Notes...)
+		rc.Notes = make([]FeedbackNote, len(r.Notes))
+		copy(rc.Notes, r.Notes)
 		out.FeedbackRounds[i] = rc
 	}
 	return out
+}
+
+func emptySnapshot() Snapshot {
+	return Snapshot{
+		Layout:       drive.RootLayout{EditorIDs: map[string]string{}},
+		Drafts:       []ShortState{},
+		ToBeUploaded: []ShortState{},
+		Uploaded:     []ShortState{},
+		LooseDrafts:  []LooseFile{},
+	}
+}
+
+func normalizeSnapshot(in Snapshot) Snapshot {
+	return cloneSnapshot(in)
 }
 
 func cloneSnapshot(in Snapshot) Snapshot {
@@ -1050,7 +1061,8 @@ func cloneSnapshot(in Snapshot) Snapshot {
 	for i := range in.Uploaded {
 		out.Uploaded[i] = cloneShort(in.Uploaded[i])
 	}
-	out.LooseDrafts = append([]LooseFile(nil), in.LooseDrafts...)
+	out.LooseDrafts = make([]LooseFile, len(in.LooseDrafts))
+	copy(out.LooseDrafts, in.LooseDrafts)
 	return out
 }
 

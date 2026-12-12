@@ -216,12 +216,12 @@ export function StagePreviewView({
               </p>
             </div>
 
-            {activeItem.feedbackRounds.length > 0 && (
+            {(activeItem.feedbackRounds?.length ?? 0) > 0 && (
               <div className="space-y-1.5">
                 <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
                   Carried Edit Feedback Context
                 </div>
-                {activeItem.feedbackRounds.map((r, i) => (
+                {(activeItem.feedbackRounds ?? []).map((r, i) => (
                   <div
                     key={i}
                     className="rounded-lg border p-2.5 text-[11px] space-y-1"
@@ -229,7 +229,7 @@ export function StagePreviewView({
                   >
                     <div className="font-medium">v{r.version}</div>
                     {r.summary && <div>{r.summary}</div>}
-                    {r.notes.map((n, ni) => (
+                    {(r.notes ?? []).map((n, ni) => (
                       <div key={ni} style={{ color: 'var(--text-muted)' }}>
                         <code>{n.timestampLabel}</code> — {n.text}
                       </div>

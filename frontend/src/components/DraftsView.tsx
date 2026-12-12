@@ -97,21 +97,24 @@ export function DraftsView({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
+  const draftsList = pipeline?.drafts ?? [];
+  const looseList = pipeline?.looseDrafts ?? [];
+
   const filteredDrafts = useMemo(() => {
-    return pipeline.drafts.filter((d) => {
+    return draftsList.filter((d) => {
       if (filter === 'needs_review') return d.stage === 'draft_needs_review';
       if (filter === 'changes_requested') return d.stage === 'draft_changes_requested';
       return true;
     });
-  }, [pipeline.drafts, filter]);
+  }, [draftsList, filter]);
 
   const activeDraft: ShortState | undefined = useMemo(() => {
     return (
-      pipeline.drafts.find((d) => d.shortId === selectedShortId) ??
+      draftsList.find((d) => d.shortId === selectedShortId) ??
       filteredDrafts[0] ??
-      pipeline.drafts[0]
+      draftsList[0]
     );
-  }, [pipeline.drafts, filteredDrafts, selectedShortId]);
+  }, [draftsList, filteredDrafts, selectedShortId]);
 
   useEffect(() => {
     if (activeDraft && activeDraft.shortId !== selectedShortId) {
@@ -243,7 +246,7 @@ export function DraftsView({
   const renderLooseCard = (lf: LooseFile) => {
     const defaultSlug = lf.name.replace(/\.[^.]+$/, '');
     const slugVal = looseSlugs[lf.driveFileId] ?? defaultSlug;
-    const attachTarget = looseTargets[lf.driveFileId] ?? (pipeline.drafts[0]?.shortId || '');
+    const attachTarget = looseTargets[lf.driveFileId] ?? (draftsList[0]?.shortId || '');
     const isBusy = looseActionBusy === lf.driveFileId;
 
     return (
@@ -290,7 +293,7 @@ export function DraftsView({
           </button>
         </div>
 
-        {pipeline.drafts.length > 0 && (
+        {draftsList.length > 0 && (
           <div className="flex items-center gap-1.5">
             <select
               value={attachTarget}
@@ -300,7 +303,7 @@ export function DraftsView({
               className="flex-1 min-w-0 px-2 py-1 rounded border text-[11px] outline-none"
               style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
             >
-              {pipeline.drafts.map((d) => (
+              {draftsList.map((d) => (
                 <option key={d.shortId} value={d.shortId}>
                   Attach as v{d.latestVersion + 1} → {d.shortId}
                 </option>
@@ -331,7 +334,7 @@ export function DraftsView({
     );
   };
 
-  if (!driveConnected && pipeline.drafts.length === 0 && pipeline.looseDrafts.length === 0) {
+  if (!driveConnected && draftsList.length === 0 && looseList.length === 0) {
     return (
       <div className="h-full flex items-center justify-center p-8">
         <div
@@ -368,7 +371,7 @@ export function DraftsView({
           style={{ borderColor: 'var(--border-main)' }}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold">Drafts ({pipeline.drafts.length})</span>
+            <span className="text-xs font-semibold">Drafts ({draftsList.length})</span>
             <button
               type="button"
               onClick={onSyncDrive}
@@ -405,12 +408,12 @@ export function DraftsView({
         </div>
 
         <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-          {pipeline.looseDrafts.length > 0 && (
+          {looseList.length > 0 && (
             <div className="space-y-1.5 pb-1">
               <div className="text-[10px] font-semibold uppercase tracking-wider px-1" style={{ color: 'var(--accent)' }}>
-                Loose Videos ({pipeline.looseDrafts.length})
+                Loose Videos ({looseList.length})
               </div>
-              {pipeline.looseDrafts.map(renderLooseCard)}
+              {looseList.map(renderLooseCard)}
             </div>
           )}
 
@@ -742,12 +745,12 @@ export function DraftsView({
             </div>
 
             {/* Past feedback history */}
-            {activeDraft.feedbackRounds.length > 0 && (
+            {(activeDraft.feedbackRounds?.length ?? 0) > 0 && (
               <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--border-main)' }}>
                 <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                  Revision History ({activeDraft.feedbackRounds.length})
+                  Revision History ({activeDraft.feedbackRounds?.length ?? 0})
                 </div>
-                {[...activeDraft.feedbackRounds].reverse().map((r, idx) => (
+                {[...(activeDraft.feedbackRounds ?? [])].reverse().map((r, idx) => (
                   <div
                     key={idx}
                     className="rounded-lg border p-2.5 text-[11px] space-y-1"
@@ -760,7 +763,7 @@ export function DraftsView({
                       </span>
                     </div>
                     {r.summary && <div style={{ color: 'var(--text-main)' }}>{r.summary}</div>}
-                    {r.notes.map((n, ni) => (
+                    {(r.notes ?? []).map((n, ni) => (
                       <div key={ni} style={{ color: 'var(--text-muted)' }}>
                         <code>{n.timestampLabel}</code> — {n.text}
                       </div>

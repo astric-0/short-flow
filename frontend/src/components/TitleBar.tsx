@@ -78,8 +78,9 @@ export function TitleBar({
     };
   }, [popoverOpen]);
 
-  const running = tasks.filter((t) => t.status === 'running');
-  const lead = running[0] ?? tasks[0];
+  const safeTasks = tasks ?? [];
+  const running = safeTasks.filter((t) => t.status === 'running');
+  const lead = running[0] ?? safeTasks[0];
   const driveConnected = oauth.hasClientSecret && oauth.hasToken;
 
   const renderTaskIcon = (task: TaskItem) => {
@@ -225,13 +226,13 @@ export function TitleBar({
               </span>
             </div>
 
-            {tasks.length === 0 ? (
+            {safeTasks.length === 0 ? (
               <div className="py-5 text-center text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 No background downloads, Drive syncs, or agent runs yet.
               </div>
             ) : (
               <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
-                {tasks.map((t) => (
+                {safeTasks.map((t) => (
                   <div
                     key={t.id}
                     className="p-2 rounded-lg border"

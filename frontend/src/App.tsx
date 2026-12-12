@@ -18,6 +18,27 @@ import type {
 
 const THEME_ORDER: ThemeMode[] = ['dark', 'black', 'purple', 'light'];
 
+function normalizePipeline(p?: Partial<PipelineSnapshot> | null): PipelineSnapshot {
+  return {
+    layout: p?.layout ?? {
+      rootId: '',
+      rootName: '',
+      dumpId: '',
+      draftsId: '',
+      editorIds: {},
+      toBeUploadedId: '',
+      archiveId: '',
+      archiveDraftsId: '',
+      uploadedId: '',
+    },
+    drafts: Array.isArray(p?.drafts) ? p.drafts : [],
+    toBeUploaded: Array.isArray(p?.toBeUploaded) ? p.toBeUploaded : [],
+    uploaded: Array.isArray(p?.uploaded) ? p.uploaded : [],
+    looseDrafts: Array.isArray(p?.looseDrafts) ? p.looseDrafts : [],
+    lastSyncedAt: p?.lastSyncedAt,
+  };
+}
+
 export function App() {
   const [boot, setBoot] = useState<BootstrapState | null>(null);
   const [section, setSection] = useState<NavSection>('setup');
@@ -30,10 +51,16 @@ export function App() {
   const refreshBootstrap = useCallback(async () => {
     try {
       const state = await api.getBootstrapState();
-      setBoot(state);
+      const normalized: BootstrapState = {
+        ...state,
+        agents: Array.isArray(state.agents) ? state.agents : [],
+        tasks: Array.isArray(state.tasks) ? state.tasks : [],
+        pipeline: normalizePipeline(state.pipeline),
+      };
+      setBoot(normalized);
       const prof = await api.readChannelProfile();
       setProfileText(prof);
-      if (state.oauth.hasToken && state.pipeline.drafts.length > 0) {
+      if (normalized.oauth.hasToken && normalized.pipeline.drafts.length > 0) {
         setSection((prev) => (prev === 'setup' ? 'drafts' : prev));
       }
     } catch (err: any) {
@@ -44,10 +71,10 @@ export function App() {
   useEffect(() => {
     refreshBootstrap();
     const unsubTasks = onWailsEvent<TaskItem[]>('shortflow:tasks', (tasks) => {
-      setBoot((prev) => (prev ? { ...prev, tasks } : prev));
+      setBoot((prev) => (prev ? { ...prev, tasks: Array.isArray(tasks) ? tasks : [] } : prev));
     });
     const unsubPipe = onWailsEvent<PipelineSnapshot>('shortflow:pipeline', (pipeline) => {
-      setBoot((prev) => (prev ? { ...prev, pipeline } : prev));
+      setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
     });
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();

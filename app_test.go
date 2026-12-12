@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"short-flow/internal/pipeline"
 	"short-flow/internal/store"
 	"short-flow/internal/tasks"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -178,6 +180,16 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	boot := app.GetBootstrapState()
 	if boot.Settings.ActiveAgentID != "agy" || len(boot.Agents) != 3 || !boot.Agents[0].Available {
 		t.Fatalf("unexpected bootstrap state: %+v", boot)
+	}
+	rawBoot, err := json.Marshal(boot)
+	if err != nil {
+		t.Fatalf("json.Marshal(GetBootstrapState) failed: %v", err)
+	}
+	bootJSON := string(rawBoot)
+	for _, needle := range []string{`"drafts":[]`, `"toBeUploaded":[]`, `"uploaded":[]`, `"looseDrafts":[]`, `"tasks":[]`} {
+		if !strings.Contains(bootJSON, needle) {
+			t.Fatalf("expected non-null empty array %s in BootstrapState JSON: %s", needle, bootJSON)
+		}
 	}
 
 	// Sidebar collapse persistence.

@@ -37,9 +37,9 @@ export function Sidebar({
   activeAgent,
   pipeline,
 }: SidebarProps) {
-  const draftsCount = pipeline.drafts.length + pipeline.looseDrafts.length;
-  const toBeUploadedCount = pipeline.toBeUploaded.length;
-  const uploadedCount = pipeline.uploaded.length;
+  const draftsCount = (pipeline?.drafts?.length ?? 0) + (pipeline?.looseDrafts?.length ?? 0);
+  const toBeUploadedCount = pipeline?.toBeUploaded?.length ?? 0;
+  const uploadedCount = pipeline?.uploaded?.length ?? 0;
 
   const navItems: {
     id: NavSection;
@@ -59,7 +59,7 @@ export function Sidebar({
       id: 'drafts',
       label: 'Drafts',
       badge: draftsCount,
-      hasAlert: pipeline.looseDrafts.length > 0,
+      hasAlert: (pipeline?.looseDrafts?.length ?? 0) > 0,
       icon: <Film size={16} />,
     },
     {
