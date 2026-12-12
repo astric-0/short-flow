@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"short-flow/internal/ai"
 	"short-flow/internal/drive"
 	"short-flow/internal/pipeline"
 	"short-flow/internal/store"
@@ -178,6 +179,23 @@ func (f *fakeAppDrive) CopyFile(ctx context.Context, fileID, toParentID, newName
 	return f.addFile(toParentID, newName, src.data), nil
 }
 
+type fakeAgentRunner struct{}
+
+func (f *fakeAgentRunner) Run(ctx context.Context, req ai.RunRequest) (ai.MetaData, error) {
+	return ai.MetaData{
+		SchemaVersion:      1,
+		ShortID:            req.ShortID,
+		SelectedTitleIndex: 0,
+		Titles:             []string{"App Hook 1", "App Hook 2", "App Hook 3"},
+		Title:              "App Hook 1",
+		Description:        "App desc #Shorts",
+		Tags:               []string{"shorts", "demo"},
+		PinnedComment:      "Thoughts?",
+		AnalyticsRationale: "Matched analytics.",
+		AgentID:            req.Agent.ID,
+	}, nil
+}
+
 func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	baseDir := t.TempDir()
 	agentSkillDir := filepath.Join(t.TempDir(), "short-flow")
@@ -199,6 +217,7 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 		driveClient: func(ctx context.Context) (drive.Client, error) {
 			return fd, nil
 		},
+		agentRunner: &fakeAgentRunner{},
 		emitEvents: func(event string, payload any) {
 			emitted = append(emitted, event)
 		},
@@ -260,6 +279,23 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	snap, err = app.ApproveDraft("hook-demo", 1)
 	if err != nil || len(snap.ToBeUploaded) != 1 {
 		t.Fatalf("ApproveDraft failed: %v (%+v)", err, snap)
+	}
+
+	// SHOW-4: Run agent packaging -> edit/mark ready -> mark uploaded.
+	snap, err = app.RunAgentPackaging("hook-demo", "")
+	if err != nil || snap.ToBeUploaded[0].AIStatus != pipeline.AIDone || snap.ToBeUploaded[0].Meta == nil {
+		t.Fatalf("RunAgentPackaging failed: %v (%+v)", err, snap.ToBeUploaded)
+	}
+	edited := *snap.ToBeUploaded[0].Meta
+	edited.SelectedTitleIndex = 1
+	edited.Title = edited.Titles[1]
+	snap, err = app.SaveShortMetadata("hook-demo", edited, true)
+	if err != nil || snap.ToBeUploaded[0].AIStatus != pipeline.AIReady {
+		t.Fatalf("SaveShortMetadata failed: %v (%+v)", err, snap.ToBeUploaded)
+	}
+	snap, err = app.MarkAsUploaded("hook-demo", "https://youtube.com/shorts/xyz")
+	if err != nil || len(snap.Uploaded) != 1 || snap.Uploaded[0].YouTubeURL != "https://youtube.com/shorts/xyz" {
+		t.Fatalf("MarkAsUploaded failed: %v (%+v)", err, snap.Uploaded)
 	}
 
 	// Verify arbitrary Drive folder browsing, folder creation, and upload APIs.

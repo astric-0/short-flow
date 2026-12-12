@@ -6,13 +6,16 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { StagePreviewView } from './components/StagePreviewView';
 import { TitleBar } from './components/TitleBar';
+import { ToBeUploadedView } from './components/ToBeUploadedView';
 import { UploadModal } from './components/UploadModal';
 import type {
   BootstrapState,
   FeedbackNote,
+  MetaData,
   NavSection,
   PipelineSnapshot,
   Settings,
+  SkillStatus,
   TaskItem,
   ThemeMode,
 } from './types';
@@ -78,9 +81,13 @@ export function App() {
     const unsubPipe = onWailsEvent<PipelineSnapshot>('shortflow:pipeline', (pipeline) => {
       setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
     });
+    const unsubSkill = onWailsEvent<SkillStatus>('shortflow:skill', (skill) => {
+      setBoot((prev) => (prev ? { ...prev, skill } : prev));
+    });
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
+      if (typeof unsubSkill === 'function') unsubSkill();
     };
   }, [refreshBootstrap]);
 
@@ -278,6 +285,33 @@ export function App() {
     setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
   };
 
+  const handleRunAgent = async (shortId: string, regenNote: string) => {
+    const pipeline = await api.runAgentPackaging(shortId, regenNote);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+  };
+
+  const handleCopyPrompt = async (shortId: string, regenNote: string) => {
+    const info = await api.prepareAgentPrompt(shortId, regenNote);
+    return info.prompt;
+  };
+
+  const handleDetectMeta = async (shortId: string) => {
+    const pipeline = await api.detectExternalMeta(shortId);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+  };
+
+  const handleSaveMeta = async (shortId: string, meta: MetaData, markReady: boolean) => {
+    const pipeline = await api.saveShortMetadata(shortId, meta, markReady);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+  };
+
+  const handleMarkUploaded = async (shortId: string, youtubeUrl: string) => {
+    const pipeline = await api.markAsUploaded(shortId, youtubeUrl);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+    setSection('uploaded');
+    setSelectedShortId(shortId);
+  };
+
   const handleInstallSkill = async () => {
     const skill = await api.installCoreSkill();
     setBoot((prev) => (prev ? { ...prev, skill } : prev));
@@ -385,13 +419,20 @@ export function App() {
           )}
 
           {section === 'to_be_uploaded' && (
-            <StagePreviewView
-              stageKey="to_be_uploaded"
-              title="To Be Uploaded"
+            <ToBeUploadedView
               items={boot.pipeline.toBeUploaded}
+              tasks={boot.tasks}
+              activeAgent={activeAgent}
               selectedShortId={selectedShortId}
               onSelectShortId={setSelectedShortId}
+              onSyncDrive={handleSyncDrive}
               onEnsurePlayable={handleEnsurePlayable}
+              onRunAgent={handleRunAgent}
+              onCopyPrompt={handleCopyPrompt}
+              onDetectMeta={handleDetectMeta}
+              onCancelTask={(id) => api.cancelTask(id)}
+              onSaveMeta={handleSaveMeta}
+              onMarkUploaded={handleMarkUploaded}
               onRenameShortAndFile={handleRenameShortAndFile}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}

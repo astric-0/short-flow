@@ -1,3 +1,44 @@
+export namespace ai {
+	
+	export class MetaData {
+	    schemaVersion: number;
+	    shortId: string;
+	    selectedTitleIndex: number;
+	    titles: string[];
+	    title: string;
+	    description: string;
+	    tags: string[];
+	    pinnedComment: string;
+	    analyticsRationale: string;
+	    agentId: string;
+	    generatedAt: string;
+	    clientEdited: boolean;
+	    regenerationFeedback: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MetaData(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schemaVersion = source["schemaVersion"];
+	        this.shortId = source["shortId"];
+	        this.selectedTitleIndex = source["selectedTitleIndex"];
+	        this.titles = source["titles"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.tags = source["tags"];
+	        this.pinnedComment = source["pinnedComment"];
+	        this.analyticsRationale = source["analyticsRationale"];
+	        this.agentId = source["agentId"];
+	        this.generatedAt = source["generatedAt"];
+	        this.clientEdited = source["clientEdited"];
+	        this.regenerationFeedback = source["regenerationFeedback"];
+	    }
+	}
+
+}
+
 export namespace drive {
 	
 	export class Item {
@@ -130,6 +171,30 @@ export namespace main {
 
 export namespace pipeline {
 	
+	export class AgentPromptInfo {
+	    shortId: string;
+	    bundleDir: string;
+	    videoPath: string;
+	    contextPath: string;
+	    outputPath: string;
+	    prompt: string;
+	    cliHint: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AgentPromptInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.shortId = source["shortId"];
+	        this.bundleDir = source["bundleDir"];
+	        this.videoPath = source["videoPath"];
+	        this.contextPath = source["contextPath"];
+	        this.outputPath = source["outputPath"];
+	        this.prompt = source["prompt"];
+	        this.cliHint = source["cliHint"];
+	    }
+	}
 	export class FeedbackNote {
 	    timestampSec: number;
 	    timestampLabel: string;
@@ -219,6 +284,8 @@ export namespace pipeline {
 	    feedbackRounds: FeedbackRound[];
 	    singleShortConfirmed?: boolean;
 	    hasDistinctGroups?: boolean;
+	    meta?: ai.MetaData;
+	    aiError?: string;
 	    driveFolderId?: string;
 	    driveFolderUrl?: string;
 	    youtubeUrl?: string;
@@ -243,6 +310,8 @@ export namespace pipeline {
 	        this.feedbackRounds = this.convertValues(source["feedbackRounds"], FeedbackRound);
 	        this.singleShortConfirmed = source["singleShortConfirmed"];
 	        this.hasDistinctGroups = source["hasDistinctGroups"];
+	        this.meta = this.convertValues(source["meta"], ai.MetaData);
+	        this.aiError = source["aiError"];
 	        this.driveFolderId = source["driveFolderId"];
 	        this.driveFolderUrl = source["driveFolderUrl"];
 	        this.youtubeUrl = source["youtubeUrl"];
@@ -399,6 +468,10 @@ export namespace store {
 	    command: string;
 	    aliases?: string[];
 	    args: string[];
+	    runCommand?: string;
+	    runArgs?: string[];
+	    promptVia?: string;
+	    outputFormat?: string;
 	    env?: Record<string, string>;
 	    modelsCommand?: string;
 	    modelsArgs?: string[];
@@ -418,6 +491,10 @@ export namespace store {
 	        this.command = source["command"];
 	        this.aliases = source["aliases"];
 	        this.args = source["args"];
+	        this.runCommand = source["runCommand"];
+	        this.runArgs = source["runArgs"];
+	        this.promptVia = source["promptVia"];
+	        this.outputFormat = source["outputFormat"];
 	        this.env = source["env"];
 	        this.modelsCommand = source["modelsCommand"];
 	        this.modelsArgs = source["modelsArgs"];

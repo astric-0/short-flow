@@ -1,6 +1,9 @@
 package pipeline
 
-import "short-flow/internal/drive"
+import (
+	"short-flow/internal/ai"
+	"short-flow/internal/drive"
+)
 
 // Stage identifies where a Short lives in the editorial lifecycle.
 type Stage string
@@ -64,6 +67,8 @@ type ShortState struct {
 	FeedbackRounds       []FeedbackRound `json:"feedbackRounds"`
 	SingleShortConfirmed bool            `json:"singleShortConfirmed,omitempty"`
 	HasDistinctGroups    bool            `json:"hasDistinctGroups,omitempty"`
+	Meta                 *ai.MetaData    `json:"meta,omitempty"`
+	AIError              string          `json:"aiError,omitempty"`
 	DriveFolderID        string          `json:"driveFolderId,omitempty"`
 	DriveFolderURL       string          `json:"driveFolderUrl,omitempty"`
 	YouTubeURL           string          `json:"youtubeUrl,omitempty"`
@@ -105,4 +110,15 @@ type PlaybackResult struct {
 type FeedbackResult struct {
 	State       ShortState `json:"state"`
 	CopyMessage string     `json:"copyMessage"`
+}
+
+// AgentPromptInfo contains context.json paths and a copy-ready prompt for manual agent runs.
+type AgentPromptInfo struct {
+	ShortID     string `json:"shortId"`
+	BundleDir   string `json:"bundleDir"`
+	VideoPath   string `json:"videoPath"`
+	ContextPath string `json:"contextPath"`
+	OutputPath  string `json:"outputPath"`
+	Prompt      string `json:"prompt"`
+	CLIHint     string `json:"cliHint"`
 }

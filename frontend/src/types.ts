@@ -31,6 +31,8 @@ export interface AgentStatus {
   command: string;
   aliases?: string[];
   args: string[];
+  runCommand?: string;
+  runArgs?: string[];
   available: boolean;
   resolvedCommand?: string;
 }
@@ -116,6 +118,32 @@ export interface FeedbackRound {
   notes: FeedbackNote[];
 }
 
+export interface MetaData {
+  schemaVersion: number;
+  shortId: string;
+  selectedTitleIndex: number;
+  titles: string[];
+  title: string;
+  description: string;
+  tags: string[];
+  pinnedComment: string;
+  analyticsRationale: string;
+  agentId: string;
+  generatedAt: string;
+  clientEdited: boolean;
+  regenerationFeedback: string[];
+}
+
+export interface AgentPromptInfo {
+  shortId: string;
+  bundleDir: string;
+  videoPath: string;
+  contextPath: string;
+  outputPath: string;
+  prompt: string;
+  cliHint: string;
+}
+
 export interface ShortState {
   schemaVersion: number;
   shortId: string;
@@ -129,6 +157,8 @@ export interface ShortState {
   feedbackRounds: FeedbackRound[];
   singleShortConfirmed?: boolean;
   hasDistinctGroups?: boolean;
+  meta?: MetaData;
+  aiError?: string;
   driveFolderId?: string;
   driveFolderUrl?: string;
   youtubeUrl?: string;

@@ -209,7 +209,7 @@ Clean, uncluttered landscape-first workspace (`1180×760`, min `900×600`, `Fram
    - **Center (clickable `Live Activity Pill`, `no-drag` inside `drag-region`):**
      - Surfaces real-time background task status without eating workspace height: `Syncing Drive`, `⬇ Caching <short> (64%)` (whether triggered on-click or by AI pre-cache), or `✦ agy packaging <short>...`.
      - Clicking the pill opens a compact **Background Tasks Popover** listing active and recent tasks (`running` / `done` / `failed` / `canceled`) with per-task **Cancel** / **Jump to Short** controls.
-   - **Right (`no-drag`):** `Upload` (modal targeting `dump/`, `drafts/<editor>/` new Short or `vN+1`, `ToBeUploaded/`, `Uploaded/`, or browsing/creating any folder in Google Drive), `Sync Drive`, active Agent status pill (`agy` + `PATH` availability), `Update available` pill (when applicable), Theme cycle, `Settings`, and native `Minimize / Maximize / Close` window controls.
+   - **Right (`no-drag`):** `Upload` (modal targeting `dump/`, `drafts/<editor>/` new Short or `vN+1`, `ToBeUploaded/`, `Uploaded/`, or browsing/creating any folder in Google Drive), `Sync Drive`, active Agent status pill (`agy` + `PATH` availability), `Update available` pill (when applicable), Theme cycle, and native `Minimize / Maximize / Close` window controls (while `Setup & Drive` and `Settings` live in the bottom-left sidebar).
 2. **Left Navigation Rail (Queue Stages with live counts, collapsible to icon-only `56px` rail via `sidebarCollapsed`):**
    - `Drafts` (filterable by editor / `Needs Review` / `Changes Requested`; shows loose `.mp4` intake banner if any exist)
    - `To Be Uploaded` (grouped/filterable by `Needs AI`, `AI Done — Review`, `Ready to Publish`)

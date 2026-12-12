@@ -5,6 +5,7 @@ import {drive} from '../models';
 import {main} from '../models';
 import {store} from '../models';
 import {tasks} from '../models';
+import {ai} from '../models';
 
 export function ApproveDraft(arg1:string,arg2:number):Promise<pipeline.Snapshot>;
 
@@ -22,6 +23,8 @@ export function ConnectGoogleDrive():Promise<main.BootstrapState>;
 
 export function CreateDriveFolder(arg1:string,arg2:string):Promise<drive.Item>;
 
+export function DetectExternalMeta(arg1:string):Promise<pipeline.Snapshot>;
+
 export function EnsureVideoPlayable(arg1:string,arg2:string,arg3:number):Promise<pipeline.PlaybackResult>;
 
 export function GetBootstrapState():Promise<main.BootstrapState>;
@@ -37,6 +40,8 @@ export function ListAgents():Promise<Array<store.AgentStatus>>;
 export function ListDriveFolders():Promise<Array<drive.Item>>;
 
 export function ListTasks():Promise<Array<tasks.Task>>;
+
+export function MarkAsUploaded(arg1:string,arg2:string):Promise<pipeline.Snapshot>;
 
 export function MinimizeWindow():Promise<void>;
 
@@ -56,6 +61,8 @@ export function PickCacheDir():Promise<store.Settings>;
 
 export function PickLocalFilesForUpload():Promise<Array<main.LocalFileInfo>>;
 
+export function PrepareAgentPrompt(arg1:string,arg2:string):Promise<pipeline.AgentPromptInfo>;
+
 export function ReadChannelProfile():Promise<string>;
 
 export function ReloadAgents():Promise<Array<store.AgentStatus>>;
@@ -66,9 +73,13 @@ export function RenameVideoFile(arg1:string,arg2:string,arg3:number,arg4:string)
 
 export function RequestChanges(arg1:string,arg2:number,arg3:string,arg4:Array<pipeline.FeedbackNote>):Promise<pipeline.FeedbackResult>;
 
+export function RunAgentPackaging(arg1:string,arg2:string):Promise<pipeline.Snapshot>;
+
 export function SaveChannelProfile(arg1:string):Promise<void>;
 
 export function SaveSettings(arg1:store.Settings):Promise<store.Settings>;
+
+export function SaveShortMetadata(arg1:string,arg2:ai.MetaData,arg3:boolean):Promise<pipeline.Snapshot>;
 
 export function SelectDriveRoot(arg1:string,arg2:string):Promise<main.BootstrapState>;
 

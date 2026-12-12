@@ -19,6 +19,10 @@ type AgentConfig struct {
 	Command       string            `json:"command"`
 	Aliases       []string          `json:"aliases,omitempty"`
 	Args          []string          `json:"args"`
+	RunCommand    string            `json:"runCommand,omitempty"`
+	RunArgs       []string          `json:"runArgs,omitempty"`
+	PromptVia     string            `json:"promptVia,omitempty"` // "stdin" (default) or "arg"
+	OutputFormat  string            `json:"outputFormat,omitempty"`
 	Env           map[string]string `json:"env,omitempty"`
 	ModelsCommand string            `json:"modelsCommand,omitempty"`
 	ModelsArgs    []string          `json:"modelsArgs,omitempty"`
@@ -38,28 +42,40 @@ func DefaultAgents() []AgentConfig {
 			ID:            "agy",
 			Name:          "Antigravity (agy)",
 			Description:   "Default local agent with native video reading and YT Analytics skill/MCP support",
-			Protocol:      "acp",
+			Protocol:      "cli",
 			Command:       "agy",
 			Args:          []string{"acp"},
+			RunCommand:    "agy",
+			RunArgs:       []string{"--output-format", "json", "--mode", "auto", "--add-dir", "{bundle_dir}", "--add-dir", "{skill_dir}"},
+			PromptVia:     "stdin",
+			OutputFormat:  "agy-json",
 			ModelsCommand: "agy",
 			ModelsArgs:    []string{"models"},
 		},
 		{
-			ID:          "claude",
-			Name:        "Claude Code (ACP)",
-			Description: "Anthropic Claude Code over ACP",
-			Protocol:    "acp",
-			Command:     "claude-agent-acp",
-			Aliases:     []string{"claude-code-acp"},
-			Args:        []string{},
+			ID:           "claude",
+			Name:         "Claude Code",
+			Description:  "Anthropic Claude Code CLI or ACP",
+			Protocol:     "cli",
+			Command:      "claude-agent-acp",
+			Aliases:      []string{"claude-code-acp", "claude"},
+			Args:         []string{},
+			RunCommand:   "claude",
+			RunArgs:      []string{"-p", "--output-format", "text"},
+			PromptVia:    "stdin",
+			OutputFormat: "text",
 		},
 		{
-			ID:          "gemini",
-			Name:        "Gemini CLI",
-			Description: "Google Gemini CLI over ACP",
-			Protocol:    "acp",
-			Command:     "gemini",
-			Args:        []string{"--acp"},
+			ID:           "gemini",
+			Name:         "Gemini CLI",
+			Description:  "Google Gemini CLI",
+			Protocol:     "cli",
+			Command:      "gemini",
+			Args:         []string{"--acp"},
+			RunCommand:   "gemini",
+			RunArgs:      []string{"-p", "{prompt}"},
+			PromptVia:    "arg",
+			OutputFormat: "text",
 		},
 	}
 }
@@ -110,8 +126,50 @@ func (s *AgentStore) Reload() error {
 	if len(parsed) == 0 {
 		return fmt.Errorf("agents config %s is empty", s.path)
 	}
+	defaultsByID := make(map[string]AgentConfig)
+	for _, d := range DefaultAgents() {
+		defaultsByID[d.ID] = d
+	}
+	backfilled := false
+	for i := range parsed {
+		if def, ok := defaultsByID[parsed[i].ID]; ok {
+			if len(parsed[i].RunArgs) == 0 && len(def.RunArgs) > 0 {
+				parsed[i].RunArgs = append([]string(nil), def.RunArgs...)
+				backfilled = true
+			}
+			if parsed[i].RunCommand == "" && def.RunCommand != "" {
+				parsed[i].RunCommand = def.RunCommand
+				backfilled = true
+			}
+			if parsed[i].PromptVia == "" && def.PromptVia != "" {
+				parsed[i].PromptVia = def.PromptVia
+				backfilled = true
+			}
+			if parsed[i].OutputFormat == "" && def.OutputFormat != "" {
+				parsed[i].OutputFormat = def.OutputFormat
+				backfilled = true
+			}
+		}
+	}
 	s.agents = parsed
+	if backfilled {
+		if raw, mErr := json.MarshalIndent(s.agents, "", "  "); mErr == nil {
+			_ = WriteAtomic(s.path, append(raw, '\n'))
+		}
+	}
 	return nil
+}
+
+// Find returns the configured AgentConfig matching id (or first agent if id is empty).
+func (s *AgentStore) Find(id string) (AgentConfig, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ag := range s.agents {
+		if ag.ID == id {
+			return ag, true
+		}
+	}
+	return AgentConfig{}, false
 }
 
 // ListStatuses checks command availability using lookPath (defaulting to exec.LookPath).
@@ -137,7 +195,14 @@ func (s *AgentStore) ListStatuses(lookPath func(string) (string, error)) []Agent
 }
 
 func resolveCommand(ag AgentConfig, lookPath func(string) (string, error)) (string, bool) {
-	candidates := append([]string{ag.Command}, ag.Aliases...)
+	var candidates []string
+	if ag.RunCommand != "" {
+		candidates = append(candidates, ag.RunCommand)
+	}
+	if ag.Command != "" && ag.Command != ag.RunCommand {
+		candidates = append(candidates, ag.Command)
+	}
+	candidates = append(candidates, ag.Aliases...)
 	for _, c := range candidates {
 		if c == "" {
 			continue

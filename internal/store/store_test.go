@@ -140,4 +140,17 @@ func TestSkillStoreUpdatesCoreButPreservesClientFiles(t *testing.T) {
 	if err != nil || gotProfile != customProfile {
 		t.Fatalf("channel-profile.md was overwritten or unreadable: %q (%v)", gotProfile, err)
 	}
+
+	if err := ss.AppendLearning(LearningEntry{
+		Timestamp:  "2026-12-13T00:00:00Z",
+		ShortID:    "hook-1",
+		FinalTitle: "Stop Skipping This",
+		Action:     "ready",
+	}); err != nil {
+		t.Fatalf("AppendLearning failed: %v", err)
+	}
+	recent, err := ss.ReadRecentLearnings(5)
+	if err != nil || len(recent) != 2 || recent[1].FinalTitle != "Stop Skipping This" {
+		t.Fatalf("ReadRecentLearnings failed: %v (%+v)", err, recent)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"short-flow/internal/ai"
 	"short-flow/internal/cache"
 	"short-flow/internal/drive"
 	"short-flow/internal/logs"
@@ -20,7 +21,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const AppVersion = "0.2.0-dev"
+const AppVersion = "0.3.0-dev"
 
 // BootstrapState is the initial snapshot loaded by the React UI on startup.
 type BootstrapState struct {
@@ -64,6 +65,7 @@ type App struct {
 	openPath    func(path string) error
 	openBrowser func(url string) error
 	driveClient func(ctx context.Context) (drive.Client, error)
+	agentRunner ai.Runner
 	emitEvents  func(event string, payload any)
 }
 
@@ -77,6 +79,7 @@ type appDeps struct {
 	openPath      func(path string) error
 	openBrowser   func(url string) error
 	driveClient   func(ctx context.Context) (drive.Client, error)
+	agentRunner   ai.Runner
 	emitEvents    func(event string, payload any)
 }
 
@@ -139,6 +142,7 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		openPath:    d.openPath,
 		openBrowser: d.openBrowser,
 		driveClient: d.driveClient,
+		agentRunner: d.agentRunner,
 		emitEvents:  d.emitEvents,
 	}
 	if a.lookPath == nil {
@@ -146,6 +150,9 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	if a.openPath == nil {
 		a.openPath = window.OpenPath
+	}
+	if a.agentRunner == nil {
+		a.agentRunner = ai.NewCLIRunner(a.lookPath, logger)
 	}
 	if a.driveClient == nil {
 		a.driveClient = func(ctx context.Context) (drive.Client, error) {
@@ -160,6 +167,9 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		_ = mediaSrv.Close()
 		return nil, err
 	}
+	pipeSvc.ConfigureAI(skillStore, a.agentRunner, func(snap pipeline.Snapshot) {
+		a.emit("shortflow:pipeline", snap)
+	})
 	a.pipeline = pipeSvc
 
 	logger.Info("ShortFlow %s initialized at %s", AppVersion, d.baseDir)
@@ -637,6 +647,86 @@ func (a *App) ConfirmSingleShort(shortID string) (pipeline.Snapshot, error) {
 		return pipeline.Snapshot{}, err
 	}
 	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// PrepareAgentPrompt caches the video if needed, writes context.json, and returns a manual copy-ready prompt.
+func (a *App) PrepareAgentPrompt(shortID, regenerationNote string) (pipeline.AgentPromptInfo, error) {
+	var cli drive.Client
+	if c, err := a.driveClient(a.baseCtx()); err == nil {
+		cli = c
+	}
+	return a.pipeline.PrepareAgentPrompt(a.baseCtx(), cli, shortID, regenerationNote)
+}
+
+// RunAgentPackaging triggers the configured local agent on a ToBeUploaded Short and syncs meta.json to Drive.
+func (a *App) RunAgentPackaging(shortID, regenerationNote string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	cfg := a.settings.Get()
+	ag, ok := a.agents.Find(cfg.ActiveAgentID)
+	if !ok {
+		return pipeline.Snapshot{}, fmt.Errorf("active agent %q not found in agents.json", cfg.ActiveAgentID)
+	}
+	model := cfg.AgentModels[ag.ID]
+	snap, err := a.pipeline.RunAgentPackaging(a.baseCtx(), cli, ag, model, shortID, regenerationNote)
+	if err != nil {
+		a.logs.Error("RunAgentPackaging(%s) failed: %v", shortID, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	a.emit("shortflow:skill", a.skill.Status())
+	return snap, nil
+}
+
+// DetectExternalMeta imports a meta.json written externally by a manual agent session and syncs it to Drive.
+func (a *App) DetectExternalMeta(shortID string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, found, err := a.pipeline.ImportExternalBundleMeta(a.baseCtx(), cli, shortID)
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	if !found {
+		return snap, errors.New("no meta.json found in the local bundle folder yet")
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// SaveShortMetadata persists client edits/title choice, syncs to Drive, and logs learnings.
+func (a *App) SaveShortMetadata(shortID string, meta ai.MetaData, markReady bool) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.SaveShortMetadata(a.baseCtx(), cli, shortID, meta, markReady)
+	if err != nil {
+		a.logs.Error("SaveShortMetadata(%s) failed: %v", shortID, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	a.emit("shortflow:skill", a.skill.Status())
+	return snap, nil
+}
+
+// MarkAsUploaded updates YouTube URL/publish timestamp, moves the Drive bundle to Uploaded/, and archives cache.
+func (a *App) MarkAsUploaded(shortID, youtubeURL string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.MarkAsUploaded(a.baseCtx(), cli, shortID, youtubeURL)
+	if err != nil {
+		a.logs.Error("MarkAsUploaded(%s) failed: %v", shortID, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	a.emit("shortflow:skill", a.skill.Status())
 	return snap, nil
 }
 

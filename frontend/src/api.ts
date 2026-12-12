@@ -1,10 +1,12 @@
 import type {
+  AgentPromptInfo,
   AgentStatus,
   BootstrapState,
   DriveItem,
   FeedbackNote,
   FeedbackResult,
   LocalFileInfo,
+  MetaData,
   OAuthStatus,
   PipelineSnapshot,
   PlaybackResult,
@@ -101,6 +103,19 @@ export const api = {
     getApp().SplitBatchFolderByName(sourceShortId),
   confirmSingleShort: (shortId: string): Promise<PipelineSnapshot> =>
     getApp().ConfirmSingleShort(shortId),
+  prepareAgentPrompt: (shortId: string, regenerationNote: string): Promise<AgentPromptInfo> =>
+    getApp().PrepareAgentPrompt(shortId, regenerationNote),
+  runAgentPackaging: (shortId: string, regenerationNote: string): Promise<PipelineSnapshot> =>
+    getApp().RunAgentPackaging(shortId, regenerationNote),
+  detectExternalMeta: (shortId: string): Promise<PipelineSnapshot> =>
+    getApp().DetectExternalMeta(shortId),
+  saveShortMetadata: (
+    shortId: string,
+    meta: MetaData,
+    markReady: boolean
+  ): Promise<PipelineSnapshot> => getApp().SaveShortMetadata(shortId, meta, markReady),
+  markAsUploaded: (shortId: string, youtubeUrl: string): Promise<PipelineSnapshot> =>
+    getApp().MarkAsUploaded(shortId, youtubeUrl),
   listAgents: (): Promise<AgentStatus[]> => getApp().ListAgents(),
   reloadAgents: (): Promise<AgentStatus[]> => getApp().ReloadAgents(),
   installCoreSkill: (): Promise<SkillStatus> => getApp().InstallCoreSkill(),

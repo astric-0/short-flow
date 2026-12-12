@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"short-flow/internal/ai"
 	"short-flow/internal/cache"
 	"short-flow/internal/drive"
 	"short-flow/internal/media"
@@ -27,15 +28,27 @@ var (
 )
 
 // Service orchestrates Drive layout bootstrap, pipeline sync, on-demand video caching,
-// timestamped revision feedback, and draft promotion into ToBeUploaded.
+// timestamped revision feedback, draft promotion, and SHOW-4 AI packaging.
 type Service struct {
-	mu        sync.Mutex
-	indexPath string
-	cacheMgr  *cache.Manager
-	mediaSrv  *media.Server
-	tracker   *tasks.Tracker
-	snapshot  Snapshot
-	now       func() time.Time
+	mu            sync.Mutex
+	indexPath     string
+	cacheMgr      *cache.Manager
+	mediaSrv      *media.Server
+	tracker       *tasks.Tracker
+	skillStore    *store.SkillStore
+	agentRunner   ai.Runner
+	onStateChange func(Snapshot)
+	snapshot      Snapshot
+	now           func() time.Time
+}
+
+// ConfigureAI attaches Skill memory, local agent runner, and optional UI emission callback.
+func (s *Service) ConfigureAI(skillStore *store.SkillStore, runner ai.Runner, onStateChange func(Snapshot)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.skillStore = skillStore
+	s.agentRunner = runner
+	s.onStateChange = onStateChange
 }
 
 // NewService loads any cached pipeline index from baseDir/pipeline_index.json.
@@ -1293,12 +1306,16 @@ func (s *Service) scanPublishedStage(ctx context.Context, cli drive.Client, pare
 			return nil, err
 		}
 		var stateFile *drive.Item
+		var metaFile *drive.Item
 		var videos []drive.Item
 		for i := range children {
 			c := children[i]
-			if c.Name == "state.json" {
+			switch {
+			case c.Name == "state.json":
 				stateFile = &c
-			} else if c.MimeType != drive.FolderMimeType && isVideoFile(c.Name) {
+			case c.Name == "meta.json":
+				metaFile = &c
+			case c.MimeType != drive.FolderMimeType && isVideoFile(c.Name):
 				videos = append(videos, c)
 			}
 		}
@@ -1335,6 +1352,16 @@ func (s *Service) scanPublishedStage(ctx context.Context, cli drive.Client, pare
 		st.ShortID = folder.Name
 		st.DriveFolderID = folder.ID
 		st.DriveFolderURL = drive.FolderURL(folder.ID)
+		if metaFile != nil {
+			if rawMeta, mErr := cli.ReadFile(ctx, metaFile.ID); mErr == nil {
+				if parsedMeta, pErr := ai.ParseAndNormalizeMeta(rawMeta, "", folder.Name, nil, s.now()); pErr == nil {
+					st.Meta = &parsedMeta
+					if st.AIStatus == "" || st.AIStatus == AIPending || st.AIStatus == AINone {
+						st.AIStatus = AIDone
+					}
+				}
+			}
+		}
 		if st.Versions == nil {
 			st.Versions = []VersionInfo{}
 		}
@@ -1680,6 +1707,22 @@ func cloneShort(in ShortState) ShortState {
 		rc.Notes = make([]FeedbackNote, len(r.Notes))
 		copy(rc.Notes, r.Notes)
 		out.FeedbackRounds[i] = rc
+	}
+	if in.Meta != nil {
+		m := *in.Meta
+		m.Titles = append([]string(nil), in.Meta.Titles...)
+		if m.Titles == nil {
+			m.Titles = []string{}
+		}
+		m.Tags = append([]string(nil), in.Meta.Tags...)
+		if m.Tags == nil {
+			m.Tags = []string{}
+		}
+		m.RegenerationFeedback = append([]string(nil), in.Meta.RegenerationFeedback...)
+		if m.RegenerationFeedback == nil {
+			m.RegenerationFeedback = []string{}
+		}
+		out.Meta = &m
 	}
 	return out
 }

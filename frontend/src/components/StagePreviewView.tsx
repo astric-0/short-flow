@@ -284,18 +284,46 @@ export function StagePreviewView({
             style={{ borderColor: 'var(--border-main)', background: 'var(--bg-sidebar)' }}
           >
             <div
-              className="rounded-xl border p-3 space-y-1.5"
+              className="rounded-xl border p-3 space-y-2"
               style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
             >
-              <div className="font-semibold flex items-center gap-1.5">
-                <Sparkles size={13} style={{ color: 'var(--accent)' }} />
-                {stageKey === 'to_be_uploaded' ? 'Ready for SHOW-4 AI Packaging' : 'Archived Short'}
+              <div className="font-semibold flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5">
+                  <Sparkles size={13} style={{ color: 'var(--accent)' }} />
+                  {activeItem.youtubeUrl ? 'Published on YouTube' : 'Archived Short'}
+                </span>
+                {activeItem.publishedAt && (
+                  <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    {activeItem.publishedAt.slice(0, 10)}
+                  </span>
+                )}
               </div>
-              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {stageKey === 'to_be_uploaded'
-                  ? 'Next milestone (SHOW-4) adds Run Agent (agy + YT Analytics + learnings.jsonl), 3 title selector cards, inline metadata edits, and 1-click Copy buttons for YouTube Studio.'
-                  : 'This Short is archived under Uploaded/ on Google Drive.'}
-              </p>
+              {activeItem.youtubeUrl && (
+                <button
+                  type="button"
+                  onClick={() => onOpenExternalUrl(activeItem.youtubeUrl!)}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] hover:opacity-85"
+                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                >
+                  <span className="truncate">{activeItem.youtubeUrl}</span>
+                  <ExternalLink size={12} className="shrink-0" />
+                </button>
+              )}
+              {activeItem.meta && (
+                <div className="space-y-1 pt-1 text-[11px]">
+                  <div className="font-semibold">{activeItem.meta.title}</div>
+                  {activeItem.meta.description && (
+                    <div className="whitespace-pre-wrap" style={{ color: 'var(--text-muted)' }}>
+                      {activeItem.meta.description}
+                    </div>
+                  )}
+                  {(activeItem.meta.tags?.length ?? 0) > 0 && (
+                    <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      Tags: {activeItem.meta.tags.join(', ')}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {(activeItem.feedbackRounds?.length ?? 0) > 0 && (

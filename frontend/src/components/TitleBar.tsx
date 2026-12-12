@@ -9,7 +9,6 @@ import {
   Minus,
   Moon,
   RefreshCw,
-  SlidersHorizontal,
   Sparkles,
   Square,
   Sun,
@@ -347,15 +346,6 @@ export function TitleBar({
           title={`Theme: ${theme} (click to cycle)`}
         >
           {renderThemeIcon()}
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="p-1.5 rounded-md hover:opacity-75"
-          title="Settings"
-        >
-          <SlidersHorizontal size={13} />
         </button>
 
         <span className="mx-1 h-4 w-px" style={{ background: 'var(--border-main)' }} />

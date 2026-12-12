@@ -34,6 +34,10 @@ export function CreateDriveFolder(arg1, arg2) {
   return window['go']['main']['App']['CreateDriveFolder'](arg1, arg2);
 }
 
+export function DetectExternalMeta(arg1) {
+  return window['go']['main']['App']['DetectExternalMeta'](arg1);
+}
+
 export function EnsureVideoPlayable(arg1, arg2, arg3) {
   return window['go']['main']['App']['EnsureVideoPlayable'](arg1, arg2, arg3);
 }
@@ -64,6 +68,10 @@ export function ListDriveFolders() {
 
 export function ListTasks() {
   return window['go']['main']['App']['ListTasks']();
+}
+
+export function MarkAsUploaded(arg1, arg2) {
+  return window['go']['main']['App']['MarkAsUploaded'](arg1, arg2);
 }
 
 export function MinimizeWindow() {
@@ -102,6 +110,10 @@ export function PickLocalFilesForUpload() {
   return window['go']['main']['App']['PickLocalFilesForUpload']();
 }
 
+export function PrepareAgentPrompt(arg1, arg2) {
+  return window['go']['main']['App']['PrepareAgentPrompt'](arg1, arg2);
+}
+
 export function ReadChannelProfile() {
   return window['go']['main']['App']['ReadChannelProfile']();
 }
@@ -122,12 +134,20 @@ export function RequestChanges(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RequestChanges'](arg1, arg2, arg3, arg4);
 }
 
+export function RunAgentPackaging(arg1, arg2) {
+  return window['go']['main']['App']['RunAgentPackaging'](arg1, arg2);
+}
+
 export function SaveChannelProfile(arg1) {
   return window['go']['main']['App']['SaveChannelProfile'](arg1);
 }
 
 export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
+}
+
+export function SaveShortMetadata(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveShortMetadata'](arg1, arg2, arg3);
 }
 
 export function SelectDriveRoot(arg1, arg2) {

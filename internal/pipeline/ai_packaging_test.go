@@ -1,0 +1,174 @@
+package pipeline
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"short-flow/internal/ai"
+	"short-flow/internal/cache"
+	"short-flow/internal/media"
+	"short-flow/internal/store"
+	"short-flow/internal/tasks"
+	"strings"
+	"testing"
+	"time"
+)
+
+type stubAgentRunner struct {
+	fn func(ctx context.Context, req ai.RunRequest) (ai.MetaData, error)
+}
+
+func (s *stubAgentRunner) Run(ctx context.Context, req ai.RunRequest) (ai.MetaData, error) {
+	return s.fn(ctx, req)
+}
+
+func TestShow4AIPackagingLearningsAndMarkUploaded(t *testing.T) {
+	baseDir := t.TempDir()
+	cacheMgr := cache.NewManager(t.TempDir())
+	mediaSrv, err := media.Start()
+	if err != nil {
+		t.Fatalf("media.Start failed: %v", err)
+	}
+	defer mediaSrv.Close()
+
+	skillStore := store.NewSkillStore(baseDir, filepath.Join(t.TempDir(), "short-flow"))
+	if _, err := skillStore.EnsureFiles(); err != nil {
+		t.Fatalf("EnsureFiles failed: %v", err)
+	}
+
+	tracker := tasks.NewTracker(nil)
+	svc, err := NewService(baseDir, cacheMgr, mediaSrv, tracker)
+	if err != nil {
+		t.Fatalf("NewService failed: %v", err)
+	}
+	svc.now = func() time.Time { return time.Date(2026, 12, 13, 0, 10, 0, 0, time.UTC) }
+
+	md := newMockDrive()
+	ctx := context.Background()
+	layout, err := svc.BootstrapRoot(ctx, md, "", "ShortFlow", "editor-1")
+	if err != nil {
+		t.Fatalf("BootstrapRoot failed: %v", err)
+	}
+	shortDir := md.putFolder(layout.EditorIDs["editor-1"], "morning-hook")
+	md.putFile(shortDir.ID, "v1.mp4", []byte("SHORT_VIDEO_BYTES"))
+	if _, err := svc.SyncAll(ctx, md, layout.RootID, "ShortFlow", "editor-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ApproveDraft(ctx, md, "morning-hook", 1); err != nil {
+		t.Fatal(err)
+	}
+
+	var capturedReq ai.RunRequest
+	runner := &stubAgentRunner{
+		fn: func(ctx context.Context, req ai.RunRequest) (ai.MetaData, error) {
+			capturedReq = req
+			return ai.MetaData{
+				SchemaVersion:      1,
+				ShortID:            req.ShortID,
+				SelectedTitleIndex: 0,
+				Titles: []string{
+					"Why Your Morning Routine Fails",
+					"Stop Doing This at 7 AM",
+					"Fix Your Morning in 30 Seconds",
+				},
+				Title:              "Why Your Morning Routine Fails",
+				Description:        "Quick breakdown.\n\n#Shorts",
+				Tags:               []string{"morning", "habits", "shorts"},
+				PinnedComment:      "Which one will you try tomorrow?",
+				AnalyticsRationale: "Top channel Shorts favor curiosity-gap 'Why' framing.",
+				AgentID:            req.Agent.ID,
+				GeneratedAt:        "2026-12-13T00:10:00Z",
+			}, nil
+		},
+	}
+	svc.ConfigureAI(skillStore, runner, nil)
+
+	// 1. Run agent packaging -> ensures cache, writes context.json, uploads meta.json + metadata.txt to Drive.
+	ag := store.DefaultAgents()[0]
+	snap, err := svc.RunAgentPackaging(ctx, md, ag, "", "morning-hook", "")
+	if err != nil {
+		t.Fatalf("RunAgentPackaging failed: %v", err)
+	}
+	if len(snap.ToBeUploaded) != 1 || snap.ToBeUploaded[0].AIStatus != AIDone || snap.ToBeUploaded[0].Meta == nil {
+		t.Fatalf("unexpected ToBeUploaded after RunAgentPackaging: %+v", snap.ToBeUploaded)
+	}
+	if _, err := os.Stat(capturedReq.ContextPath); err != nil {
+		t.Fatalf("expected context.json written at %s: %v", capturedReq.ContextPath, err)
+	}
+
+	// Verify meta.json and metadata.txt exist on Drive.
+	tbuChildren, _ := md.ListChildren(ctx, snap.ToBeUploaded[0].DriveFolderID)
+	hasMeta, hasTxt := false, false
+	for _, c := range tbuChildren {
+		if c.Name == "meta.json" {
+			hasMeta = true
+		}
+		if c.Name == "metadata.txt" {
+			hasTxt = true
+		}
+	}
+	if !hasMeta || !hasTxt {
+		t.Fatalf("expected meta.json and metadata.txt on Drive, got %+v", tbuChildren)
+	}
+
+	// 2. Client picks alternate title #2, edits description, and marks Ready -> logs learning entry.
+	editedMeta := *snap.ToBeUploaded[0].Meta
+	editedMeta.SelectedTitleIndex = 1
+	editedMeta.Title = editedMeta.Titles[1]
+	editedMeta.Description = "Updated CTA\n\n#Shorts"
+	snap, err = svc.SaveShortMetadata(ctx, md, "morning-hook", editedMeta, true)
+	if err != nil {
+		t.Fatalf("SaveShortMetadata failed: %v", err)
+	}
+	if snap.ToBeUploaded[0].AIStatus != AIReady || !snap.ToBeUploaded[0].Meta.ClientEdited {
+		t.Fatalf("expected AIReady + ClientEdited=true, got %+v", snap.ToBeUploaded[0])
+	}
+
+	// 3. Re-run with regeneration feedback -> appends regeneration feedback + logs "regenerate" learning.
+	snap, err = svc.RunAgentPackaging(ctx, md, ag, "", "morning-hook", "Make titles shorter and punchier")
+	if err != nil {
+		t.Fatalf("Regenerate RunAgentPackaging failed: %v", err)
+	}
+	if len(snap.ToBeUploaded[0].Meta.RegenerationFeedback) != 1 {
+		t.Fatalf("expected regeneration feedback preserved: %+v", snap.ToBeUploaded[0].Meta)
+	}
+
+	// 4. Mark as Uploaded -> moves Drive bundle to Uploaded/, relocates cache, logs "uploaded" learning.
+	snap, err = svc.MarkAsUploaded(ctx, md, "morning-hook", "https://youtube.com/shorts/abc123")
+	if err != nil {
+		t.Fatalf("MarkAsUploaded failed: %v", err)
+	}
+	if len(snap.ToBeUploaded) != 0 || len(snap.Uploaded) != 1 {
+		t.Fatalf("expected 0 ToBeUploaded and 1 Uploaded, got tbu=%d up=%d", len(snap.ToBeUploaded), len(snap.Uploaded))
+	}
+	up := snap.Uploaded[0]
+	if up.YouTubeURL != "https://youtube.com/shorts/abc123" || up.Meta == nil || !up.Versions[0].Cached {
+		t.Fatalf("unexpected Uploaded item: %+v", up)
+	}
+
+	learnings, err := skillStore.ReadRecentLearnings(10)
+	if err != nil || len(learnings) < 3 {
+		t.Fatalf("expected >= 3 learning entries (ready, regenerate, uploaded), got %d (%v)", len(learnings), err)
+	}
+
+	// 5. Verify external manual meta.json import works cleanly too.
+	shortDir2 := md.putFolder(layout.EditorIDs["editor-1"], "manual-pack")
+	md.putFile(shortDir2.ID, "v1.mp4", []byte("MANUAL_VIDEO"))
+	if _, err := svc.SyncAll(ctx, md, layout.RootID, "ShortFlow", "editor-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ApproveDraft(ctx, md, "manual-pack", 1); err != nil {
+		t.Fatal(err)
+	}
+	promptInfo, err := svc.PrepareAgentPrompt(ctx, md, "manual-pack", "")
+	if err != nil || !strings.Contains(promptInfo.Prompt, "manual-pack") {
+		t.Fatalf("PrepareAgentPrompt failed: %v", err)
+	}
+	if err := os.WriteFile(promptInfo.OutputPath, []byte(`{"titles":["Manual Title 1","Manual Title 2"],"description":"Desc","tags":["shorts"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, found, err := svc.ImportExternalBundleMeta(ctx, md, "manual-pack")
+	if err != nil || !found || snap.ToBeUploaded[0].AIStatus != AIDone {
+		t.Fatalf("ImportExternalBundleMeta failed: found=%v err=%v (%+v)", found, err, snap.ToBeUploaded)
+	}
+}
