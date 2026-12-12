@@ -20,5 +20,5 @@ token.json
 
 # Logs & local dev caches
 *.log
-cache/
-tmp/
+/cache/
+/tmp/

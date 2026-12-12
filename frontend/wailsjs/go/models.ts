@@ -1,3 +1,62 @@
+export namespace drive {
+	
+	export class Item {
+	    id: string;
+	    name: string;
+	    mimeType: string;
+	    sizeBytes: number;
+	    modifiedTime: string;
+	    createdTime: string;
+	    parents?: string[];
+	    webViewLink?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Item(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.mimeType = source["mimeType"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.modifiedTime = source["modifiedTime"];
+	        this.createdTime = source["createdTime"];
+	        this.parents = source["parents"];
+	        this.webViewLink = source["webViewLink"];
+	    }
+	}
+	export class RootLayout {
+	    rootId: string;
+	    rootName: string;
+	    dumpId: string;
+	    draftsId: string;
+	    editorIds: Record<string, string>;
+	    toBeUploadedId: string;
+	    archiveId: string;
+	    archiveDraftsId: string;
+	    uploadedId: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RootLayout(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rootId = source["rootId"];
+	        this.rootName = source["rootName"];
+	        this.dumpId = source["dumpId"];
+	        this.draftsId = source["draftsId"];
+	        this.editorIds = source["editorIds"];
+	        this.toBeUploadedId = source["toBeUploadedId"];
+	        this.archiveId = source["archiveId"];
+	        this.archiveDraftsId = source["archiveDraftsId"];
+	        this.uploadedId = source["uploadedId"];
+	    }
+	}
+
+}
+
 export namespace main {
 	
 	export class BootstrapState {
@@ -9,6 +68,8 @@ export namespace main {
 	    oauth: store.OAuthStatus;
 	    skill: store.SkillStatus;
 	    tasks: tasks.Task[];
+	    pipeline: pipeline.Snapshot;
+	    cacheBytes: number;
 	    logsDir: string;
 	
 	    static createFrom(source: any = {}) {
@@ -25,7 +86,264 @@ export namespace main {
 	        this.oauth = this.convertValues(source["oauth"], store.OAuthStatus);
 	        this.skill = this.convertValues(source["skill"], store.SkillStatus);
 	        this.tasks = this.convertValues(source["tasks"], tasks.Task);
+	        this.pipeline = this.convertValues(source["pipeline"], pipeline.Snapshot);
+	        this.cacheBytes = source["cacheBytes"];
 	        this.logsDir = source["logsDir"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
+export namespace pipeline {
+	
+	export class FeedbackNote {
+	    timestampSec: number;
+	    timestampLabel: string;
+	    text: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FeedbackNote(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.timestampSec = source["timestampSec"];
+	        this.timestampLabel = source["timestampLabel"];
+	        this.text = source["text"];
+	    }
+	}
+	export class FeedbackRound {
+	    version: number;
+	    createdAt: string;
+	    summary: string;
+	    notes: FeedbackNote[];
+	
+	    static createFrom(source: any = {}) {
+	        return new FeedbackRound(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.createdAt = source["createdAt"];
+	        this.summary = source["summary"];
+	        this.notes = this.convertValues(source["notes"], FeedbackNote);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class VersionInfo {
+	    version: number;
+	    fileName: string;
+	    driveFileId: string;
+	    sizeBytes: number;
+	    modifiedTime: string;
+	    uploadedAt: string;
+	    cached: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new VersionInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.fileName = source["fileName"];
+	        this.driveFileId = source["driveFileId"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.modifiedTime = source["modifiedTime"];
+	        this.uploadedAt = source["uploadedAt"];
+	        this.cached = source["cached"];
+	    }
+	}
+	export class ShortState {
+	    schemaVersion: number;
+	    shortId: string;
+	    editor: string;
+	    stage: string;
+	    aiStatus: string;
+	    latestVersion: number;
+	    approvedVersion: number;
+	    versions: VersionInfo[];
+	    feedbackRounds: FeedbackRound[];
+	    driveFolderId?: string;
+	    driveFolderUrl?: string;
+	    youtubeUrl?: string;
+	    publishedAt?: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ShortState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schemaVersion = source["schemaVersion"];
+	        this.shortId = source["shortId"];
+	        this.editor = source["editor"];
+	        this.stage = source["stage"];
+	        this.aiStatus = source["aiStatus"];
+	        this.latestVersion = source["latestVersion"];
+	        this.approvedVersion = source["approvedVersion"];
+	        this.versions = this.convertValues(source["versions"], VersionInfo);
+	        this.feedbackRounds = this.convertValues(source["feedbackRounds"], FeedbackRound);
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveFolderUrl = source["driveFolderUrl"];
+	        this.youtubeUrl = source["youtubeUrl"];
+	        this.publishedAt = source["publishedAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class FeedbackResult {
+	    state: ShortState;
+	    copyMessage: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FeedbackResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = this.convertValues(source["state"], ShortState);
+	        this.copyMessage = source["copyMessage"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class LooseFile {
+	    driveFileId: string;
+	    name: string;
+	    editor: string;
+	    parentId: string;
+	    sizeBytes: number;
+	    modifiedTime: string;
+	    webViewLink?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LooseFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.driveFileId = source["driveFileId"];
+	        this.name = source["name"];
+	        this.editor = source["editor"];
+	        this.parentId = source["parentId"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.modifiedTime = source["modifiedTime"];
+	        this.webViewLink = source["webViewLink"];
+	    }
+	}
+	export class PlaybackResult {
+	    url: string;
+	    localPath: string;
+	    cacheHit: boolean;
+	    fileName: string;
+	    sizeBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PlaybackResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.localPath = source["localPath"];
+	        this.cacheHit = source["cacheHit"];
+	        this.fileName = source["fileName"];
+	        this.sizeBytes = source["sizeBytes"];
+	    }
+	}
+	
+	export class Snapshot {
+	    layout: drive.RootLayout;
+	    drafts: ShortState[];
+	    toBeUploaded: ShortState[];
+	    uploaded: ShortState[];
+	    looseDrafts: LooseFile[];
+	    lastSyncedAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Snapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.layout = this.convertValues(source["layout"], drive.RootLayout);
+	        this.drafts = this.convertValues(source["drafts"], ShortState);
+	        this.toBeUploaded = this.convertValues(source["toBeUploaded"], ShortState);
+	        this.uploaded = this.convertValues(source["uploaded"], ShortState);
+	        this.looseDrafts = this.convertValues(source["looseDrafts"], LooseFile);
+	        this.lastSyncedAt = source["lastSyncedAt"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -115,6 +433,7 @@ export namespace store {
 	    activeAgentId: string;
 	    agentModels: Record<string, string>;
 	    autoCheckUpdates: boolean;
+	    sidebarCollapsed: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -131,6 +450,7 @@ export namespace store {
 	        this.activeAgentId = source["activeAgentId"];
 	        this.agentModels = source["agentModels"];
 	        this.autoCheckUpdates = source["autoCheckUpdates"];
+	        this.sidebarCollapsed = source["sidebarCollapsed"];
 	    }
 	}
 	export class SkillStatus {

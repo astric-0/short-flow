@@ -20,6 +20,7 @@ type Settings struct {
 	ActiveAgentID       string            `json:"activeAgentId"`
 	AgentModels         map[string]string `json:"agentModels"`
 	AutoCheckUpdates    bool              `json:"autoCheckUpdates"`
+	SidebarCollapsed    bool              `json:"sidebarCollapsed"`
 }
 
 // DefaultSettings returns baseline settings rooted under baseDir.

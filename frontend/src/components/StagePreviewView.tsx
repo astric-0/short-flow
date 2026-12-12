@@ -1,0 +1,246 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Archive,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  HardDrive,
+  Sparkles,
+} from 'lucide-react';
+import type { PlaybackResult, ShortState } from '../types';
+
+interface StagePreviewViewProps {
+  stageKey: 'to_be_uploaded' | 'uploaded';
+  title: string;
+  items: ShortState[];
+  selectedShortId: string;
+  onSelectShortId: (id: string) => void;
+  onEnsurePlayable: (stage: string, shortId: string, version: number) => Promise<PlaybackResult>;
+  onOpenPath: (path: string) => Promise<void>;
+  onOpenExternalUrl: (url: string) => Promise<void>;
+}
+
+export function StagePreviewView({
+  stageKey,
+  title,
+  items,
+  selectedShortId,
+  onSelectShortId,
+  onEnsurePlayable,
+  onOpenPath,
+  onOpenExternalUrl,
+}: StagePreviewViewProps) {
+  const [playback, setPlayback] = useState<PlaybackResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+
+  const activeItem = useMemo(() => {
+    return items.find((i) => i.shortId === selectedShortId) ?? items[0];
+  }, [items, selectedShortId]);
+
+  useEffect(() => {
+    if (activeItem && activeItem.shortId !== selectedShortId) {
+      onSelectShortId(activeItem.shortId);
+    }
+  }, [activeItem, selectedShortId, onSelectShortId]);
+
+  useEffect(() => {
+    if (!activeItem) {
+      setPlayback(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setErr('');
+    setPlayback(null);
+    onEnsurePlayable(stageKey, activeItem.shortId, activeItem.latestVersion || 1)
+      .then((res) => {
+        if (!cancelled) setPlayback(res);
+      })
+      .catch((e: any) => {
+        if (!cancelled) setErr(e?.message || String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stageKey, activeItem?.shortId, activeItem?.latestVersion, onEnsurePlayable]);
+
+  if (items.length === 0) {
+    return (
+      <div className="h-full flex items-center justify-center p-8">
+        <div
+          className="max-w-md rounded-2xl border p-6 text-center space-y-2.5"
+          style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        >
+          <div
+            className="w-10 h-10 rounded-xl mx-auto flex items-center justify-center"
+            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            {stageKey === 'to_be_uploaded' ? <Sparkles size={20} /> : <Archive size={20} />}
+          </div>
+          <h2 className="text-base font-semibold">{title}</h2>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {stageKey === 'to_be_uploaded'
+              ? 'Approve a cut in Drafts to promote it here cleanly. AI packaging (SHOW-4) will attach to this queue next.'
+              : 'Shorts marked as published will be archived here cleanly.'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full flex min-h-0">
+      <div
+        className="w-72 border-r flex flex-col shrink-0 overflow-y-auto p-2.5 space-y-2"
+        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-sidebar)' }}
+      >
+        <div className="text-xs font-semibold px-1 pb-1">
+          {title} ({items.length})
+        </div>
+        {items.map((item) => {
+          const selected = activeItem?.shortId === item.shortId;
+          const v = item.versions[0];
+          return (
+            <button
+              key={item.shortId}
+              type="button"
+              onClick={() => onSelectShortId(item.shortId)}
+              className="w-full text-left rounded-xl border p-2.5 space-y-1 transition-colors"
+              style={{
+                background: selected ? 'var(--bg-card)' : 'var(--bg-app)',
+                borderColor: selected ? 'var(--accent)' : 'var(--border-main)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold truncate">{item.shortId}</span>
+                <span
+                  className="text-[10px] px-1.5 py-0.5 rounded-full"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  {stageKey === 'to_be_uploaded' ? `AI: ${item.aiStatus}` : 'Published'}
+                </span>
+              </div>
+              <div
+                className="flex items-center justify-between text-[11px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <span className="truncate">{v?.fileName || item.shortId}</span>
+                {v?.cached && (
+                  <span className="text-emerald-400 flex items-center gap-0.5 shrink-0">
+                    <HardDrive size={10} /> Cached
+                  </span>
+                )}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {activeItem && (
+        <div className="flex-1 flex flex-col lg:flex-row min-w-0 min-h-0">
+          <div className="flex-1 flex flex-col p-4 min-w-0 min-h-0">
+            <div className="flex items-center justify-between pb-3 gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold truncate">{activeItem.shortId}</h2>
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Promoted from {activeItem.editor || 'editor'} (approved v{activeItem.approvedVersion || 1})
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {playback?.localPath && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPath(playback.localPath)}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-85"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  >
+                    <FolderOpen size={13} /> Open Local File
+                  </button>
+                )}
+                {activeItem.driveFolderUrl && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenExternalUrl(activeItem.driveFolderUrl!)}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-85"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  >
+                    <ExternalLink size={13} /> Drive
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div
+              className="flex-1 rounded-2xl border flex items-center justify-center overflow-hidden min-h-[280px]"
+              style={{ background: '#050508', borderColor: 'var(--border-main)' }}
+            >
+              {loading && (
+                <div className="text-center space-y-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  <Download size={20} className="mx-auto animate-bounce" style={{ color: 'var(--accent)' }} />
+                  <div>Caching promoted cut...</div>
+                </div>
+              )}
+              {!loading && err && <div className="text-xs text-rose-300 p-4">{err}</div>}
+              {!loading && !err && playback && (
+                <video
+                  key={playback.url}
+                  src={playback.url}
+                  controls
+                  playsInline
+                  className="max-h-full max-w-full rounded-xl"
+                />
+              )}
+            </div>
+          </div>
+
+          <div
+            className="w-full lg:w-88 border-t lg:border-t-0 lg:border-l p-4 space-y-3 overflow-y-auto shrink-0 text-xs"
+            style={{ borderColor: 'var(--border-main)', background: 'var(--bg-sidebar)' }}
+          >
+            <div
+              className="rounded-xl border p-3 space-y-1.5"
+              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            >
+              <div className="font-semibold flex items-center gap-1.5">
+                <Sparkles size={13} style={{ color: 'var(--accent)' }} />
+                {stageKey === 'to_be_uploaded' ? 'Ready for SHOW-4 AI Packaging' : 'Archived Short'}
+              </div>
+              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {stageKey === 'to_be_uploaded'
+                  ? 'Next milestone (SHOW-4) adds Run Agent (agy + YT Analytics + learnings.jsonl), 3 title selector cards, inline metadata edits, and 1-click Copy buttons for YouTube Studio.'
+                  : 'This Short is archived under Uploaded/ on Google Drive.'}
+              </p>
+            </div>
+
+            {activeItem.feedbackRounds.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                  Carried Edit Feedback Context
+                </div>
+                {activeItem.feedbackRounds.map((r, i) => (
+                  <div
+                    key={i}
+                    className="rounded-lg border p-2.5 text-[11px] space-y-1"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  >
+                    <div className="font-medium">v{r.version}</div>
+                    {r.summary && <div>{r.summary}</div>}
+                    {r.notes.map((n, ni) => (
+                      <div key={ni} style={{ color: 'var(--text-muted)' }}>
+                        <code>{n.timestampLabel}</code> — {n.text}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

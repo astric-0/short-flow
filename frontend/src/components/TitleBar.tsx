@@ -16,18 +16,22 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { AgentStatus, OAuthStatus, TaskItem, ThemeMode } from '../types';
+import type { AgentStatus, NavSection, OAuthStatus, TaskItem, ThemeMode } from '../types';
 
 interface TitleBarProps {
   version: string;
   theme: ThemeMode;
   oauth: OAuthStatus;
   driveRootName: string;
+  lastSyncedAt?: string;
   activeAgent?: AgentStatus;
   tasks: TaskItem[];
+  syncing: boolean;
+  onSyncDrive: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
   onJumpToSetup: () => void;
+  onJumpToTask: (section: NavSection, shortId?: string) => void;
   onCancelTask: (id: string) => void;
   onMinimize: () => void;
   onToggleMaximize: () => void;
@@ -39,11 +43,15 @@ export function TitleBar({
   theme,
   oauth,
   driveRootName,
+  lastSyncedAt,
   activeAgent,
   tasks,
+  syncing,
+  onSyncDrive,
   onCycleTheme,
   onOpenSettings,
   onJumpToSetup,
+  onJumpToTask,
   onCancelTask,
   onMinimize,
   onToggleMaximize,
@@ -100,6 +108,12 @@ export function TitleBar({
     return <Moon size={13} />;
   };
 
+  const mapTaskStage = (stage?: string): NavSection => {
+    if (stage === 'to_be_uploaded') return 'to_be_uploaded';
+    if (stage === 'uploaded') return 'uploaded';
+    return 'drafts';
+  };
+
   return (
     <header
       className="drag-region relative flex items-center justify-between gap-3 h-11 px-3 border-b shrink-0"
@@ -115,7 +129,10 @@ export function TitleBar({
         </div>
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-xs font-semibold tracking-tight">ShortFlow</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded border opacity-70" style={{ borderColor: 'var(--border-main)' }}>
+          <span
+            className="text-[10px] px-1.5 py-0.5 rounded border opacity-70"
+            style={{ borderColor: 'var(--border-main)' }}
+          >
             v{version}
           </span>
         </div>
@@ -152,7 +169,7 @@ export function TitleBar({
         <button
           type="button"
           onClick={() => setPopoverOpen((o) => !o)}
-          className="flex items-center gap-2 px-3 py-1 rounded-full border text-[11px] transition-colors max-w-[340px]"
+          className="flex items-center gap-2 px-3 py-1 rounded-full border text-[11px] transition-colors max-w-[360px]"
           style={{
             background: running.length > 0 ? 'var(--accent-soft)' : 'var(--bg-card)',
             borderColor: running.length > 0 ? 'var(--accent)' : 'var(--border-main)',
@@ -181,7 +198,13 @@ export function TitleBar({
             <>
               <Activity size={12} style={{ color: 'var(--text-muted)' }} />
               <span style={{ color: 'var(--text-muted)' }} className="truncate">
-                {oauth.hasClientSecret ? 'Idle · Ready for Drive' : 'Idle · Complete Setup'}
+                {driveConnected
+                  ? lastSyncedAt
+                    ? 'Drive synced · Idle'
+                    : 'Drive ready · Click Sync'
+                  : oauth.hasClientSecret
+                    ? 'Ready to connect Drive'
+                    : 'Complete Drive setup'}
               </span>
             </>
           )}
@@ -192,7 +215,10 @@ export function TitleBar({
             className="absolute top-full mt-2 w-80 rounded-xl border shadow-2xl p-2.5 z-50 text-xs"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
           >
-            <div className="flex items-center justify-between pb-2 mb-2 border-b" style={{ borderColor: 'var(--border-main)' }}>
+            <div
+              className="flex items-center justify-between pb-2 mb-2 border-b"
+              style={{ borderColor: 'var(--border-main)' }}
+            >
               <span className="font-semibold">Background Tasks</span>
               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 {running.length} active
@@ -212,10 +238,19 @@ export function TitleBar({
                     style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (t.shortId) {
+                            onJumpToTask(mapTaskStage(t.stage), t.shortId);
+                            setPopoverOpen(false);
+                          }
+                        }}
+                        className="flex items-center gap-1.5 min-w-0 text-left hover:opacity-80"
+                      >
                         {renderTaskIcon(t)}
                         <span className="font-medium truncate">{t.title}</span>
-                      </div>
+                      </button>
                       {t.status === 'running' && t.cancellable && (
                         <button
                           type="button"
@@ -236,7 +271,10 @@ export function TitleBar({
                       </div>
                     )}
                     {t.status === 'running' && t.progress >= 0 && (
-                      <div className="mt-1.5 h-1 rounded-full overflow-hidden" style={{ background: 'var(--bg-muted)' }}>
+                      <div
+                        className="mt-1.5 h-1 rounded-full overflow-hidden"
+                        style={{ background: 'var(--bg-muted)' }}
+                      >
                         <div
                           className="h-full transition-all"
                           style={{ width: `${t.progress}%`, background: 'var(--accent)' }}
@@ -251,8 +289,22 @@ export function TitleBar({
         )}
       </div>
 
-      {/* Right: Agent pill + Controls + Window Chrome */}
+      {/* Right: Sync + Agent + Theme + Settings + Window Chrome */}
       <div className="no-drag flex items-center gap-1 shrink-0">
+        {driveConnected && (
+          <button
+            type="button"
+            disabled={syncing}
+            onClick={onSyncDrive}
+            className="flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] hover:opacity-85 disabled:opacity-50"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            title="Sync folders and cuts from Google Drive"
+          >
+            <RefreshCw size={12} className={syncing ? 'animate-spin' : ''} />
+            <span className="hidden lg:inline">Sync</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onOpenSettings}

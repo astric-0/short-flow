@@ -210,7 +210,7 @@ Clean, uncluttered landscape-first workspace (`1180×760`, min `900×600`, `Fram
      - Surfaces real-time background task status without eating workspace height: `Syncing Drive`, `⬇ Caching <short> (64%)` (whether triggered on-click or by AI pre-cache), or `✦ agy packaging <short>...`.
      - Clicking the pill opens a compact **Background Tasks Popover** listing active and recent tasks (`running` / `done` / `failed` / `canceled`) with per-task **Cancel** / **Jump to Short** controls.
    - **Right (`no-drag`):** `Sync Drive`, active Agent status pill (`agy` + `PATH` availability), `Update available` pill (when applicable), Theme cycle, `Settings`, and native `Minimize / Maximize / Close` window controls.
-2. **Left Navigation Rail (Queue Stages with live counts):**
+2. **Left Navigation Rail (Queue Stages with live counts, collapsible to icon-only `56px` rail via `sidebarCollapsed`):**
    - `Drafts` (filterable by editor / `Needs Review` / `Changes Requested`; shows loose `.mp4` intake banner if any exist)
    - `To Be Uploaded` (grouped/filterable by `Needs AI`, `AI Done — Review`, `Ready to Publish`)
    - `Uploaded` (searchable archive with YT link & date)

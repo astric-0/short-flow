@@ -12,12 +12,14 @@ import type { AgentStatus, Settings, SkillStatus, ThemeMode } from '../types';
 interface SettingsModalProps {
   open: boolean;
   settings: Settings;
+  cacheBytes: number;
   agents: AgentStatus[];
   skill: SkillStatus;
   initialProfileText: string;
   onClose: () => void;
   onSaveSettings: (next: Settings) => Promise<void>;
   onPickCacheDir: () => Promise<void>;
+  onOpenCacheDir: () => Promise<void>;
   onReloadAgents: () => Promise<void>;
   onOpenAgentsFile: () => Promise<void>;
   onOpenLogsDir: () => Promise<void>;
@@ -28,12 +30,14 @@ interface SettingsModalProps {
 export function SettingsModal({
   open,
   settings,
+  cacheBytes,
   agents,
   skill,
   initialProfileText,
   onClose,
   onSaveSettings,
   onPickCacheDir,
+  onOpenCacheDir,
   onReloadAgents,
   onOpenAgentsFile,
   onOpenLogsDir,
@@ -144,7 +148,12 @@ export function SettingsModal({
 
           {/* Local Cache Directory */}
           <div>
-            <label className="block font-medium mb-1">Local Video Cache Folder</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="font-medium">Local Video Cache Folder</label>
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Currently used: {(cacheBytes / (1024 * 1024)).toFixed(1)} MB
+              </span>
+            </div>
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -160,6 +169,15 @@ export function SettingsModal({
                 style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
               >
                 Choose...
+              </button>
+              <button
+                type="button"
+                onClick={onOpenCacheDir}
+                className="px-2.5 py-1.5 rounded-lg border hover:opacity-85 shrink-0"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                title="Open Cache Folder"
+              >
+                <FolderOpen size={13} />
               </button>
             </div>
           </div>

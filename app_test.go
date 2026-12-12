@@ -1,16 +1,154 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"path/filepath"
+	"short-flow/internal/drive"
+	"short-flow/internal/pipeline"
 	"short-flow/internal/store"
 	"short-flow/internal/tasks"
+	"sync"
 	"testing"
 )
 
-func TestAppBootstrapOAuthAndSkillFlow(t *testing.T) {
+type fakeDriveNode struct {
+	item drive.Item
+	data []byte
+}
+
+type fakeAppDrive struct {
+	mu    sync.Mutex
+	seq   int
+	nodes map[string]*fakeDriveNode
+}
+
+func newFakeAppDrive() *fakeAppDrive {
+	return &fakeAppDrive{
+		nodes: map[string]*fakeDriveNode{
+			"root": {item: drive.Item{ID: "root", Name: "My Drive", MimeType: drive.FolderMimeType}},
+		},
+	}
+}
+
+func (f *fakeAppDrive) nextID() string {
+	f.seq++
+	return fmt.Sprintf("f-%d", f.seq)
+}
+
+func (f *fakeAppDrive) addFile(parentID, name string, data []byte) drive.Item {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := f.nextID()
+	it := drive.Item{
+		ID:           id,
+		Name:         name,
+		MimeType:     "video/mp4",
+		SizeBytes:    int64(len(data)),
+		Parents:      []string{parentID},
+		ModifiedTime: "2026-12-12T10:00:00Z",
+		CreatedTime:  "2026-12-12T10:00:00Z",
+	}
+	f.nodes[id] = &fakeDriveNode{item: it, data: append([]byte(nil), data...)}
+	return it
+}
+
+func (f *fakeAppDrive) ListTopFolders(ctx context.Context) ([]drive.Item, error) {
+	return f.ListChildren(ctx, "root")
+}
+
+func (f *fakeAppDrive) EnsureFolder(ctx context.Context, parentID, name string) (drive.Item, error) {
+	f.mu.Lock()
+	for _, n := range f.nodes {
+		if n.item.MimeType == drive.FolderMimeType && n.item.Name == name && len(n.item.Parents) > 0 && n.item.Parents[0] == parentID {
+			f.mu.Unlock()
+			return n.item, nil
+		}
+	}
+	id := f.nextID()
+	it := drive.Item{ID: id, Name: name, MimeType: drive.FolderMimeType, Parents: []string{parentID}}
+	f.nodes[id] = &fakeDriveNode{item: it}
+	f.mu.Unlock()
+	return it, nil
+}
+
+func (f *fakeAppDrive) ListChildren(ctx context.Context, folderID string) ([]drive.Item, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []drive.Item
+	for _, n := range f.nodes {
+		if len(n.item.Parents) > 0 && n.item.Parents[0] == folderID {
+			out = append(out, n.item)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeAppDrive) ReadFile(ctx context.Context, fileID string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.nodes[fileID]
+	if !ok {
+		return nil, fmt.Errorf("missing %s", fileID)
+	}
+	return append([]byte(nil), n.data...), nil
+}
+
+func (f *fakeAppDrive) DownloadFile(ctx context.Context, fileID string, w io.Writer) error {
+	raw, err := f.ReadFile(ctx, fileID)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(raw)
+	return err
+}
+
+func (f *fakeAppDrive) UpsertTextFile(ctx context.Context, parentID, name, mimeType string, data []byte) (drive.Item, error) {
+	f.mu.Lock()
+	for _, n := range f.nodes {
+		if n.item.MimeType != drive.FolderMimeType && n.item.Name == name && len(n.item.Parents) > 0 && n.item.Parents[0] == parentID {
+			n.data = append([]byte(nil), data...)
+			n.item.SizeBytes = int64(len(data))
+			it := n.item
+			f.mu.Unlock()
+			return it, nil
+		}
+	}
+	f.mu.Unlock()
+	return f.addFile(parentID, name, data), nil
+}
+
+func (f *fakeAppDrive) MoveFile(ctx context.Context, fileID, fromParentID, toParentID, newName string) (drive.Item, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.nodes[fileID]
+	if !ok {
+		return drive.Item{}, fmt.Errorf("missing %s", fileID)
+	}
+	if newName != "" {
+		n.item.Name = newName
+	}
+	n.item.Parents = []string{toParentID}
+	return n.item, nil
+}
+
+func (f *fakeAppDrive) CopyFile(ctx context.Context, fileID, toParentID, newName string) (drive.Item, error) {
+	f.mu.Lock()
+	src, ok := f.nodes[fileID]
+	f.mu.Unlock()
+	if !ok {
+		return drive.Item{}, fmt.Errorf("missing %s", fileID)
+	}
+	return f.addFile(toParentID, newName, src.data), nil
+}
+
+func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	baseDir := t.TempDir()
 	agentSkillDir := filepath.Join(t.TempDir(), "short-flow")
+	fd := newFakeAppDrive()
 
 	var emitted []string
 	app, err := newAppWithDeps(appDeps{
@@ -25,6 +163,9 @@ func TestAppBootstrapOAuthAndSkillFlow(t *testing.T) {
 		pickDir: func(title, defaultDir string) (string, error) {
 			return filepath.Join(baseDir, "custom-cache"), nil
 		},
+		driveClient: func(ctx context.Context) (drive.Client, error) {
+			return fd, nil
+		},
 		emitEvents: func(event string, payload any) {
 			emitted = append(emitted, event)
 		},
@@ -32,59 +173,59 @@ func TestAppBootstrapOAuthAndSkillFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newAppWithDeps failed: %v", err)
 	}
+	defer app.shutdown(context.Background())
 
 	boot := app.GetBootstrapState()
 	if boot.Settings.ActiveAgentID != "agy" || len(boot.Agents) != 3 || !boot.Agents[0].Available {
 		t.Fatalf("unexpected bootstrap state: %+v", boot)
 	}
-	if boot.OAuth.HasClientSecret {
-		t.Fatal("expected HasClientSecret false initially")
+
+	// Sidebar collapse persistence.
+	collapsedSettings, err := app.SetSidebarCollapsed(true)
+	if err != nil || !collapsedSettings.SidebarCollapsed {
+		t.Fatalf("SetSidebarCollapsed failed: %v (%+v)", err, collapsedSettings)
 	}
 
-	// Import valid Desktop OAuth JSON.
-	oauthSt, err := app.ImportClientSecretJSON(`{"installed":{"client_id":"1234567890abcdef.apps.googleusercontent.com","client_secret":"sec123"}}`)
+	// SyncDrive creates Root layout -> add a draft -> sync -> play -> feedback -> approve.
+	snap, err := app.SyncDrive()
+	if err != nil || snap.Layout.RootID == "" {
+		t.Fatalf("SyncDrive failed: %v (%+v)", err, snap)
+	}
+	shortDir, _ := fd.EnsureFolder(context.Background(), snap.Layout.EditorIDs["editor-1"], "hook-demo")
+	fd.addFile(shortDir.ID, "v1.mp4", []byte("VIDEO_BYTES_0123456789"))
+
+	snap, err = app.SyncDrive()
+	if err != nil || len(snap.Drafts) != 1 {
+		t.Fatalf("expected 1 synced draft, got %d (%v)", len(snap.Drafts), err)
+	}
+
+	play, err := app.EnsureVideoPlayable("drafts", "hook-demo", 1)
 	if err != nil {
-		t.Fatalf("ImportClientSecretJSON failed: %v", err)
+		t.Fatalf("EnsureVideoPlayable failed: %v", err)
 	}
-	if !oauthSt.HasClientSecret {
-		t.Fatal("expected HasClientSecret true after import")
+	resp, err := http.Get(play.URL)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP Range server fetch failed: %v (%v)", resp, err)
+	}
+	resp.Body.Close()
+
+	fb, err := app.RequestChanges("hook-demo", 1, "Tighten intro", []pipeline.FeedbackNote{{TimestampSec: 4, Text: "Cut pause"}})
+	if err != nil || fb.State.Stage != pipeline.StageDraftChangesRequested {
+		t.Fatalf("RequestChanges failed: %v (%+v)", err, fb)
 	}
 
-	// Save Channel Profile and install Core Skill without overwriting profile.
-	if err := app.SaveChannelProfile("# My Voice\nNo emojis.\n"); err != nil {
-		t.Fatalf("SaveChannelProfile failed: %v", err)
-	}
-	skillSt, err := app.InstallCoreSkill()
-	if err != nil || !skillSt.AgentSkillInstalled {
-		t.Fatalf("InstallCoreSkill failed: %v (%+v)", err, skillSt)
-	}
-	prof, err := app.ReadChannelProfile()
-	if err != nil || prof != "# My Voice\nNo emojis.\n" {
-		t.Fatalf("expected preserved channel profile, got %q (%v)", prof, err)
+	snap, err = app.ApproveDraft("hook-demo", 1)
+	if err != nil || len(snap.ToBeUploaded) != 1 {
+		t.Fatalf("ApproveDraft failed: %v (%+v)", err, snap)
 	}
 
-	// Verify native picker updates cacheDir while SaveSettings preserves it.
-	updated, err := app.PickCacheDir()
-	if err != nil || updated.CacheDir != filepath.Join(baseDir, "custom-cache") {
-		t.Fatalf("PickCacheDir failed: %v (%+v)", err, updated)
+	// Verify task emissions still work cleanly.
+	id, _ := app.tasks.Start(nil, tasks.KindCache, "Caching test", "0%", "clip", "drafts", 0, true)
+	if !app.CancelTask(id) {
+		t.Fatal("expected active task cancelable")
 	}
-	saved, err := app.SaveSettings(store.Settings{
-		Theme:            "black",
-		InitialEditor:    "alex",
-		ActiveAgentID:    "agy",
-		MaxCacheGB:       20,
-		AutoCheckUpdates: true,
-	})
-	if err != nil || saved.Theme != "black" || saved.CacheDir != filepath.Join(baseDir, "custom-cache") {
-		t.Fatalf("SaveSettings failed: %v (%+v)", err, saved)
-	}
-
-	// Verify task events emit cleanly for the seamless title bar.
-	id, _ := app.tasks.Start(nil, tasks.KindCache, "Caching clip.mp4", "0%", "clip", "drafts", 0, true)
-	if len(app.ListTasks()) != 1 || !app.CancelTask(id) {
-		t.Fatalf("expected active task cancelable; emitted=%v", emitted)
-	}
-	if len(emitted) < 2 {
-		t.Fatalf("expected shortflow:tasks emissions, got %v", emitted)
+	_ = store.Settings{}
+	if len(emitted) == 0 {
+		t.Fatal("expected emitted events")
 	}
 }

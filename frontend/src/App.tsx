@@ -1,20 +1,31 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Archive, Film, Sparkles } from 'lucide-react';
 import { api, onWailsEvent } from './api';
+import { DraftsView } from './components/DraftsView';
 import { OnboardingView } from './components/OnboardingView';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { StagePreviewView } from './components/StagePreviewView';
 import { TitleBar } from './components/TitleBar';
-import type { BootstrapState, NavSection, Settings, TaskItem, ThemeMode } from './types';
+import type {
+  BootstrapState,
+  FeedbackNote,
+  NavSection,
+  PipelineSnapshot,
+  Settings,
+  TaskItem,
+  ThemeMode,
+} from './types';
 
 const THEME_ORDER: ThemeMode[] = ['dark', 'black', 'purple', 'light'];
 
 export function App() {
   const [boot, setBoot] = useState<BootstrapState | null>(null);
   const [section, setSection] = useState<NavSection>('setup');
+  const [selectedShortId, setSelectedShortId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileText, setProfileText] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [syncing, setSyncing] = useState(false);
 
   const refreshBootstrap = useCallback(async () => {
     try {
@@ -22,6 +33,9 @@ export function App() {
       setBoot(state);
       const prof = await api.readChannelProfile();
       setProfileText(prof);
+      if (state.oauth.hasToken && state.pipeline.drafts.length > 0) {
+        setSection((prev) => (prev === 'setup' ? 'drafts' : prev));
+      }
     } catch (err: any) {
       setLoadError(err?.message || String(err));
     }
@@ -29,11 +43,15 @@ export function App() {
 
   useEffect(() => {
     refreshBootstrap();
-    const unsub = onWailsEvent<TaskItem[]>('shortflow:tasks', (tasks) => {
+    const unsubTasks = onWailsEvent<TaskItem[]>('shortflow:tasks', (tasks) => {
       setBoot((prev) => (prev ? { ...prev, tasks } : prev));
     });
+    const unsubPipe = onWailsEvent<PipelineSnapshot>('shortflow:pipeline', (pipeline) => {
+      setBoot((prev) => (prev ? { ...prev, pipeline } : prev));
+    });
     return () => {
-      if (typeof unsub === 'function') unsub();
+      if (typeof unsubTasks === 'function') unsubTasks();
+      if (typeof unsubPipe === 'function') unsubPipe();
     };
   }, [refreshBootstrap]);
 
@@ -45,6 +63,13 @@ export function App() {
     if (theme === 'black') root.classList.add('black');
     if (theme === 'purple') root.classList.add('purple');
   }, [boot?.settings.theme]);
+
+  const handleEnsurePlayable = useCallback(
+    async (stage: string, shortId: string, version: number) => {
+      return api.ensureVideoPlayable(stage, shortId, version);
+    },
+    []
+  );
 
   if (loadError) {
     return (
@@ -64,9 +89,15 @@ export function App() {
 
   const activeAgent =
     boot.agents.find((a) => a.id === boot.settings.activeAgentId) ?? boot.agents[0];
+  const driveConnected = boot.oauth.hasClientSecret && boot.oauth.hasToken;
 
   const handleSaveSettings = async (next: Settings) => {
     const saved = await api.saveSettings(next);
+    setBoot((prev) => (prev ? { ...prev, settings: saved } : prev));
+  };
+
+  const handleToggleSidebar = async () => {
+    const saved = await api.setSidebarCollapsed(!boot.settings.sidebarCollapsed);
     setBoot((prev) => (prev ? { ...prev, settings: saved } : prev));
   };
 
@@ -85,6 +116,52 @@ export function App() {
   const handleImportSecretDrop = async (raw: string) => {
     const oauth = await api.importClientSecretJSON(raw);
     setBoot((prev) => (prev ? { ...prev, oauth } : prev));
+  };
+
+  const handleConnectDrive = async () => {
+    const nextState = await api.connectGoogleDrive();
+    setBoot(nextState);
+  };
+
+  const handleSelectDriveRoot = async (folderId: string, folderName: string) => {
+    const nextState = await api.selectDriveRoot(folderId, folderName);
+    setBoot(nextState);
+  };
+
+  const handleSyncDrive = async () => {
+    setSyncing(true);
+    try {
+      const pipeline = await api.syncDrive();
+      setBoot((prev) => (prev ? { ...prev, pipeline } : prev));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleWrapLoose = async (looseFileId: string, editor: string, desiredSlug: string) => {
+    const pipeline = await api.wrapLooseDraft(looseFileId, editor, desiredSlug);
+    setBoot((prev) => (prev ? { ...prev, pipeline } : prev));
+  };
+
+  const handleAttachLoose = async (looseFileId: string, targetShortId: string) => {
+    const pipeline = await api.attachLooseDraft(looseFileId, targetShortId);
+    setBoot((prev) => (prev ? { ...prev, pipeline } : prev));
+  };
+
+  const handleRequestChanges = async (
+    shortId: string,
+    version: number,
+    summary: string,
+    notes: FeedbackNote[]
+  ) => {
+    return api.requestChanges(shortId, version, summary, notes);
+  };
+
+  const handleApproveDraft = async (shortId: string, winningVersion: number) => {
+    const pipeline = await api.approveDraft(shortId, winningVersion);
+    setBoot((prev) => (prev ? { ...prev, pipeline } : prev));
+    setSection('to_be_uploaded');
+    setSelectedShortId(shortId);
   };
 
   const handleInstallSkill = async () => {
@@ -107,39 +184,6 @@ export function App() {
     setProfileText(content);
   };
 
-  const renderStagePlaceholder = (
-    icon: React.ReactNode,
-    title: string,
-    issue: string,
-    summary: string
-  ) => (
-    <div className="h-full flex items-center justify-center p-8">
-      <div
-        className="max-w-lg rounded-2xl border p-6 text-center space-y-3"
-        style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-      >
-        <div
-          className="w-10 h-10 rounded-xl mx-auto flex items-center justify-center"
-          style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-        >
-          {icon}
-        </div>
-        <div className="flex items-center justify-center gap-2">
-          <h2 className="text-base font-semibold">{title}</h2>
-          <span
-            className="text-[10px] px-2 py-0.5 rounded-full font-medium"
-            style={{ background: 'var(--bg-muted)', color: 'var(--text-muted)' }}
-          >
-            {issue}
-          </span>
-        </div>
-        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-          {summary}
-        </p>
-      </div>
-    </div>
-  );
-
   return (
     <div
       className="flex flex-col h-screen overflow-hidden border"
@@ -150,11 +194,18 @@ export function App() {
         theme={boot.settings.theme}
         oauth={boot.oauth}
         driveRootName={boot.settings.driveRootFolderName}
+        lastSyncedAt={boot.pipeline.lastSyncedAt}
         activeAgent={activeAgent}
         tasks={boot.tasks}
+        syncing={syncing}
+        onSyncDrive={handleSyncDrive}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
         onJumpToSetup={() => setSection('setup')}
+        onJumpToTask={(targetSection, shortId) => {
+          setSection(targetSection);
+          if (shortId) setSelectedShortId(shortId);
+        }}
         onCancelTask={(id) => api.cancelTask(id)}
         onMinimize={() => api.minimizeWindow()}
         onToggleMaximize={() => api.toggleMaximizeWindow()}
@@ -163,63 +214,94 @@ export function App() {
 
       <div className="flex flex-1 min-h-0">
         <Sidebar
+          collapsed={Boolean(boot.settings.sidebarCollapsed)}
+          onToggleCollapse={handleToggleSidebar}
           activeSection={section}
           onSelectSection={setSection}
           oauth={boot.oauth}
           skill={boot.skill}
           activeAgent={activeAgent}
+          pipeline={boot.pipeline}
         />
 
-        <main className="flex-1 min-w-0 overflow-y-auto">
+        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto">
           {section === 'setup' && (
             <OnboardingView
               settings={boot.settings}
               oauth={boot.oauth}
               skill={boot.skill}
               agents={boot.agents}
+              pipeline={boot.pipeline}
               onImportSecretDialog={handleImportSecretDialog}
               onImportSecretDrop={handleImportSecretDrop}
+              onConnectDrive={handleConnectDrive}
+              onListDriveFolders={() => api.listDriveFolders()}
+              onSelectDriveRoot={handleSelectDriveRoot}
+              onSyncDrive={handleSyncDrive}
               onInstallSkill={handleInstallSkill}
               onOpenSkillDir={() => api.openSkillDir()}
+              onOpenExternalUrl={(url) => api.openExternalUrl(url)}
               onOpenSettings={() => setSettingsOpen(true)}
             />
           )}
 
-          {section === 'drafts' &&
-            renderStagePlaceholder(
-              <Film size={20} />,
-              'Drafts Review Queue',
-              'Next: SHOW-2 & SHOW-3',
-              'Once Google Drive sync and the 127.0.0.1 HTTP 206 player are wired, editor cuts from drafts/<editor>/<short>/ appear here with on-demand caching, timestamped feedback notes, Copy Feedback Message, and Approve promotion.'
-            )}
+          {section === 'drafts' && (
+            <DraftsView
+              pipeline={boot.pipeline}
+              driveConnected={driveConnected}
+              selectedShortId={selectedShortId}
+              onSelectShortId={setSelectedShortId}
+              onSyncDrive={handleSyncDrive}
+              onWrapLoose={handleWrapLoose}
+              onAttachLoose={handleAttachLoose}
+              onEnsurePlayable={handleEnsurePlayable}
+              onRequestChanges={handleRequestChanges}
+              onApproveDraft={handleApproveDraft}
+              onOpenPath={(p) => api.openPath(p)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+              onJumpToSetup={() => setSection('setup')}
+            />
+          )}
 
-          {section === 'to_be_uploaded' &&
-            renderStagePlaceholder(
-              <Sparkles size={20} />,
-              'To Be Uploaded & AI Packaging',
-              'Next: SHOW-4',
-              'Approved cuts land here cleanly renamed (<YYYY-MM-DD>_<slug>.mp4). You will be able to trigger agy/your local agent, review 3 title choices + YT-Analytics rationale, edit inline, and copy metadata straight into YouTube Studio.'
-            )}
+          {section === 'to_be_uploaded' && (
+            <StagePreviewView
+              stageKey="to_be_uploaded"
+              title="To Be Uploaded"
+              items={boot.pipeline.toBeUploaded}
+              selectedShortId={selectedShortId}
+              onSelectShortId={setSelectedShortId}
+              onEnsurePlayable={handleEnsurePlayable}
+              onOpenPath={(p) => api.openPath(p)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+            />
+          )}
 
-          {section === 'uploaded' &&
-            renderStagePlaceholder(
-              <Archive size={20} />,
-              'Uploaded Shorts Archive',
-              'Next: SHOW-4',
-              'Shorts marked as uploaded move to Uploaded/ on Drive, purge local video cache copies to save disk space, and keep your learnings.jsonl history intact.'
-            )}
+          {section === 'uploaded' && (
+            <StagePreviewView
+              stageKey="uploaded"
+              title="Uploaded Archive"
+              items={boot.pipeline.uploaded}
+              selectedShortId={selectedShortId}
+              onSelectShortId={setSelectedShortId}
+              onEnsurePlayable={handleEnsurePlayable}
+              onOpenPath={(p) => api.openPath(p)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+            />
+          )}
         </main>
       </div>
 
       <SettingsModal
         open={settingsOpen}
         settings={boot.settings}
+        cacheBytes={boot.cacheBytes}
         agents={boot.agents}
         skill={boot.skill}
         initialProfileText={profileText}
         onClose={() => setSettingsOpen(false)}
         onSaveSettings={handleSaveSettings}
         onPickCacheDir={handlePickCacheDir}
+        onOpenCacheDir={() => api.openCacheDir()}
         onReloadAgents={handleReloadAgents}
         onOpenAgentsFile={() => api.openAgentsFile()}
         onOpenLogsDir={() => api.openLogsDir()}

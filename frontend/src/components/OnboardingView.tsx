@@ -4,22 +4,37 @@ import {
   Bot,
   CheckCircle2,
   Cloud,
+  ExternalLink,
   FileKey2,
   FolderOpen,
+  RefreshCw,
   Sparkles,
   Upload,
 } from 'lucide-react';
-import type { AgentStatus, OAuthStatus, Settings, SkillStatus } from '../types';
+import type {
+  AgentStatus,
+  DriveItem,
+  OAuthStatus,
+  PipelineSnapshot,
+  Settings,
+  SkillStatus,
+} from '../types';
 
 interface OnboardingViewProps {
   settings: Settings;
   oauth: OAuthStatus;
   skill: SkillStatus;
   agents: AgentStatus[];
+  pipeline: PipelineSnapshot;
   onImportSecretDialog: () => Promise<void>;
   onImportSecretDrop: (raw: string) => Promise<void>;
+  onConnectDrive: () => Promise<void>;
+  onListDriveFolders: () => Promise<DriveItem[]>;
+  onSelectDriveRoot: (folderId: string, folderName: string) => Promise<void>;
+  onSyncDrive: () => Promise<void>;
   onInstallSkill: () => Promise<void>;
   onOpenSkillDir: () => Promise<void>;
+  onOpenExternalUrl: (url: string) => Promise<void>;
   onOpenSettings: () => void;
 }
 
@@ -28,26 +43,35 @@ export function OnboardingView({
   oauth,
   skill,
   agents,
+  pipeline,
   onImportSecretDialog,
   onImportSecretDrop,
+  onConnectDrive,
+  onListDriveFolders,
+  onSelectDriveRoot,
+  onSyncDrive,
   onInstallSkill,
   onOpenSkillDir,
+  onOpenExternalUrl,
   onOpenSettings,
 }: OnboardingViewProps) {
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [driveFolders, setDriveFolders] = useState<DriveItem[]>([]);
+  const [selectedExistingId, setSelectedExistingId] = useState(settings.driveRootFolderId || '');
 
   const activeAgent = agents.find((a) => a.id === settings.activeAgentId) ?? agents[0];
+  const driveConnected = oauth.hasClientSecret && oauth.hasToken;
 
-  const handleBrowseSecret = async () => {
+  const runAction = async (fn: () => Promise<void>, okMessage: string) => {
     setError('');
     setNotice('');
     setBusy(true);
     try {
-      await onImportSecretDialog();
-      setNotice('Desktop client_secret.json validated and saved locally.');
+      await fn();
+      if (okMessage) setNotice(okMessage);
     } catch (err: any) {
       setError(err?.message || String(err));
     } finally {
@@ -58,42 +82,31 @@ export function OnboardingView({
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setDragging(false);
-    setError('');
-    setNotice('');
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
-    setBusy(true);
-    try {
+    await runAction(async () => {
       const text = await file.text();
       await onImportSecretDrop(text);
-      setNotice(`Imported ${file.name} locally.`);
-    } catch (err: any) {
-      setError(err?.message || String(err));
-    } finally {
-      setBusy(false);
-    }
+    }, `Imported ${file.name} locally.`);
   };
 
-  const handleInstallSkill = async () => {
-    setError('');
-    setNotice('');
-    setBusy(true);
-    try {
-      await onInstallSkill();
-      setNotice('Core SKILL.md installed without overwriting channel-profile.md.');
-    } catch (err: any) {
-      setError(err?.message || String(err));
-    } finally {
-      setBusy(false);
-    }
+  const handleLoadFolders = async () => {
+    await runAction(async () => {
+      const items = await onListDriveFolders();
+      setDriveFolders(items);
+    }, 'Loaded top-level Google Drive folders.');
   };
+
+  const rootFolderUrl = pipeline.layout.rootId
+    ? `https://drive.google.com/drive/folders/${pipeline.layout.rootId}`
+    : '';
 
   return (
     <div className="max-w-4xl mx-auto p-6 space-y-5">
       <div>
         <h1 className="text-xl font-semibold tracking-tight">ShortFlow Client Onboarding</h1>
         <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-          One-time local setup: import Google Cloud Desktop OAuth credentials, prepare your Drive pipeline root ({settings.driveRootFolderName}), and install the two-layer packaging Skill.
+          One-time local setup: import Google Cloud Desktop OAuth credentials, connect Google Drive ({settings.driveRootFolderName}), and install the two-layer packaging Skill.
         </p>
       </div>
 
@@ -153,23 +166,23 @@ export function OnboardingView({
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
-          className="rounded-xl border-2 border-dashed p-5 text-center transition-colors"
+          className="rounded-xl border-2 border-dashed p-4 text-center transition-colors"
           style={{
             borderColor: dragging ? 'var(--accent)' : 'var(--border-main)',
             background: dragging ? 'var(--accent-soft)' : 'var(--bg-app)',
           }}
         >
-          <Upload size={18} className="mx-auto mb-2" style={{ color: 'var(--text-muted)' }} />
+          <Upload size={17} className="mx-auto mb-1.5" style={{ color: 'var(--text-muted)' }} />
           <div className="text-xs font-medium">
             Drop `client_secret.json` here or browse from disk
           </div>
-          <div className="text-[11px] mt-1 mb-3" style={{ color: 'var(--text-muted)' }}>
+          <div className="text-[11px] mt-1 mb-3 truncate" style={{ color: 'var(--text-muted)' }}>
             Saved to: {oauth.clientSecretPath}
           </div>
           <button
             type="button"
             disabled={busy}
-            onClick={handleBrowseSecret}
+            onClick={() => runAction(onImportSecretDialog, 'Desktop client_secret.json validated and saved.')}
             className="px-3 py-1.5 rounded-lg text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
             style={{ background: 'var(--accent)' }}
           >
@@ -178,38 +191,143 @@ export function OnboardingView({
         </div>
       </section>
 
-      {/* Step 2: Drive Connection & Root Layout (SHOW-2) */}
+      {/* Step 2: Connect Drive & Bootstrap Folders */}
       <section
-        className="rounded-xl border p-4 space-y-2.5"
+        className="rounded-xl border p-4 space-y-3"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cloud size={16} style={{ color: 'var(--accent)' }} />
-            <h2 className="text-sm font-semibold">2. Connect Google Drive & Initialize Folders</h2>
+            <h2 className="text-sm font-semibold">2. Connect Google Drive &amp; Initialize Pipeline Folders</h2>
           </div>
           <span
-            className="text-[11px] px-2 py-0.5 rounded-full"
-            style={{ background: 'var(--bg-muted)', color: 'var(--text-muted)' }}
+            className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+              driveConnected
+                ? 'bg-emerald-500/15 text-emerald-400'
+                : 'bg-amber-500/15 text-amber-400'
+            }`}
           >
-            Next slice: SHOW-2
+            {driveConnected ? 'Connected' : 'Pending Sign-In'}
           </span>
         </div>
+
         <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          Once Drive OAuth loopback lands in <code>SHOW-2</code>, connecting your account will bootstrap{' '}
-          <code>{settings.driveRootFolderName}/</code> with{' '}
-          <code>dump/</code>, <code>drafts/{settings.initialEditor}/</code>, <code>ToBeUploaded/</code>, <code>_archive/</code>, and <code>Uploaded/</code>.
+          Sign in via browser PKCE OAuth (`drive` scope) to bootstrap{' '}
+          <code>{settings.driveRootFolderName}/</code> with <code>dump/</code>,{' '}
+          <code>drafts/{settings.initialEditor}/</code>, <code>ToBeUploaded/</code>,{' '}
+          <code>_archive/</code>, and <code>Uploaded/</code>.
         </p>
-        <div className="flex items-center gap-2 pt-1">
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy || !oauth.hasClientSecret}
+            onClick={() =>
+              runAction(onConnectDrive, 'Google Drive connected and pipeline folders synced!')
+            }
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white hover:opacity-90 disabled:opacity-45"
+            style={{ background: 'var(--accent)' }}
+          >
+            <Cloud size={13} />
+            {driveConnected ? 'Reconnect Google Drive' : 'Connect Google Drive'}
+          </button>
+
+          {driveConnected && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => runAction(onSyncDrive, 'Google Drive synced.')}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs hover:opacity-85 disabled:opacity-50"
+                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+              >
+                <RefreshCw size={12} /> Sync Now
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleLoadFolders}
+                className="px-3 py-1.5 rounded-lg border text-xs hover:opacity-85 disabled:opacity-50"
+                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+              >
+                Choose Existing Root Folder
+              </button>
+            </>
+          )}
+
           <button
             type="button"
             onClick={onOpenSettings}
             className="px-3 py-1.5 rounded-lg border text-xs hover:opacity-85"
             style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
           >
-            Configure Root Name & Initial Editor ({settings.initialEditor})
+            Root Name &amp; Editor ({settings.initialEditor})
           </button>
         </div>
+
+        {driveFolders.length > 0 && (
+          <div
+            className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg border text-xs"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+          >
+            <select
+              value={selectedExistingId}
+              onChange={(e) => setSelectedExistingId(e.target.value)}
+              className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border outline-none"
+              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            >
+              <option value="">Create / use folder named "{settings.driveRootFolderName}"</option>
+              {driveFolders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name} ({f.id.slice(0, 8)}...)
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const match = driveFolders.find((f) => f.id === selectedExistingId);
+                return runAction(
+                  () => onSelectDriveRoot(match?.id || '', match?.name || settings.driveRootFolderName),
+                  'Updated Drive root folder and synced layout.'
+                );
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-white hover:opacity-90"
+              style={{ background: 'var(--accent)' }}
+            >
+              Bind &amp; Sync
+            </button>
+          </div>
+        )}
+
+        {pipeline.layout.rootId && (
+          <div
+            className="rounded-lg border p-3 text-[11px] flex flex-wrap items-center justify-between gap-2"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+          >
+            <div className="space-y-0.5">
+              <div className="font-medium">
+                Active Root: <code>{pipeline.layout.rootName}</code>
+              </div>
+              <div style={{ color: 'var(--text-muted)' }}>
+                Drafts: {pipeline.drafts.length} · Loose files: {pipeline.looseDrafts.length} · ToBeUploaded: {pipeline.toBeUploaded.length} · Uploaded: {pipeline.uploaded.length}
+              </div>
+            </div>
+            {rootFolderUrl && (
+              <button
+                type="button"
+                onClick={() => onOpenExternalUrl(rootFolderUrl)}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border hover:opacity-85"
+                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+              >
+                <ExternalLink size={12} /> Open in Drive
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Step 3: Local Agent & Two-Layer Skill */}
@@ -220,7 +338,7 @@ export function OnboardingView({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bot size={16} style={{ color: 'var(--accent)' }} />
-            <h2 className="text-sm font-semibold">3. Local Agent & Compounding Skill</h2>
+            <h2 className="text-sm font-semibold">3. Local Agent &amp; Compounding Skill</h2>
           </div>
           <span
             className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
@@ -234,7 +352,10 @@ export function OnboardingView({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-          <div className="rounded-lg border p-3" style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}>
+          <div
+            className="rounded-lg border p-3"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+          >
             <div className="font-medium mb-1">Active Agent: {activeAgent?.name || settings.activeAgentId}</div>
             <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
               {activeAgent?.available
@@ -243,10 +364,14 @@ export function OnboardingView({
             </div>
           </div>
 
-          <div className="rounded-lg border p-3" style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}>
+          <div
+            className="rounded-lg border p-3"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+          >
             <div className="font-medium mb-1">Two-Layer Skill Memory</div>
             <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Core <code>SKILL.md</code> updates cleanly; <code>channel-profile.md</code> &amp; <code>learnings.jsonl</code> ({skill.learningsCount} entries) stay preserved.
+              Core <code>SKILL.md</code> updates cleanly; <code>channel-profile.md</code> &amp;{' '}
+              <code>learnings.jsonl</code> ({skill.learningsCount} entries) stay preserved.
             </div>
           </div>
         </div>
@@ -255,7 +380,9 @@ export function OnboardingView({
           <button
             type="button"
             disabled={busy}
-            onClick={handleInstallSkill}
+            onClick={() =>
+              runAction(onInstallSkill, 'Core SKILL.md installed without overwriting channel-profile.md.')
+            }
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
             style={{ background: 'var(--accent)' }}
           >

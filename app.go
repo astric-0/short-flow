@@ -7,15 +7,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"short-flow/internal/cache"
+	"short-flow/internal/drive"
 	"short-flow/internal/logs"
+	"short-flow/internal/media"
+	"short-flow/internal/pipeline"
 	"short-flow/internal/store"
 	"short-flow/internal/tasks"
 	"short-flow/internal/window"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const AppVersion = "0.1.0-dev"
+const AppVersion = "0.2.0-dev"
 
 // BootstrapState is the initial snapshot loaded by the React UI on startup.
 type BootstrapState struct {
@@ -27,24 +32,31 @@ type BootstrapState struct {
 	OAuth          store.OAuthStatus   `json:"oauth"`
 	Skill          store.SkillStatus   `json:"skill"`
 	Tasks          []tasks.Task        `json:"tasks"`
+	Pipeline       pipeline.Snapshot   `json:"pipeline"`
+	CacheBytes     int64               `json:"cacheBytes"`
 	LogsDir        string              `json:"logsDir"`
 }
 
 // App is the Wails-bound backend controller for ShortFlow.
 type App struct {
-	ctx        context.Context
-	baseDir    string
-	settings   *store.SettingsStore
-	agents     *store.AgentStore
-	oauth      *store.OAuthStore
-	skill      *store.SkillStore
-	tasks      *tasks.Tracker
-	logs       *logs.Logger
-	lookPath   func(string) (string, error)
-	pickDir    func(title, defaultDir string) (string, error)
-	pickFile   func(title string) (string, error)
-	openPath   func(path string) error
-	emitEvents func(event string, payload any)
+	ctx         context.Context
+	baseDir     string
+	settings    *store.SettingsStore
+	agents      *store.AgentStore
+	oauth       *store.OAuthStore
+	skill       *store.SkillStore
+	cache       *cache.Manager
+	media       *media.Server
+	pipeline    *pipeline.Service
+	tasks       *tasks.Tracker
+	logs        *logs.Logger
+	lookPath    func(string) (string, error)
+	pickDir     func(title, defaultDir string) (string, error)
+	pickFile    func(title string) (string, error)
+	openPath    func(path string) error
+	openBrowser func(url string) error
+	driveClient func(ctx context.Context) (drive.Client, error)
+	emitEvents  func(event string, payload any)
 }
 
 type appDeps struct {
@@ -54,10 +66,12 @@ type appDeps struct {
 	pickDir       func(title, defaultDir string) (string, error)
 	pickFile      func(title string) (string, error)
 	openPath      func(path string) error
+	openBrowser   func(url string) error
+	driveClient   func(ctx context.Context) (drive.Client, error)
 	emitEvents    func(event string, payload any)
 }
 
-// NewApp initializes stores, skills, and task tracking under the default user data directory.
+// NewApp initializes stores, cache, media Range server, pipeline service, and task tracker.
 func NewApp() (*App, error) {
 	baseDir, err := store.DefaultBaseDir()
 	if err != nil {
@@ -93,19 +107,29 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		return nil, err
 	}
 
+	mediaSrv, err := media.Start()
+	if err != nil {
+		return nil, fmt.Errorf("start local media server: %w", err)
+	}
+	cacheMgr := cache.NewManager(settingsStore.Get().CacheDir)
 	logger := logs.New(filepath.Join(d.baseDir, "logs"))
+
 	a := &App{
-		baseDir:    d.baseDir,
-		settings:   settingsStore,
-		agents:     agentStore,
-		oauth:      oauthStore,
-		skill:      skillStore,
-		logs:       logger,
-		lookPath:   d.lookPath,
-		pickDir:    d.pickDir,
-		pickFile:   d.pickFile,
-		openPath:   d.openPath,
-		emitEvents: d.emitEvents,
+		baseDir:     d.baseDir,
+		settings:    settingsStore,
+		agents:      agentStore,
+		oauth:       oauthStore,
+		skill:       skillStore,
+		cache:       cacheMgr,
+		media:       mediaSrv,
+		logs:        logger,
+		lookPath:    d.lookPath,
+		pickDir:     d.pickDir,
+		pickFile:    d.pickFile,
+		openPath:    d.openPath,
+		openBrowser: d.openBrowser,
+		driveClient: d.driveClient,
+		emitEvents:  d.emitEvents,
 	}
 	if a.lookPath == nil {
 		a.lookPath = exec.LookPath
@@ -113,9 +137,21 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	if a.openPath == nil {
 		a.openPath = window.OpenPath
 	}
+	if a.driveClient == nil {
+		a.driveClient = func(ctx context.Context) (drive.Client, error) {
+			return drive.NewClientFromStore(ctx, a.oauth)
+		}
+	}
 	a.tasks = tasks.NewTracker(func(snapshot []tasks.Task) {
 		a.emit("shortflow:tasks", snapshot)
 	})
+	pipeSvc, err := pipeline.NewService(d.baseDir, cacheMgr, mediaSrv, a.tasks)
+	if err != nil {
+		_ = mediaSrv.Close()
+		return nil, err
+	}
+	a.pipeline = pipeSvc
+
 	logger.Info("ShortFlow %s initialized at %s", AppVersion, d.baseDir)
 	return a, nil
 }
@@ -140,6 +176,15 @@ func (a *App) startup(ctx context.Context) {
 			})
 		}
 	}
+	if a.openBrowser == nil {
+		a.openBrowser = func(url string) error {
+			if a.ctx == nil {
+				return errors.New("app context unavailable")
+			}
+			runtime.BrowserOpenURL(a.ctx, url)
+			return nil
+		}
+	}
 	if a.emitEvents == nil {
 		a.emitEvents = func(event string, payload any) {
 			if a.ctx != nil {
@@ -151,6 +196,9 @@ func (a *App) startup(ctx context.Context) {
 
 func (a *App) shutdown(ctx context.Context) {
 	a.logs.Info("ShortFlow shutting down")
+	if a.media != nil {
+		_ = a.media.Close()
+	}
 }
 
 func (a *App) emit(event string, payload any) {
@@ -159,8 +207,16 @@ func (a *App) emit(event string, payload any) {
 	}
 }
 
-// GetBootstrapState returns settings, agent availability, OAuth/Skill status, and active tasks.
+func (a *App) baseCtx() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
+
+// GetBootstrapState returns settings, agent availability, OAuth/Skill status, pipeline snapshot, and active tasks.
 func (a *App) GetBootstrapState() BootstrapState {
+	cacheBytes, _ := a.cache.TotalBytes()
 	return BootstrapState{
 		Version:        AppVersion,
 		BaseDir:        a.baseDir,
@@ -170,6 +226,8 @@ func (a *App) GetBootstrapState() BootstrapState {
 		OAuth:          a.oauth.Status(),
 		Skill:          a.skill.Status(),
 		Tasks:          a.tasks.List(),
+		Pipeline:       a.pipeline.Snapshot(),
+		CacheBytes:     cacheBytes,
 		LogsDir:        a.logs.Dir(),
 	}
 }
@@ -184,7 +242,14 @@ func (a *App) SaveSettings(next store.Settings) (store.Settings, error) {
 	return saved, nil
 }
 
-// PickCacheDir opens a native folder picker and updates Settings.CacheDir.
+// SetSidebarCollapsed toggles and persists the icon-only sidebar preference.
+func (a *App) SetSidebarCollapsed(collapsed bool) (store.Settings, error) {
+	cur := a.settings.Get()
+	cur.SidebarCollapsed = collapsed
+	return a.SaveSettings(cur)
+}
+
+// PickCacheDir opens a native folder picker and updates Settings.CacheDir and the cache manager.
 func (a *App) PickCacheDir() (store.Settings, error) {
 	if a.pickDir == nil {
 		return store.Settings{}, errors.New("directory picker unavailable")
@@ -197,7 +262,12 @@ func (a *App) PickCacheDir() (store.Settings, error) {
 	if chosen == "" {
 		return a.settings.Get(), nil
 	}
-	return a.settings.SetCacheDir(chosen)
+	saved, err := a.settings.SetCacheDir(chosen)
+	if err != nil {
+		return store.Settings{}, err
+	}
+	a.cache.SetBaseDir(saved.CacheDir)
+	return saved, nil
 }
 
 // ImportClientSecretDialog prompts the user to select a Google Desktop OAuth JSON file.
@@ -228,6 +298,146 @@ func (a *App) ImportClientSecretJSON(raw string) (store.OAuthStatus, error) {
 	}
 	a.logs.Info("imported Google Desktop client_secret.json (%s)", st.ClientIDPreview)
 	return st, nil
+}
+
+// ConnectGoogleDrive runs browser PKCE OAuth using client_secret.json, bootstraps Drive folders, and syncs.
+func (a *App) ConnectGoogleDrive() (BootstrapState, error) {
+	taskID, taskCtx := a.tasks.Start(a.baseCtx(), tasks.KindSync, "Connecting Google Drive", "Finish sign-in in browser...", "", "", -1, true)
+	authCtx, cancelTimeout := context.WithTimeout(taskCtx, 3*time.Minute)
+	defer cancelTimeout()
+
+	if _, err := drive.ConnectWithBrowser(authCtx, a.oauth, a.openBrowser); err != nil {
+		a.tasks.Fail(taskID, err)
+		a.logs.Error("ConnectGoogleDrive failed: %v", err)
+		return BootstrapState{}, err
+	}
+	a.tasks.Complete(taskID, "Google Drive connected")
+
+	if _, err := a.SyncDrive(); err != nil {
+		return BootstrapState{}, err
+	}
+	return a.GetBootstrapState(), nil
+}
+
+// ListDriveFolders returns top-level folders in the client's Google Drive for optional root selection.
+func (a *App) ListDriveFolders() ([]drive.Item, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return nil, err
+	}
+	return cli.ListTopFolders(a.baseCtx())
+}
+
+// SelectDriveRoot binds an existing or named Drive root folder, creates pipeline folders, and syncs.
+func (a *App) SelectDriveRoot(folderID, folderName string) (BootstrapState, error) {
+	cur := a.settings.Get()
+	cur.DriveRootFolderID = folderID
+	if folderName != "" {
+		cur.DriveRootFolderName = folderName
+	}
+	if _, err := a.settings.Save(cur); err != nil {
+		return BootstrapState{}, err
+	}
+	if _, err := a.SyncDrive(); err != nil {
+		return BootstrapState{}, err
+	}
+	return a.GetBootstrapState(), nil
+}
+
+// SyncDrive reconciles Google Drive folders, new draft cuts, loose files, and promoted items.
+func (a *App) SyncDrive() (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	cfg := a.settings.Get()
+	snap, err := a.pipeline.SyncAll(a.baseCtx(), cli, cfg.DriveRootFolderID, cfg.DriveRootFolderName, cfg.InitialEditor)
+	if err != nil {
+		a.logs.Error("SyncDrive failed: %v", err)
+		return pipeline.Snapshot{}, err
+	}
+	if snap.Layout.RootID != "" && (cfg.DriveRootFolderID != snap.Layout.RootID || cfg.DriveRootFolderName != snap.Layout.RootName) {
+		cfg.DriveRootFolderID = snap.Layout.RootID
+		cfg.DriveRootFolderName = snap.Layout.RootName
+		_, _ = a.settings.Save(cfg)
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// WrapLooseDraft converts a loose video in drafts/<editor>/ into a clean <slug>/v1.mp4 bundle.
+func (a *App) WrapLooseDraft(looseFileID, editor, desiredSlug string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.WrapLooseAsNewShort(a.baseCtx(), cli, looseFileID, editor, desiredSlug)
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// AttachLooseDraft moves a loose video into an existing Short folder as v(N+1).
+func (a *App) AttachLooseDraft(looseFileID, targetShortID string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.AttachLooseToShort(a.baseCtx(), cli, looseFileID, targetShortID)
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// EnsureVideoPlayable downloads a video cut on demand (if uncached) and returns its 127.0.0.1 Range URL.
+func (a *App) EnsureVideoPlayable(stage, shortID string, version int) (pipeline.PlaybackResult, error) {
+	var cli drive.Client
+	if a.oauth.Status().HasToken || a.driveClient != nil {
+		if c, err := a.driveClient(a.baseCtx()); err == nil {
+			cli = c
+		}
+	}
+	res, err := a.pipeline.EnsureVideoPlayable(a.baseCtx(), cli, stage, shortID, version)
+	if err != nil {
+		a.logs.Warn("EnsureVideoPlayable(%s/%s v%d) failed: %v", stage, shortID, version, err)
+		return pipeline.PlaybackResult{}, err
+	}
+	a.emit("shortflow:pipeline", a.pipeline.Snapshot())
+	return res, nil
+}
+
+// RequestChanges records timestamped feedback on Drive (state.json + feedback.md) and returns a copyable message.
+func (a *App) RequestChanges(shortID string, version int, summary string, notes []pipeline.FeedbackNote) (pipeline.FeedbackResult, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.FeedbackResult{}, err
+	}
+	res, err := a.pipeline.RequestChanges(a.baseCtx(), cli, shortID, version, summary, notes)
+	if err != nil {
+		a.logs.Error("RequestChanges(%s) failed: %v", shortID, err)
+		return pipeline.FeedbackResult{}, err
+	}
+	a.emit("shortflow:pipeline", a.pipeline.Snapshot())
+	return res, nil
+}
+
+// ApproveDraft promotes winningVersion into ToBeUploaded/<slug>/<date>_<slug>.mp4 and archives old drafts.
+func (a *App) ApproveDraft(shortID string, winningVersion int) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.ApproveDraft(a.baseCtx(), cli, shortID, winningVersion)
+	if err != nil {
+		a.logs.Error("ApproveDraft(%s v%d) failed: %v", shortID, winningVersion, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
 }
 
 // ListAgents re-checks local PATH availability for configured agents.
@@ -278,6 +488,26 @@ func (a *App) OpenSkillDir() error {
 func (a *App) OpenLogsDir() error {
 	_ = os.MkdirAll(a.logs.Dir(), 0o755)
 	return a.openPath(a.logs.Dir())
+}
+
+// OpenCacheDir opens the local video cache directory in Windows Explorer.
+func (a *App) OpenCacheDir() error {
+	dir := a.settings.Get().CacheDir
+	_ = os.MkdirAll(dir, 0o755)
+	return a.openPath(dir)
+}
+
+// OpenPath opens/highlights a local cached file or directory in Explorer.
+func (a *App) OpenPath(target string) error {
+	return a.openPath(target)
+}
+
+// OpenExternalURL opens a Google Drive folder or external link in the user's default browser.
+func (a *App) OpenExternalURL(url string) error {
+	if a.openBrowser == nil {
+		return errors.New("browser launcher unavailable")
+	}
+	return a.openBrowser(url)
 }
 
 // ListTasks returns the current background task snapshot for the title bar.

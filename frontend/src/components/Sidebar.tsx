@@ -3,134 +3,251 @@ import {
   Archive,
   CheckCircle2,
   Film,
+  PanelLeftClose,
+  PanelLeftOpen,
   Sparkles,
   Wrench,
 } from 'lucide-react';
-import type { AgentStatus, NavSection, OAuthStatus, SkillStatus } from '../types';
+import type {
+  AgentStatus,
+  NavSection,
+  OAuthStatus,
+  PipelineSnapshot,
+  SkillStatus,
+} from '../types';
 
 interface SidebarProps {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
   activeSection: NavSection;
   onSelectSection: (s: NavSection) => void;
   oauth: OAuthStatus;
   skill: SkillStatus;
   activeAgent?: AgentStatus;
+  pipeline: PipelineSnapshot;
 }
 
 export function Sidebar({
+  collapsed,
+  onToggleCollapse,
   activeSection,
   onSelectSection,
   oauth,
   skill,
   activeAgent,
+  pipeline,
 }: SidebarProps) {
-  const navItems: { id: NavSection; label: string; hint: string; icon: React.ReactNode }[] = [
+  const draftsCount = pipeline.drafts.length + pipeline.looseDrafts.length;
+  const toBeUploadedCount = pipeline.toBeUploaded.length;
+  const uploadedCount = pipeline.uploaded.length;
+
+  const navItems: {
+    id: NavSection;
+    label: string;
+    badge?: string | number;
+    hasAlert?: boolean;
+    icon: React.ReactNode;
+  }[] = [
     {
       id: 'setup',
       label: 'Setup & Drive',
-      hint: oauth.hasClientSecret ? 'OAuth loaded' : 'Action needed',
-      icon: <Wrench size={15} />,
+      badge: oauth.hasToken ? 'Ready' : oauth.hasClientSecret ? 'Auth' : 'Setup',
+      hasAlert: !oauth.hasToken,
+      icon: <Wrench size={16} />,
     },
     {
       id: 'drafts',
       label: 'Drafts',
-      hint: 'SHOW-2 / 3',
-      icon: <Film size={15} />,
+      badge: draftsCount,
+      hasAlert: pipeline.looseDrafts.length > 0,
+      icon: <Film size={16} />,
     },
     {
       id: 'to_be_uploaded',
       label: 'To Be Uploaded',
-      hint: 'SHOW-4',
-      icon: <Sparkles size={15} />,
+      badge: toBeUploadedCount,
+      icon: <Sparkles size={16} />,
     },
     {
       id: 'uploaded',
       label: 'Uploaded',
-      hint: 'Archive',
-      icon: <Archive size={15} />,
+      badge: uploadedCount,
+      icon: <Archive size={16} />,
     },
   ];
 
+  const driveConnected = oauth.hasClientSecret && oauth.hasToken;
+
   return (
     <aside
-      className="w-60 border-r flex flex-col justify-between p-3 shrink-0"
+      className={`${
+        collapsed ? 'w-14 px-2 py-2.5' : 'w-60 p-3'
+      } border-r flex flex-col justify-between shrink-0 transition-all duration-150`}
       style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-main)' }}
     >
-      <div className="space-y-1">
+      <div className="space-y-1.5">
         <div
-          className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider"
-          style={{ color: 'var(--text-muted)' }}
+          className={`flex items-center ${
+            collapsed ? 'justify-center' : 'justify-between px-2'
+          } pb-1`}
         >
-          Pipeline Stages
+          {!collapsed && (
+            <span
+              className="text-[10px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Pipeline
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className="p-1.5 rounded-lg border hover:opacity-80 transition-opacity"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            title={collapsed ? 'Expand sidebar' : 'Minimize sidebar to icons'}
+          >
+            {collapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+          </button>
         </div>
+
         {navItems.map((item) => {
           const active = activeSection === item.id;
+          const numericCount = typeof item.badge === 'number' ? item.badge : 0;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => onSelectSection(item.id)}
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors border text-left"
+              title={
+                collapsed
+                  ? `${item.label}${item.badge !== undefined ? ` (${item.badge})` : ''}`
+                  : undefined
+              }
+              className={`relative w-full flex items-center ${
+                collapsed ? 'justify-center p-2.5' : 'justify-between gap-2 px-2.5 py-2'
+              } rounded-lg text-xs transition-colors border text-left`}
               style={{
                 background: active ? 'var(--bg-card)' : 'transparent',
                 borderColor: active ? 'var(--border-main)' : 'transparent',
               }}
             >
-              <span className="flex items-center gap-2 font-medium">
+              <span className="flex items-center gap-2 font-medium min-w-0">
                 <span style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}>
                   {item.icon}
                 </span>
-                {item.label}
+                {!collapsed && <span className="truncate">{item.label}</span>}
               </span>
-              <span
-                className="text-[10px] px-1.5 py-0.5 rounded"
-                style={{ background: 'var(--bg-muted)', color: 'var(--text-muted)' }}
-              >
-                {item.hint}
-              </span>
+
+              {!collapsed && item.badge !== undefined && (
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                    item.hasAlert ? 'font-semibold' : ''
+                  }`}
+                  style={{
+                    background: item.hasAlert ? 'var(--accent-soft)' : 'var(--bg-muted)',
+                    color: item.hasAlert ? 'var(--accent)' : 'var(--text-muted)',
+                  }}
+                >
+                  {item.badge}
+                </span>
+              )}
+
+              {collapsed && (numericCount > 0 || item.hasAlert) && (
+                <span
+                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"
+                  style={{
+                    background: item.hasAlert ? 'var(--accent)' : '#34d399',
+                  }}
+                />
+              )}
             </button>
           );
         })}
       </div>
 
-      {/* Bottom local readiness summary */}
-      <div
-        className="rounded-xl border p-3 text-[11px] space-y-2"
-        style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-      >
-        <div className="font-semibold flex items-center justify-between">
-          <span>Local Readiness</span>
-          <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-            SHOW-1
-          </span>
+      {/* Bottom readiness */}
+      {collapsed ? (
+        <div
+          className="flex flex-col items-center gap-2 py-2.5 rounded-xl border"
+          style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+          title={`Drive: ${driveConnected ? 'Connected' : 'Pending'} | Agent: ${
+            activeAgent?.available ? 'Ready' : 'Missing'
+          } | Skill: ${skill.agentSkillInstalled ? 'Installed' : 'Pending'}`}
+        >
+          <span
+            className={`w-2.5 h-2.5 rounded-full ${
+              driveConnected
+                ? 'bg-emerald-400'
+                : oauth.hasClientSecret
+                  ? 'bg-amber-400'
+                  : 'bg-zinc-500'
+            }`}
+          />
+          <span
+            className={`w-2.5 h-2.5 rounded-full ${
+              activeAgent?.available ? 'bg-emerald-400' : 'bg-amber-400'
+            }`}
+          />
+          <span
+            className={`w-2.5 h-2.5 rounded-full ${
+              skill.agentSkillInstalled ? 'bg-emerald-400' : 'bg-amber-400'
+            }`}
+          />
         </div>
+      ) : (
+        <div
+          className="rounded-xl border p-3 text-[11px] space-y-2"
+          style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        >
+          <div className="font-semibold flex items-center justify-between">
+            <span>Status</span>
+            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              SHOW-2/3
+            </span>
+          </div>
 
-        <div className="flex items-center justify-between">
-          <span style={{ color: 'var(--text-muted)' }}>OAuth JSON</span>
-          <span className={oauth.hasClientSecret ? 'text-emerald-400 font-medium' : 'text-amber-400'}>
-            {oauth.hasClientSecret ? 'Imported' : 'Missing'}
-          </span>
-        </div>
+          <div className="flex items-center justify-between">
+            <span style={{ color: 'var(--text-muted)' }}>Google Drive</span>
+            <span
+              className={
+                driveConnected
+                  ? 'text-emerald-400 font-medium'
+                  : oauth.hasClientSecret
+                    ? 'text-amber-400'
+                    : 'text-zinc-400'
+              }
+            >
+              {driveConnected ? 'Connected' : oauth.hasClientSecret ? 'Sign in needed' : 'No secret'}
+            </span>
+          </div>
 
-        <div className="flex items-center justify-between">
-          <span style={{ color: 'var(--text-muted)' }}>Agent ({activeAgent?.id || 'agy'})</span>
-          <span className={activeAgent?.available ? 'text-emerald-400 font-medium' : 'text-amber-400'}>
-            {activeAgent?.available ? 'On PATH' : 'Not found'}
-          </span>
-        </div>
+          <div className="flex items-center justify-between">
+            <span style={{ color: 'var(--text-muted)' }}>Agent ({activeAgent?.id || 'agy'})</span>
+            <span className={activeAgent?.available ? 'text-emerald-400 font-medium' : 'text-amber-400'}>
+              {activeAgent?.available ? 'On PATH' : 'Not found'}
+            </span>
+          </div>
 
-        <div className="flex items-center justify-between">
-          <span style={{ color: 'var(--text-muted)' }}>Core Skill</span>
-          <span className={skill.agentSkillInstalled ? 'text-emerald-400 font-medium flex items-center gap-1' : 'text-amber-400'}>
-            {skill.agentSkillInstalled ? (
-              <>
-                <CheckCircle2 size={11} /> Installed
-              </>
-            ) : (
-              'Pending'
-            )}
-          </span>
+          <div className="flex items-center justify-between">
+            <span style={{ color: 'var(--text-muted)' }}>Core Skill</span>
+            <span
+              className={
+                skill.agentSkillInstalled
+                  ? 'text-emerald-400 font-medium flex items-center gap-1'
+                  : 'text-amber-400'
+              }
+            >
+              {skill.agentSkillInstalled ? (
+                <>
+                  <CheckCircle2 size={11} /> Installed
+                </>
+              ) : (
+                'Pending'
+              )}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
     </aside>
   );
 }

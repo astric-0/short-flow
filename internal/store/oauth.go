@@ -80,10 +80,25 @@ func (o *OAuthStore) Status() OAuthStatus {
 			st.ClientIDPreview = maskClientID(parsed.Installed.ClientID)
 		}
 	}
-	if info, err := os.Stat(o.tokenPath); err == nil && info.Size() > 0 {
+	if raw, err := os.ReadFile(o.tokenPath); err == nil && len(strings.TrimSpace(string(raw))) > 2 {
 		st.HasToken = true
 	}
 	return st
+}
+
+// ReadClientSecret loads the locally saved client_secret.json bytes.
+func (o *OAuthStore) ReadClientSecret() ([]byte, error) {
+	return os.ReadFile(o.secretPath)
+}
+
+// ReadTokenBytes loads the locally saved token.json bytes.
+func (o *OAuthStore) ReadTokenBytes() ([]byte, error) {
+	return os.ReadFile(o.tokenPath)
+}
+
+// SaveTokenBytes atomically writes OAuth token JSON with owner-only permissions.
+func (o *OAuthStore) SaveTokenBytes(raw []byte) error {
+	return WriteAtomicPerm(o.tokenPath, raw, 0o600)
 }
 
 func maskClientID(id string) string {

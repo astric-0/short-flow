@@ -1,7 +1,12 @@
 import type {
   AgentStatus,
   BootstrapState,
+  DriveItem,
+  FeedbackNote,
+  FeedbackResult,
   OAuthStatus,
+  PipelineSnapshot,
+  PlaybackResult,
   Settings,
   SkillStatus,
   TaskItem,
@@ -22,10 +27,37 @@ export function onWailsEvent<T>(event: string, handler: (payload: T) => void): (
 export const api = {
   getBootstrapState: (): Promise<BootstrapState> => getApp().GetBootstrapState(),
   saveSettings: (next: Settings): Promise<Settings> => getApp().SaveSettings(next),
+  setSidebarCollapsed: (collapsed: boolean): Promise<Settings> =>
+    getApp().SetSidebarCollapsed(collapsed),
   pickCacheDir: (): Promise<Settings> => getApp().PickCacheDir(),
   importClientSecretDialog: (): Promise<OAuthStatus> => getApp().ImportClientSecretDialog(),
   importClientSecretJSON: (raw: string): Promise<OAuthStatus> =>
     getApp().ImportClientSecretJSON(raw),
+  connectGoogleDrive: (): Promise<BootstrapState> => getApp().ConnectGoogleDrive(),
+  listDriveFolders: (): Promise<DriveItem[]> => getApp().ListDriveFolders(),
+  selectDriveRoot: (folderId: string, folderName: string): Promise<BootstrapState> =>
+    getApp().SelectDriveRoot(folderId, folderName),
+  syncDrive: (): Promise<PipelineSnapshot> => getApp().SyncDrive(),
+  wrapLooseDraft: (
+    looseFileId: string,
+    editor: string,
+    desiredSlug: string
+  ): Promise<PipelineSnapshot> => getApp().WrapLooseDraft(looseFileId, editor, desiredSlug),
+  attachLooseDraft: (looseFileId: string, targetShortId: string): Promise<PipelineSnapshot> =>
+    getApp().AttachLooseDraft(looseFileId, targetShortId),
+  ensureVideoPlayable: (
+    stage: string,
+    shortId: string,
+    version: number
+  ): Promise<PlaybackResult> => getApp().EnsureVideoPlayable(stage, shortId, version),
+  requestChanges: (
+    shortId: string,
+    version: number,
+    summary: string,
+    notes: FeedbackNote[]
+  ): Promise<FeedbackResult> => getApp().RequestChanges(shortId, version, summary, notes),
+  approveDraft: (shortId: string, winningVersion: number): Promise<PipelineSnapshot> =>
+    getApp().ApproveDraft(shortId, winningVersion),
   listAgents: (): Promise<AgentStatus[]> => getApp().ListAgents(),
   reloadAgents: (): Promise<AgentStatus[]> => getApp().ReloadAgents(),
   installCoreSkill: (): Promise<SkillStatus> => getApp().InstallCoreSkill(),
@@ -34,6 +66,9 @@ export const api = {
   openAgentsFile: (): Promise<void> => getApp().OpenAgentsFile(),
   openSkillDir: (): Promise<void> => getApp().OpenSkillDir(),
   openLogsDir: (): Promise<void> => getApp().OpenLogsDir(),
+  openCacheDir: (): Promise<void> => getApp().OpenCacheDir(),
+  openPath: (target: string): Promise<void> => getApp().OpenPath(target),
+  openExternalUrl: (url: string): Promise<void> => getApp().OpenExternalURL(url),
   listTasks: (): Promise<TaskItem[]> => getApp().ListTasks(),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),
   minimizeWindow: (): Promise<void> => getApp().MinimizeWindow(),
