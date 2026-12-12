@@ -10,6 +10,10 @@ export function AttachLooseDraft(arg1, arg2) {
   return window['go']['main']['App']['AttachLooseDraft'](arg1, arg2);
 }
 
+export function BrowseDriveFolders(arg1) {
+  return window['go']['main']['App']['BrowseDriveFolders'](arg1);
+}
+
 export function CancelTask(arg1) {
   return window['go']['main']['App']['CancelTask'](arg1);
 }
@@ -20,6 +24,10 @@ export function CloseWindow() {
 
 export function ConnectGoogleDrive() {
   return window['go']['main']['App']['ConnectGoogleDrive']();
+}
+
+export function CreateDriveFolder(arg1, arg2) {
+  return window['go']['main']['App']['CreateDriveFolder'](arg1, arg2);
 }
 
 export function EnsureVideoPlayable(arg1, arg2, arg3) {
@@ -86,6 +94,10 @@ export function PickCacheDir() {
   return window['go']['main']['App']['PickCacheDir']();
 }
 
+export function PickLocalFilesForUpload() {
+  return window['go']['main']['App']['PickLocalFilesForUpload']();
+}
+
 export function ReadChannelProfile() {
   return window['go']['main']['App']['ReadChannelProfile']();
 }
@@ -124,6 +136,18 @@ export function SyncDrive() {
 
 export function ToggleMaximizeWindow() {
   return window['go']['main']['App']['ToggleMaximizeWindow']();
+}
+
+export function UploadFilesToDrive(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['UploadFilesToDrive'](arg1, arg2, arg3, arg4);
+}
+
+export function UploadNewShortDraft(arg1, arg2, arg3) {
+  return window['go']['main']['App']['UploadNewShortDraft'](arg1, arg2, arg3);
+}
+
+export function UploadNextDraftVersion(arg1, arg2) {
+  return window['go']['main']['App']['UploadNextDraftVersion'](arg1, arg2);
 }
 
 export function WrapLooseDraft(arg1, arg2, arg3) {

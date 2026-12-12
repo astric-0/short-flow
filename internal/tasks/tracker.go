@@ -15,6 +15,7 @@ type Kind string
 const (
 	KindSync   Kind = "sync"
 	KindCache  Kind = "cache"
+	KindUpload Kind = "upload"
 	KindAgent  Kind = "agent"
 	KindUpdate Kind = "update"
 )

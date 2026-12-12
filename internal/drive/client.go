@@ -40,10 +40,12 @@ type RootLayout struct {
 // Client abstracts Google Drive operations so pipeline sync & promotion logic is unit-testable offline.
 type Client interface {
 	ListTopFolders(ctx context.Context) ([]Item, error)
+	ListSubfolders(ctx context.Context, parentID string) ([]Item, error)
 	EnsureFolder(ctx context.Context, parentID, name string) (Item, error)
 	ListChildren(ctx context.Context, folderID string) ([]Item, error)
 	ReadFile(ctx context.Context, fileID string) ([]byte, error)
 	DownloadFile(ctx context.Context, fileID string, w io.Writer) error
+	UploadFile(ctx context.Context, parentID, name, mimeType string, r io.Reader, sizeBytes int64, onProgress func(uploaded, total int64)) (Item, error)
 	UpsertTextFile(ctx context.Context, parentID, name, mimeType string, data []byte) (Item, error)
 	MoveFile(ctx context.Context, fileID, fromParentID, toParentID, newName string) (Item, error)
 	CopyFile(ctx context.Context, fileID, toParentID, newName string) (Item, error)

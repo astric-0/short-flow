@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"short-flow/internal/cache"
 	"short-flow/internal/drive"
 	"short-flow/internal/media"
 	"short-flow/internal/tasks"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -74,7 +77,25 @@ func (m *mockDrive) putFile(parentID, name string, data []byte) drive.Item {
 }
 
 func (m *mockDrive) ListTopFolders(ctx context.Context) ([]drive.Item, error) {
-	return m.ListChildren(ctx, "root")
+	return m.ListSubfolders(ctx, "root")
+}
+
+func (m *mockDrive) ListSubfolders(ctx context.Context, parentID string) ([]drive.Item, error) {
+	if parentID == "" {
+		parentID = "root"
+	}
+	items, err := m.ListChildren(ctx, parentID)
+	if err != nil {
+		return nil, err
+	}
+	out := []drive.Item{}
+	for _, it := range items {
+		if it.MimeType == drive.FolderMimeType {
+			out = append(out, it)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 func (m *mockDrive) EnsureFolder(ctx context.Context, parentID, name string) (drive.Item, error) {
@@ -118,6 +139,17 @@ func (m *mockDrive) DownloadFile(ctx context.Context, fileID string, w io.Writer
 	}
 	_, err = w.Write(raw)
 	return err
+}
+
+func (m *mockDrive) UploadFile(ctx context.Context, parentID, name, mimeType string, r io.Reader, sizeBytes int64, onProgress func(uploaded, total int64)) (drive.Item, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return drive.Item{}, err
+	}
+	if onProgress != nil {
+		onProgress(int64(len(data)), int64(len(data)))
+	}
+	return m.putFile(parentID, name, data), nil
 }
 
 func (m *mockDrive) UpsertTextFile(ctx context.Context, parentID, name, mimeType string, data []byte) (drive.Item, error) {
@@ -297,5 +329,56 @@ func TestEndToEndShow2AndShow3Flow(t *testing.T) {
 	archShorts, _ := md.ListChildren(ctx, archEds[0].ID)
 	if len(archShorts) != 1 || archShorts[0].Name != "morning-routine-hook" {
 		t.Fatalf("expected archived morning-routine-hook folder, got %+v", archShorts)
+	}
+}
+
+func TestUploadToAnyFolderAndDraftVersions(t *testing.T) {
+	baseDir := t.TempDir()
+	cacheMgr := cache.NewManager(t.TempDir())
+	mediaSrv, err := media.Start()
+	if err != nil {
+		t.Fatalf("media.Start failed: %v", err)
+	}
+	defer mediaSrv.Close()
+
+	tracker := tasks.NewTracker(nil)
+	svc, err := NewService(baseDir, cacheMgr, mediaSrv, tracker)
+	if err != nil {
+		t.Fatalf("NewService failed: %v", err)
+	}
+	md := newMockDrive()
+	ctx := context.Background()
+
+	// 1. Upload to an arbitrary Drive subfolder outside ShortFlow root.
+	customFolder := md.putFolder("root", "Raw Client Footage")
+	subFolder := md.putFolder(customFolder.ID, "Gym Clips")
+	localRaw := filepath.Join(t.TempDir(), "raw-clip.mp4")
+	if err := os.WriteFile(localRaw, []byte("RAW_FOOTAGE_BYTES"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	uploaded, err := svc.UploadFileToFolder(ctx, md, subFolder.ID, "Gym Clips", localRaw, "")
+	if err != nil || uploaded.Name != "raw-clip.mp4" {
+		t.Fatalf("UploadFileToFolder failed: %v (%+v)", err, uploaded)
+	}
+
+	// 2. Upload a brand-new Short draft directly and verify local cache is seeded automatically.
+	localV1 := filepath.Join(t.TempDir(), "Gym Hook.mp4")
+	if err := os.WriteFile(localV1, []byte("V1_LOCAL_VIDEO"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := svc.UploadNewShortDraft(ctx, md, "", "ShortFlow", "editor-1", "gym-hook", localV1)
+	if err != nil || len(snap.Drafts) != 1 || !snap.Drafts[0].Versions[0].Cached {
+		t.Fatalf("UploadNewShortDraft failed or didn't seed cache: %v (%+v)", err, snap)
+	}
+
+	// 3. Upload v2 directly into the same Short and verify version increments cleanly.
+	localV2 := filepath.Join(t.TempDir(), "Gym Hook Fixed.mp4")
+	if err := os.WriteFile(localV2, []byte("V2_LOCAL_VIDEO"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = svc.UploadNextDraftVersion(ctx, md, "gym-hook", localV2)
+	if err != nil || snap.Drafts[0].LatestVersion != 2 || !snap.Drafts[0].Versions[1].Cached {
+		t.Fatalf("UploadNextDraftVersion failed: %v (%+v)", err, snap)
 	}
 }

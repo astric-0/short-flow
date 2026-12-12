@@ -6,6 +6,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { StagePreviewView } from './components/StagePreviewView';
 import { TitleBar } from './components/TitleBar';
+import { UploadModal } from './components/UploadModal';
 import type {
   BootstrapState,
   FeedbackNote,
@@ -44,6 +45,7 @@ export function App() {
   const [section, setSection] = useState<NavSection>('setup');
   const [selectedShortId, setSelectedShortId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [profileText, setProfileText] = useState('');
   const [loadError, setLoadError] = useState('');
   const [syncing, setSyncing] = useState(false);
@@ -186,9 +188,25 @@ export function App() {
 
   const handleApproveDraft = async (shortId: string, winningVersion: number) => {
     const pipeline = await api.approveDraft(shortId, winningVersion);
-    setBoot((prev) => (prev ? { ...prev, pipeline } : prev));
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
     setSection('to_be_uploaded');
     setSelectedShortId(shortId);
+  };
+
+  const handleUploadNewShort = async (editor: string, slug: string, localPath: string) => {
+    const pipeline = await api.uploadNewShortDraft(editor, slug, localPath);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+  };
+
+  const handleUploadNextVersion = async (shortId: string, localPath: string) => {
+    const pipeline = await api.uploadNextDraftVersion(shortId, localPath);
+    setBoot((prev) => (prev ? { ...prev, pipeline: normalizePipeline(pipeline) } : prev));
+  };
+
+  const handlePickAndUploadNextVersion = async (shortId: string) => {
+    const picked = await api.pickLocalFilesForUpload();
+    if (!picked || picked.length === 0) return;
+    await handleUploadNextVersion(shortId, picked[0].path);
   };
 
   const handleInstallSkill = async () => {
@@ -226,6 +244,7 @@ export function App() {
         tasks={boot.tasks}
         syncing={syncing}
         onSyncDrive={handleSyncDrive}
+        onOpenUpload={() => setUploadOpen(true)}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
         onJumpToSetup={() => setSection('setup')}
@@ -284,6 +303,7 @@ export function App() {
               onEnsurePlayable={handleEnsurePlayable}
               onRequestChanges={handleRequestChanges}
               onApproveDraft={handleApproveDraft}
+              onUploadNextVersion={handlePickAndUploadNextVersion}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
               onJumpToSetup={() => setSection('setup')}
@@ -317,6 +337,21 @@ export function App() {
           )}
         </main>
       </div>
+
+      <UploadModal
+        open={uploadOpen}
+        pipeline={boot.pipeline}
+        defaultEditor={boot.settings.initialEditor}
+        onClose={() => setUploadOpen(false)}
+        onPickFiles={() => api.pickLocalFilesForUpload()}
+        onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
+        onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
+        onUploadToFolder={(folderId, label, paths, syncAfter) =>
+          api.uploadFilesToDrive(folderId, label, paths, syncAfter)
+        }
+        onUploadNewShort={handleUploadNewShort}
+        onUploadNextVersion={handleUploadNextVersion}
+      />
 
       <SettingsModal
         open={settingsOpen}

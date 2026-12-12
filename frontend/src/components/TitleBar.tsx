@@ -13,6 +13,7 @@ import {
   Sparkles,
   Square,
   Sun,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ interface TitleBarProps {
   tasks: TaskItem[];
   syncing: boolean;
   onSyncDrive: () => void;
+  onOpenUpload: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
   onJumpToSetup: () => void;
@@ -48,6 +50,7 @@ export function TitleBar({
   tasks,
   syncing,
   onSyncDrive,
+  onOpenUpload,
   onCycleTheme,
   onOpenSettings,
   onJumpToSetup,
@@ -93,6 +96,8 @@ export function TitleBar({
     switch (task.kind) {
       case 'cache':
         return <Download size={13} className="text-sky-400 animate-pulse shrink-0" />;
+      case 'upload':
+        return <Upload size={13} className="text-emerald-400 animate-pulse shrink-0" />;
       case 'agent':
         return <Sparkles size={13} className="text-amber-400 animate-pulse shrink-0" />;
       case 'sync':
@@ -290,20 +295,33 @@ export function TitleBar({
         )}
       </div>
 
-      {/* Right: Sync + Agent + Theme + Settings + Window Chrome */}
+      {/* Right: Upload + Sync + Agent + Theme + Settings + Window Chrome */}
       <div className="no-drag flex items-center gap-1 shrink-0">
         {driveConnected && (
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={onSyncDrive}
-            className="flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] hover:opacity-85 disabled:opacity-50"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-            title="Sync folders and cuts from Google Drive"
-          >
-            <RefreshCw size={12} className={syncing ? 'animate-spin' : ''} />
-            <span className="hidden lg:inline">Sync</span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-white hover:opacity-90"
+              style={{ background: 'var(--accent)' }}
+              title="Upload local videos or assets to any Google Drive folder"
+            >
+              <Upload size={12} />
+              <span className="hidden lg:inline">Upload</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={onSyncDrive}
+              className="flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] hover:opacity-85 disabled:opacity-50"
+              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+              title="Sync folders and cuts from Google Drive"
+            >
+              <RefreshCw size={12} className={syncing ? 'animate-spin' : ''} />
+              <span className="hidden lg:inline">Sync</span>
+            </button>
+          </>
         )}
 
         <button

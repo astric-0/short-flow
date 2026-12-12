@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"short-flow/internal/drive"
 	"short-flow/internal/pipeline"
 	"short-flow/internal/store"
 	"short-flow/internal/tasks"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -59,7 +61,25 @@ func (f *fakeAppDrive) addFile(parentID, name string, data []byte) drive.Item {
 }
 
 func (f *fakeAppDrive) ListTopFolders(ctx context.Context) ([]drive.Item, error) {
-	return f.ListChildren(ctx, "root")
+	return f.ListSubfolders(ctx, "root")
+}
+
+func (f *fakeAppDrive) ListSubfolders(ctx context.Context, parentID string) ([]drive.Item, error) {
+	if parentID == "" {
+		parentID = "root"
+	}
+	items, err := f.ListChildren(ctx, parentID)
+	if err != nil {
+		return nil, err
+	}
+	out := []drive.Item{}
+	for _, it := range items {
+		if it.MimeType == drive.FolderMimeType {
+			out = append(out, it)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 func (f *fakeAppDrive) EnsureFolder(ctx context.Context, parentID, name string) (drive.Item, error) {
@@ -106,6 +126,17 @@ func (f *fakeAppDrive) DownloadFile(ctx context.Context, fileID string, w io.Wri
 	}
 	_, err = w.Write(raw)
 	return err
+}
+
+func (f *fakeAppDrive) UploadFile(ctx context.Context, parentID, name, mimeType string, r io.Reader, sizeBytes int64, onProgress func(uploaded, total int64)) (drive.Item, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return drive.Item{}, err
+	}
+	if onProgress != nil {
+		onProgress(int64(len(data)), int64(len(data)))
+	}
+	return f.addFile(parentID, name, data), nil
 }
 
 func (f *fakeAppDrive) UpsertTextFile(ctx context.Context, parentID, name, mimeType string, data []byte) (drive.Item, error) {
@@ -229,6 +260,24 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	snap, err = app.ApproveDraft("hook-demo", 1)
 	if err != nil || len(snap.ToBeUploaded) != 1 {
 		t.Fatalf("ApproveDraft failed: %v (%+v)", err, snap)
+	}
+
+	// Verify arbitrary Drive folder browsing, folder creation, and upload APIs.
+	customFolder, err := app.CreateDriveFolder("root", "External Footage")
+	if err != nil {
+		t.Fatalf("CreateDriveFolder failed: %v", err)
+	}
+	folders, err := app.BrowseDriveFolders("root")
+	if err != nil || len(folders) < 2 {
+		t.Fatalf("BrowseDriveFolders failed: %v (%+v)", err, folders)
+	}
+	localRaw := filepath.Join(t.TempDir(), "b-roll.mp4")
+	if err := os.WriteFile(localRaw, []byte("BROLL_DATA"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	uploaded, err := app.UploadFilesToDrive(customFolder.ID, customFolder.Name, []string{localRaw}, false)
+	if err != nil || len(uploaded) != 1 || uploaded[0].Name != "b-roll.mp4" {
+		t.Fatalf("UploadFilesToDrive failed: %v (%+v)", err, uploaded)
 	}
 
 	// Verify task emissions still work cleanly.

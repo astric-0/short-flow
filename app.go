@@ -37,6 +37,13 @@ type BootstrapState struct {
 	LogsDir        string              `json:"logsDir"`
 }
 
+// LocalFileInfo describes a local file selected for Google Drive upload.
+type LocalFileInfo struct {
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	SizeBytes int64  `json:"sizeBytes"`
+}
+
 // App is the Wails-bound backend controller for ShortFlow.
 type App struct {
 	ctx         context.Context
@@ -53,6 +60,7 @@ type App struct {
 	lookPath    func(string) (string, error)
 	pickDir     func(title, defaultDir string) (string, error)
 	pickFile    func(title string) (string, error)
+	pickFiles   func(title string) ([]string, error)
 	openPath    func(path string) error
 	openBrowser func(url string) error
 	driveClient func(ctx context.Context) (drive.Client, error)
@@ -65,6 +73,7 @@ type appDeps struct {
 	lookPath      func(string) (string, error)
 	pickDir       func(title, defaultDir string) (string, error)
 	pickFile      func(title string) (string, error)
+	pickFiles     func(title string) ([]string, error)
 	openPath      func(path string) error
 	openBrowser   func(url string) error
 	driveClient   func(ctx context.Context) (drive.Client, error)
@@ -126,6 +135,7 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		lookPath:    d.lookPath,
 		pickDir:     d.pickDir,
 		pickFile:    d.pickFile,
+		pickFiles:   d.pickFiles,
 		openPath:    d.openPath,
 		openBrowser: d.openBrowser,
 		driveClient: d.driveClient,
@@ -172,6 +182,17 @@ func (a *App) startup(ctx context.Context) {
 				Title: title,
 				Filters: []runtime.FileFilter{
 					{DisplayName: "Google OAuth JSON (*.json)", Pattern: "*.json"},
+				},
+			})
+		}
+	}
+	if a.pickFiles == nil {
+		a.pickFiles = func(title string) ([]string, error) {
+			return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+				Title: title,
+				Filters: []runtime.FileFilter{
+					{DisplayName: "Video & Media Files", Pattern: "*.mp4;*.mov;*.mkv;*.webm;*.m4v;*.wav;*.mp3;*.png;*.jpg;*.jpeg"},
+					{DisplayName: "All Files (*.*)", Pattern: "*.*"},
 				},
 			})
 		}
@@ -326,6 +347,111 @@ func (a *App) ListDriveFolders() ([]drive.Item, error) {
 		return nil, err
 	}
 	return cli.ListTopFolders(a.baseCtx())
+}
+
+// BrowseDriveFolders lists subfolders inside parentID ("root" for My Drive root) for arbitrary upload targets.
+func (a *App) BrowseDriveFolders(parentID string) ([]drive.Item, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return nil, err
+	}
+	return cli.ListSubfolders(a.baseCtx(), parentID)
+}
+
+// CreateDriveFolder creates (or returns existing) folder under parentID in Google Drive.
+func (a *App) CreateDriveFolder(parentID, name string) (drive.Item, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return drive.Item{}, err
+	}
+	return cli.EnsureFolder(a.baseCtx(), parentID, name)
+}
+
+// PickLocalFilesForUpload opens a multi-file native dialog and returns metadata for selected local files.
+func (a *App) PickLocalFilesForUpload() ([]LocalFileInfo, error) {
+	if a.pickFiles == nil {
+		return nil, errors.New("file picker unavailable")
+	}
+	paths, err := a.pickFiles("Select Files to Upload to Google Drive")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LocalFileInfo, 0, len(paths))
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		info, statErr := os.Stat(p)
+		if statErr != nil || info.IsDir() {
+			continue
+		}
+		out = append(out, LocalFileInfo{
+			Path:      p,
+			Name:      filepath.Base(p),
+			SizeBytes: info.Size(),
+		})
+	}
+	return out, nil
+}
+
+// UploadFilesToDrive uploads one or more local files into any Drive folder ID and optionally refreshes pipeline sync.
+func (a *App) UploadFilesToDrive(parentFolderID, folderLabel string, localPaths []string, syncAfter bool) ([]drive.Item, error) {
+	if len(localPaths) == 0 {
+		return nil, errors.New("select at least one local file to upload")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return nil, err
+	}
+	uploaded := make([]drive.Item, 0, len(localPaths))
+	for _, p := range localPaths {
+		it, upErr := a.pipeline.UploadFileToFolder(a.baseCtx(), cli, parentFolderID, folderLabel, p, "")
+		if upErr != nil {
+			a.logs.Error("UploadFilesToDrive(%s) failed: %v", p, upErr)
+			return uploaded, upErr
+		}
+		uploaded = append(uploaded, it)
+	}
+	if syncAfter {
+		if _, err := a.SyncDrive(); err != nil {
+			return uploaded, err
+		}
+	}
+	return uploaded, nil
+}
+
+// UploadNewShortDraft uploads a local video directly into drafts/<editor>/<slug>/v1.<ext>.
+func (a *App) UploadNewShortDraft(editor, slug, localPath string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	cfg := a.settings.Get()
+	if editor == "" {
+		editor = cfg.InitialEditor
+	}
+	snap, err := a.pipeline.UploadNewShortDraft(a.baseCtx(), cli, cfg.DriveRootFolderID, cfg.DriveRootFolderName, editor, slug, localPath)
+	if err != nil {
+		a.logs.Error("UploadNewShortDraft(%s) failed: %v", localPath, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
+// UploadNextDraftVersion uploads a local video directly into an existing Short as v(N+1).
+func (a *App) UploadNextDraftVersion(shortID, localPath string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.UploadNextDraftVersion(a.baseCtx(), cli, shortID, localPath)
+	if err != nil {
+		a.logs.Error("UploadNextDraftVersion(%s) failed: %v", shortID, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
 }
 
 // SelectDriveRoot binds an existing or named Drive root folder, creates pipeline folders, and syncs.

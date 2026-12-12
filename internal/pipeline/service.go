@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -613,6 +614,166 @@ func (s *Service) ApproveDraft(ctx context.Context, cli drive.Client, shortID st
 	return s.SyncAll(ctx, cli, snap.Layout.RootID, snap.Layout.RootName, draft.Editor)
 }
 
+// UploadFileToFolder streams a local file into any Google Drive folder with live task progress.
+func (s *Service) UploadFileToFolder(
+	ctx context.Context,
+	cli drive.Client,
+	parentFolderID, folderDisplayName, localFilePath, targetFileName string,
+) (drive.Item, error) {
+	if cli == nil {
+		return drive.Item{}, errors.New("Google Drive client is not connected")
+	}
+	if strings.TrimSpace(parentFolderID) == "" {
+		return drive.Item{}, errors.New("target Google Drive folder is required")
+	}
+	cleanPath := filepath.Clean(localFilePath)
+	f, err := os.Open(cleanPath)
+	if err != nil {
+		return drive.Item{}, fmt.Errorf("open local file %s: %w", cleanPath, err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return drive.Item{}, err
+	}
+	if info.IsDir() {
+		return drive.Item{}, fmt.Errorf("%s is a folder; select files to upload", cleanPath)
+	}
+	if strings.TrimSpace(targetFileName) == "" {
+		targetFileName = filepath.Base(cleanPath)
+	}
+	if strings.TrimSpace(folderDisplayName) == "" {
+		folderDisplayName = "Google Drive"
+	}
+
+	sizeBytes := info.Size()
+	taskID, taskCtx := s.startTask(
+		ctx,
+		tasks.KindUpload,
+		fmt.Sprintf("Uploading %s → %s", targetFileName, folderDisplayName),
+		formatBytesProgress(0, sizeBytes),
+		"",
+		"",
+		0,
+		true,
+	)
+
+	mimeType := detectMimeType(targetFileName)
+	uploaded, err := cli.UploadFile(taskCtx, parentFolderID, targetFileName, mimeType, f, sizeBytes, func(done, total int64) {
+		if total <= 0 {
+			total = sizeBytes
+		}
+		pct := -1
+		if total > 0 {
+			pct = int((done * 100) / total)
+		}
+		s.updateTask(taskID, pct, formatBytesProgress(done, total))
+	})
+	if err != nil {
+		s.failTask(taskID, err)
+		return drive.Item{}, err
+	}
+	s.completeTask(taskID, fmt.Sprintf("Uploaded to %s", folderDisplayName))
+	return uploaded, nil
+}
+
+// UploadNewShortDraft creates drafts/<editor>/<slug>/v1.<ext> from a local video file and mirrors it to cache.
+func (s *Service) UploadNewShortDraft(
+	ctx context.Context,
+	cli drive.Client,
+	rootID, rootName, editor, desiredSlug, localFilePath string,
+) (Snapshot, error) {
+	if cli == nil {
+		return Snapshot{}, errors.New("Google Drive client is not connected")
+	}
+	if strings.TrimSpace(editor) == "" {
+		editor = "editor-1"
+	}
+	layout, err := s.BootstrapRoot(ctx, cli, rootID, rootName, editor)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	editorFolder, err := cli.EnsureFolder(ctx, layout.DraftsID, editor)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	baseName := filepath.Base(localFilePath)
+	ext := strings.ToLower(filepath.Ext(baseName))
+	if ext == "" {
+		ext = ".mp4"
+	}
+	slug := normalizeSlug(desiredSlug)
+	if slug == "" {
+		slug = normalizeSlug(strings.TrimSuffix(baseName, filepath.Ext(baseName)))
+	}
+	if slug == "" {
+		slug = "short-" + s.now().UTC().Format("20060102-150405")
+	}
+	shortFolder, err := cli.EnsureFolder(ctx, editorFolder.ID, slug)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	targetName := "v1" + ext
+	uploaded, err := s.UploadFileToFolder(ctx, cli, shortFolder.ID, "drafts/"+editor+"/"+slug, localFilePath, targetName)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if s.cacheMgr != nil {
+		_, _ = s.cacheMgr.PromoteCopy(localFilePath, cache.Spec{
+			Stage:        "drafts",
+			ShortID:      slug,
+			FileName:     uploaded.Name,
+			DriveFileID:  uploaded.ID,
+			ModifiedTime: uploaded.ModifiedTime,
+			SizeBytes:    uploaded.SizeBytes,
+		})
+	}
+	return s.SyncAll(ctx, cli, layout.RootID, layout.RootName, editor)
+}
+
+// UploadNextDraftVersion uploads a local cut into an existing Short's Drive folder as v(N+1) and mirrors it to cache.
+func (s *Service) UploadNextDraftVersion(ctx context.Context, cli drive.Client, shortID, localFilePath string) (Snapshot, error) {
+	if cli == nil {
+		return Snapshot{}, errors.New("Google Drive client is not connected")
+	}
+	s.mu.Lock()
+	snap := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+
+	var target *ShortState
+	for i := range snap.Drafts {
+		if snap.Drafts[i].ShortID == shortID {
+			d := cloneShort(snap.Drafts[i])
+			target = &d
+			break
+		}
+	}
+	if target == nil || target.DriveFolderID == "" {
+		return Snapshot{}, fmt.Errorf("draft %q not found", shortID)
+	}
+	ext := strings.ToLower(filepath.Ext(localFilePath))
+	if ext == "" {
+		ext = ".mp4"
+	}
+	nextName := fmt.Sprintf("v%d%s", target.LatestVersion+1, ext)
+	uploaded, err := s.UploadFileToFolder(ctx, cli, target.DriveFolderID, "drafts/"+target.Editor+"/"+shortID, localFilePath, nextName)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if s.cacheMgr != nil {
+		_, _ = s.cacheMgr.PromoteCopy(localFilePath, cache.Spec{
+			Stage:        "drafts",
+			ShortID:      shortID,
+			FileName:     uploaded.Name,
+			DriveFileID:  uploaded.ID,
+			ModifiedTime: uploaded.ModifiedTime,
+			SizeBytes:    uploaded.SizeBytes,
+		})
+	}
+	return s.SyncAll(ctx, cli, snap.Layout.RootID, snap.Layout.RootName, target.Editor)
+}
+
 func (s *Service) reconcileDraftFolder(ctx context.Context, cli drive.Client, editor string, folder drive.Item) (ShortState, error) {
 	children, err := cli.ListChildren(ctx, folder.ID)
 	if err != nil {
@@ -954,6 +1115,28 @@ func formatCopyFeedbackMessage(st ShortState, r FeedbackRound) string {
 		lines = append(lines, "Drive folder: "+st.DriveFolderURL)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func detectMimeType(fileName string) string {
+	switch strings.ToLower(filepath.Ext(fileName)) {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".mov":
+		return "video/quicktime"
+	case ".webm":
+		return "video/webm"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".md":
+		return "text/markdown"
+	case ".json":
+		return "application/json"
+	default:
+		if mt := mime.TypeByExtension(filepath.Ext(fileName)); mt != "" {
+			return mt
+		}
+		return "application/octet-stream"
+	}
 }
 
 func isVideoFile(name string) bool {

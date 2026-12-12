@@ -52,7 +52,7 @@ export interface SkillStatus {
   learningsCount: number;
 }
 
-export type TaskKind = 'sync' | 'cache' | 'agent' | 'update';
+export type TaskKind = 'sync' | 'cache' | 'upload' | 'agent' | 'update';
 export type TaskStatus = 'running' | 'done' | 'failed' | 'canceled';
 
 export interface TaskItem {
@@ -163,6 +163,12 @@ export interface PlaybackResult {
 export interface FeedbackResult {
   state: ShortState;
   copyMessage: string;
+}
+
+export interface LocalFileInfo {
+  path: string;
+  name: string;
+  sizeBytes: number;
 }
 
 export interface BootstrapState {

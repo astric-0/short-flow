@@ -4,6 +4,7 @@ import type {
   DriveItem,
   FeedbackNote,
   FeedbackResult,
+  LocalFileInfo,
   OAuthStatus,
   PipelineSnapshot,
   PlaybackResult,
@@ -35,6 +36,25 @@ export const api = {
     getApp().ImportClientSecretJSON(raw),
   connectGoogleDrive: (): Promise<BootstrapState> => getApp().ConnectGoogleDrive(),
   listDriveFolders: (): Promise<DriveItem[]> => getApp().ListDriveFolders(),
+  browseDriveFolders: (parentId: string): Promise<DriveItem[]> =>
+    getApp().BrowseDriveFolders(parentId),
+  createDriveFolder: (parentId: string, name: string): Promise<DriveItem> =>
+    getApp().CreateDriveFolder(parentId, name),
+  pickLocalFilesForUpload: (): Promise<LocalFileInfo[]> => getApp().PickLocalFilesForUpload(),
+  uploadFilesToDrive: (
+    parentFolderId: string,
+    folderLabel: string,
+    localPaths: string[],
+    syncAfter: boolean
+  ): Promise<DriveItem[]> =>
+    getApp().UploadFilesToDrive(parentFolderId, folderLabel, localPaths, syncAfter),
+  uploadNewShortDraft: (
+    editor: string,
+    slug: string,
+    localPath: string
+  ): Promise<PipelineSnapshot> => getApp().UploadNewShortDraft(editor, slug, localPath),
+  uploadNextDraftVersion: (shortId: string, localPath: string): Promise<PipelineSnapshot> =>
+    getApp().UploadNextDraftVersion(shortId, localPath),
   selectDriveRoot: (folderId: string, folderName: string): Promise<BootstrapState> =>
     getApp().SelectDriveRoot(folderId, folderName),
   syncDrive: (): Promise<PipelineSnapshot> => getApp().SyncDrive(),

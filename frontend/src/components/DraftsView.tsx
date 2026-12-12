@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Send,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   FeedbackNote,
@@ -41,6 +42,7 @@ interface DraftsViewProps {
     notes: FeedbackNote[]
   ) => Promise<FeedbackResult>;
   onApproveDraft: (shortId: string, winningVersion: number) => Promise<void>;
+  onUploadNextVersion: (shortId: string) => Promise<void>;
   onOpenPath: (path: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
   onJumpToSetup: () => void;
@@ -72,6 +74,7 @@ export function DraftsView({
   onEnsurePlayable,
   onRequestChanges,
   onApproveDraft,
+  onUploadNextVersion,
   onOpenPath,
   onOpenExternalUrl,
   onJumpToSetup,
@@ -511,6 +514,27 @@ export function DraftsView({
                     </button>
                   );
                 })}
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={async () => {
+                    setActionError('');
+                    setSubmitting(true);
+                    try {
+                      await onUploadNextVersion(activeDraft.shortId);
+                    } catch (err: any) {
+                      setActionError(err?.message || String(err));
+                    } finally {
+                      setSubmitting(false);
+                    }
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium hover:opacity-85 disabled:opacity-50"
+                  style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  title="Upload a local cut directly as the next version"
+                >
+                  <Upload size={12} /> + v{(activeDraft.latestVersion || 0) + 1}
+                </button>
 
                 {playback?.localPath && (
                   <button

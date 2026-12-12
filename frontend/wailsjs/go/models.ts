@@ -109,6 +109,22 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class LocalFileInfo {
+	    path: string;
+	    name: string;
+	    sizeBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalFileInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.sizeBytes = source["sizeBytes"];
+	    }
+	}
 
 }
 

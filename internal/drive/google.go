@@ -5,10 +5,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/oauth2"
 	gdrive "google.golang.org/api/drive/v3"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 )
 
@@ -29,8 +32,27 @@ func newGoogleClient(ctx context.Context, ts oauth2.TokenSource) (*GoogleClient,
 
 // ListTopFolders lists non-trashed folders directly under Google Drive My Drive root.
 func (g *GoogleClient) ListTopFolders(ctx context.Context) ([]Item, error) {
-	q := fmt.Sprintf("'root' in parents and mimeType = '%s' and trashed = false", FolderMimeType)
-	return g.listQuery(ctx, q)
+	return g.ListSubfolders(ctx, "root")
+}
+
+// ListSubfolders lists non-trashed subfolders inside parentID (use "root" for My Drive).
+func (g *GoogleClient) ListSubfolders(ctx context.Context, parentID string) ([]Item, error) {
+	if strings.TrimSpace(parentID) == "" {
+		parentID = "root"
+	}
+	q := fmt.Sprintf(
+		"'%s' in parents and mimeType = '%s' and trashed = false",
+		escapeQuery(parentID),
+		FolderMimeType,
+	)
+	items, err := g.listQuery(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+	})
+	return items, nil
 }
 
 // EnsureFolder returns an existing non-trashed folder under parentID or creates it.
@@ -89,6 +111,79 @@ func (g *GoogleClient) DownloadFile(ctx context.Context, fileID string, w io.Wri
 		return fmt.Errorf("read Drive stream %s: %w", fileID, err)
 	}
 	return nil
+}
+
+// UploadFile streams a file from r into parentID using chunked resumable Drive uploads with progress callbacks.
+func (g *GoogleClient) UploadFile(
+	ctx context.Context,
+	parentID, name, mimeType string,
+	r io.Reader,
+	sizeBytes int64,
+	onProgress func(uploaded, total int64),
+) (Item, error) {
+	if strings.TrimSpace(parentID) == "" {
+		parentID = "root"
+	}
+	if strings.TrimSpace(mimeType) == "" {
+		mimeType = "application/octet-stream"
+	}
+	pr := &uploadProgressReader{
+		ctx:        ctx,
+		r:          r,
+		total:      sizeBytes,
+		onProgress: onProgress,
+	}
+	meta := &gdrive.File{
+		Name:     name,
+		MimeType: mimeType,
+		Parents:  []string{parentID},
+	}
+	call := g.svc.Files.Create(meta).
+		Media(pr, googleapi.ChunkSize(2*1024*1024), googleapi.ContentType(mimeType)).
+		ProgressUpdater(func(current, total int64) {
+			if onProgress != nil {
+				if total <= 0 {
+					total = sizeBytes
+				}
+				onProgress(current, total)
+			}
+		}).
+		Fields(defaultFileFields).
+		SupportsAllDrives(true).
+		Context(ctx)
+
+	created, err := call.Do()
+	if err != nil {
+		return Item{}, fmt.Errorf("upload Drive file %q: %w", name, err)
+	}
+	if onProgress != nil && sizeBytes > 0 {
+		onProgress(sizeBytes, sizeBytes)
+	}
+	return toItem(created), nil
+}
+
+type uploadProgressReader struct {
+	ctx        context.Context
+	r          io.Reader
+	total      int64
+	readBytes  int64
+	lastEmit   time.Time
+	onProgress func(uploaded, total int64)
+}
+
+func (u *uploadProgressReader) Read(p []byte) (int, error) {
+	if u.ctx != nil && u.ctx.Err() != nil {
+		return 0, u.ctx.Err()
+	}
+	n, err := u.r.Read(p)
+	if n > 0 {
+		u.readBytes += int64(n)
+		if u.onProgress != nil && (time.Since(u.lastEmit) >= 100*time.Millisecond || (u.total > 0 && u.readBytes >= u.total)) {
+			u.lastEmit = time.Now()
+			u.onProgress(u.readBytes, u.total)
+		}
+	}
+	return n, err
 }
 
 // UpsertTextFile updates a matching named file in parentID or creates a new file.
