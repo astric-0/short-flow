@@ -3,10 +3,12 @@
 package window
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -14,7 +16,9 @@ import (
 var (
 	user32                       = syscall.NewLazyDLL("user32.dll")
 	kernel32                     = syscall.NewLazyDLL("kernel32.dll")
+	shell32                      = syscall.NewLazyDLL("shell32.dll")
 	procMessageBoxW              = user32.NewProc("MessageBoxW")
+	procShellExecuteW            = shell32.NewProc("ShellExecuteW")
 	procEnumWindows              = user32.NewProc("EnumWindows")
 	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
 	procIsWindowVisible          = user32.NewProc("IsWindowVisible")
@@ -93,16 +97,58 @@ func findCurrentProcessWindow() uintptr {
 	return found
 }
 
-// OpenPath opens a directory in Windows Explorer or highlights a file.
+// OpenPath opens a directory in Windows Explorer or highlights a file in the foreground.
 func OpenPath(target string) error {
-	clean := filepath.Clean(target)
-	info, err := os.Stat(clean)
-	if err == nil && !info.IsDir() {
-		cmd := exec.Command("explorer.exe", "/select,"+clean)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		return cmd.Start()
+	if strings.TrimSpace(target) == "" {
+		return fmt.Errorf("path is empty")
 	}
-	cmd := exec.Command("explorer.exe", clean)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd.Start()
+	absPath, err := filepath.Abs(filepath.Clean(target))
+	if err != nil {
+		return fmt.Errorf("resolve path %q: %w", target, err)
+	}
+	info, err := os.Stat(absPath)
+	if err != nil {
+		return fmt.Errorf("cannot open %q: %w", absPath, err)
+	}
+
+	const swShowNormal uintptr = 1
+	verb, _ := syscall.UTF16PtrFromString("open")
+
+	var filePtr, paramPtr *uint16
+	if info.IsDir() {
+		filePtr, _ = syscall.UTF16PtrFromString(absPath)
+	} else {
+		filePtr, _ = syscall.UTF16PtrFromString("explorer.exe")
+		paramPtr, _ = syscall.UTF16PtrFromString(`/select,"` + absPath + `"`)
+	}
+
+	ret, _, callErr := procShellExecuteW.Call(
+		0,
+		uintptr(unsafe.Pointer(verb)),
+		uintptr(unsafe.Pointer(filePtr)),
+		uintptr(unsafe.Pointer(paramPtr)),
+		0,
+		swShowNormal,
+	)
+	if ret > 32 {
+		return nil
+	}
+
+	// Fallback to direct explorer.exe invocation without SW_HIDE.
+	var cmd *exec.Cmd
+	if info.IsDir() {
+		cmd = exec.Command("explorer.exe", absPath)
+	} else {
+		cmd = exec.Command("explorer.exe")
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			CmdLine: `explorer.exe /select,"` + absPath + `"`,
+		}
+	}
+	if startErr := cmd.Start(); startErr != nil {
+		if callErr != nil && callErr != syscall.Errno(0) {
+			return fmt.Errorf("open Explorer for %q failed: %w", absPath, callErr)
+		}
+		return startErr
+	}
+	return nil
 }

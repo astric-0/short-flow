@@ -408,6 +408,15 @@ export function OBSSyncView({
     }
   };
 
+  const handleOpenLocalPath = async (targetPath: string) => {
+    setError('');
+    try {
+      await onOpenPath(targetPath);
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    }
+  };
+
   const toggleGroupExpand = (grp: OBSSessionGroup) => {
     const cur = expandedOverrides[grp.sessionDate] ?? grp.autoExpanded;
     setExpandedOverrides((prev) => ({ ...prev, [grp.sessionDate]: !cur }));
@@ -508,7 +517,7 @@ export function OBSSyncView({
               {scan.localDir && (
                 <button
                   type="button"
-                  onClick={() => onOpenPath(scan.localDir)}
+                  onClick={() => handleOpenLocalPath(scan.localDir)}
                   className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
                   style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                   title="Open Local Folder"
@@ -983,7 +992,7 @@ export function OBSSyncView({
                                   {it.localExists && it.sourcePath && (
                                     <button
                                       type="button"
-                                      onClick={() => onOpenPath(it.sourcePath!)}
+                                      onClick={() => handleOpenLocalPath(it.sourcePath!)}
                                       className="p-1 rounded border hover:opacity-85"
                                       style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                                       title="Show local file in Explorer"
