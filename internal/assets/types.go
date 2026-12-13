@@ -18,6 +18,7 @@ type FolderPin string
 
 const (
 	PinNone      FolderPin = ""
+	PinTwoWay    FolderPin = "2way"
 	PinDriveOnly FolderPin = "drive_only"
 	PinLocalOnly FolderPin = "local_only"
 )

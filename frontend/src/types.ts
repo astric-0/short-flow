@@ -285,7 +285,7 @@ export type OBSItemStatus =
   | 'conflict'
   | 'active';
 
-export type OBSFolderPin = '' | 'drive_only' | 'local_only';
+export type OBSFolderPin = '' | '2way' | 'drive_only' | 'local_only';
 
 export type OBSFolderStatus = 'synced' | 'out_of_sync' | 'drive_only' | 'local_only';
 

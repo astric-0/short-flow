@@ -35,6 +35,7 @@ import {
   NewCategoryModal,
 } from './AssetsModals';
 import { FolderMappingCard } from './FolderMappingCard';
+import { FolderPinPill } from './FolderPinPill';
 import {
   formatBytes,
   OBSConfirmPromptModal,
@@ -376,38 +377,119 @@ export function AssetsSyncView({
     }
   };
 
-  const handleChangePin = async (grp: AssetFolderGroup, nextPin: OBSFolderPin, confirm = false) => {
-    if (nextPin === grp.pin && !confirm) return;
+  const handleChangePin = async (grp: AssetFolderGroup, nextPin: OBSFolderPin) => {
+    const normalizedEff: '' | 'drive_only' | 'local_only' =
+      grp.effectivePin === 'drive_only' || grp.effectivePin === 'local_only'
+        ? grp.effectivePin
+        : '';
+    if (!grp.inheritedFrom && nextPin === normalizedEff) return;
+
     setError('');
     setNotice('');
-    setBusy(true);
-    try {
-      const res = await onSetFolderPin(grp.relPath, nextPin, confirm);
-      if (res.needsConfirm) {
+
+    if (nextPin === 'drive_only') {
+      const unbacked =
+        (grp.localOnlyCount ?? 0) +
+        (grp.modifiedCount ?? 0) +
+        (grp.conflictCount ?? 0) +
+        (grp.activeCount ?? 0);
+      const freeCount = grp.freeableLocalCount ?? 0;
+      if (unbacked > 0 || freeCount > 0) {
+        const parts: string[] = [];
+        if (unbacked > 0) {
+          parts.push(`${unbacked} unuploaded/modified local asset(s) exist in "${grp.relPath}".`);
+        }
+        parts.push(`Marking "${grp.relPath}" Drive Only collapses it and silences alerts (cascades to subfolders).`);
         setConfirmPrompt({
-          title:
-            nextPin === ''
-              ? 'Switch Category Back to 2-Way Sync?'
-              : nextPin === 'drive_only'
-              ? 'Mark Category Drive Only?'
-              : 'Mark Category Local Only?',
-          message:
-            res.message ||
-            'Files differ between Local and Google Drive inside this category (and subfolders).',
-          confirmLabel:
-            nextPin === ''
-              ? 'Switch to 2-Way Sync'
-              : nextPin === 'drive_only'
-              ? 'Mark Drive Only'
-              : 'Mark Local Only',
-          danger: nextPin !== '',
-          onConfirm: async () => {
+          title: `Mark "${grp.relPath}" Drive Only?`,
+          message: parts.join(' '),
+          confirmLabel: 'Confirm Drive Only',
+          checkboxLabel:
+            freeCount > 0
+              ? `Also move ${freeCount} already-synced local file(s) (${formatBytes(grp.freeableLocalBytes)}) to Windows Recycle Bin`
+              : undefined,
+          checkboxDefault: freeCount > 0,
+          onConfirm: async (alsoFreeLocal) => {
             setConfirmPrompt(null);
-            await handleChangePin(grp, nextPin, true);
+            setBusy(true);
+            try {
+              if (alsoFreeLocal && freeCount > 0) {
+                const fRes = await onFreeUpSyncedLocal(grp.relPath, false);
+                await onSetFolderPin(grp.relPath, 'drive_only', true);
+                const msg =
+                  fRes.freedCount > 0
+                    ? `Pinned "${grp.relPath}" Drive Only & freed ${formatBytes(fRes.freedBytes)} (${fRes.freedCount} file(s)).`
+                    : `Pinned "${grp.relPath}" as Drive Only.`;
+                setNotice(fRes.warnings?.length ? `${msg} ${fRes.warnings.join(' · ')}` : msg);
+              } else {
+                const res = await onSetFolderPin(grp.relPath, 'drive_only', true);
+                applyActionFeedback(res, `Pinned "${grp.relPath}" as Drive Only.`);
+              }
+              setExpandedOverrides((prev) => ({ ...prev, [grp.relPath]: false }));
+            } catch (e: any) {
+              setError(e?.message || String(e));
+            } finally {
+              setBusy(false);
+            }
           },
         });
         return;
       }
+    }
+
+    if (nextPin === 'local_only') {
+      const remoteOnly = grp.driveOnlyCount ?? 0;
+      const trashDriveCount = grp.freeableDriveCount ?? 0;
+      if (remoteOnly > 0 || trashDriveCount > 0) {
+        const parts: string[] = [];
+        if (remoteOnly > 0) {
+          parts.push(`${remoteOnly} Drive-only asset(s) exist in "${grp.relPath}" missing locally.`);
+        }
+        parts.push(
+          `Marking "${grp.relPath}" Local Only collapses it and hides upload controls until changed back to 2-Way.`
+        );
+        setConfirmPrompt({
+          title: `Mark "${grp.relPath}" Local Only?`,
+          message: parts.join(' '),
+          confirmLabel: 'Confirm Local Only',
+          danger: trashDriveCount > 0,
+          checkboxLabel:
+            trashDriveCount > 0
+              ? `Also move ${trashDriveCount} synced Drive copy(ies) (${formatBytes(grp.freeableDriveBytes)}) to Google Drive Trash (keep Local Only)`
+              : undefined,
+          checkboxDefault: false,
+          onConfirm: async (alsoTrashDrive) => {
+            setConfirmPrompt(null);
+            setBusy(true);
+            try {
+              if (alsoTrashDrive && trashDriveCount > 0) {
+                const tRes = await onTrashSyncedDrive(grp.relPath, false);
+                await onSetFolderPin(grp.relPath, 'local_only', true);
+                const msg =
+                  tRes.freedCount > 0
+                    ? `Pinned "${grp.relPath}" Local Only & trashed ${tRes.freedCount} Drive copy(ies) (${formatBytes(tRes.freedBytes)}).`
+                    : `Pinned "${grp.relPath}" as Local Only.`;
+                setNotice(tRes.warnings?.length ? `${msg} ${tRes.warnings.join(' · ')}` : msg);
+              } else {
+                const res = await onSetFolderPin(grp.relPath, 'local_only', true);
+                applyActionFeedback(res, `Pinned "${grp.relPath}" as Local Only.`);
+              }
+              setExpandedOverrides((prev) => ({ ...prev, [grp.relPath]: false }));
+            } catch (e: any) {
+              setError(e?.message || String(e));
+            } finally {
+              setBusy(false);
+            }
+          },
+        });
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      const res = await onSetFolderPin(grp.relPath, nextPin, true);
+      setExpandedOverrides((prev) => ({ ...prev, [grp.relPath]: nextPin === '' ? grp.outOfSyncCount > 0 : false }));
       applyActionFeedback(
         res,
         nextPin === ''
@@ -554,7 +636,16 @@ export function AssetsSyncView({
                 style={{ borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
               >
                 <Pin size={9} className="inline mr-1" />
-                Inherited ({grp.effectivePin === 'drive_only' ? 'Drive Only' : 'Local Only'}) from {grp.inheritedFrom}
+                Inherited from {grp.inheritedFrom}
+              </span>
+            )}
+            {grp.pin === '2way' && (
+              <span
+                className="text-[10px] px-2 py-0.5 rounded-full border"
+                style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+              >
+                <Pin size={9} className="inline mr-1" />
+                Override: 2-Way
               </span>
             )}
             <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -637,7 +728,7 @@ export function AssetsSyncView({
               </button>
             )}
 
-            {canPin && grp.freeableLocalCount > 0 && driveConnected && (
+            {canPin && grp.effectivePin !== 'local_only' && grp.freeableLocalCount > 0 && driveConnected && (
               <button
                 type="button"
                 disabled={busy}
@@ -650,7 +741,7 @@ export function AssetsSyncView({
               </button>
             )}
 
-            {canPin && grp.freeableDriveCount > 0 && driveConnected && (
+            {canPin && grp.effectivePin !== 'drive_only' && grp.freeableDriveCount > 0 && driveConnected && (
               <button
                 type="button"
                 disabled={busy}
@@ -664,36 +755,12 @@ export function AssetsSyncView({
             )}
 
             {canPin && (
-              <div
-                className="inline-flex rounded-lg border overflow-hidden text-[10px]"
-                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                title="Set folder mode (cascades to child categories unless overridden)"
-              >
-                {(
-                  [
-                    { id: '', label: '2-Way' },
-                    { id: 'drive_only', label: 'Drive Only' },
-                    { id: 'local_only', label: 'Local Only' },
-                  ] as { id: OBSFolderPin; label: string }[]
-                ).map((mode) => {
-                  const active = grp.pin === mode.id;
-                  return (
-                    <button
-                      key={mode.label}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleChangePin(grp, mode.id, false)}
-                      className="px-2 py-1 font-medium transition-colors"
-                      style={{
-                        background: active ? 'var(--accent-soft)' : 'transparent',
-                        color: active ? 'var(--accent)' : 'var(--text-muted)',
-                      }}
-                    >
-                      {mode.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <FolderPinPill
+                effectivePin={grp.effectivePin}
+                inheritedFrom={grp.inheritedFrom}
+                disabled={busy}
+                onChange={(nextPin) => handleChangePin(grp, nextPin)}
+              />
             )}
           </div>
         </div>

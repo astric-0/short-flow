@@ -328,6 +328,28 @@ func TestAssetsNestedTreeDraftsGatewayCategorizePinsAndPreview(t *testing.T) {
 		t.Fatalf("expected parent SFX DriveOnly pin to cascade to SFX/Transitions/Whooshes, got %+v", pinRes.State.Folders)
 	}
 
+	// Explicit 2-Way override on child "SFX/Transitions" stops inheritance for it and "SFX/Transitions/Whooshes".
+	ovRes, err := mgr.SetFolderPin(context.Background(), fd, cfg, "SFX/Transitions", PinNone, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overrodeTrans, overrodeGrandchild := false, false
+	for _, g := range ovRes.State.Folders {
+		if g.RelPath == "SFX/Transitions" && g.Pin == PinTwoWay && g.EffectivePin == PinNone {
+			overrodeTrans = true
+		}
+		if g.RelPath == "SFX/Transitions/Whooshes" && g.EffectivePin == PinNone && g.InheritedFrom == "" {
+			overrodeGrandchild = true
+		}
+	}
+	if !overrodeTrans || !overrodeGrandchild {
+		t.Fatalf("expected child 2-Way override to isolate SFX/Transitions subtree, got %+v", ovRes.State.Folders)
+	}
+	// Restore SFX back to 2-Way cleanly -> SFX/Transitions redundant 2way key is pruned too.
+	if _, err := mgr.SetFolderPin(context.Background(), fd, cfg, "SFX", PinNone, true, nil); err != nil {
+		t.Fatal(err)
+	}
+
 	// Global FreeUpSyncedLocal recycles synced local category files while leaving drafts untouched and auto-pinning!
 	freeRes, err := mgr.FreeUpSyncedLocal(context.Background(), fd, cfg, "", true, nil)
 	if err != nil || freeRes.FreedCount != 4 || len(recycled) != 4 {

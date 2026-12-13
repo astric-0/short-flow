@@ -14,7 +14,6 @@ import {
   Film,
   FolderOpen,
   HardDrive,
-  Pin,
   RefreshCw,
   Search,
   Square,
@@ -24,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { FolderMappingCard } from './FolderMappingCard';
+import { FolderPinPill } from './FolderPinPill';
 import {
   formatBytes,
   OBSConfirmPromptModal,
@@ -963,45 +963,11 @@ export function OBSSyncView({
                             </button>
                           )}
 
-                          {grp.pin === '' ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => handlePinFolderClick(grp, 'drive_only')}
-                                className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85"
-                                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                                title="Mark Drive Only: auto-collapse and optionally recycle synced local copies"
-                              >
-                                <Pin size={10} /> Drive Only
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => handlePinFolderClick(grp, 'local_only')}
-                                className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85"
-                                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                                title="Mark Local Only: auto-collapse, hide uploads, and optionally trash Drive copies"
-                              >
-                                <Pin size={10} /> Local Only
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handlePinFolderClick(grp, '')}
-                              className="flex items-center gap-1 px-2 py-0.5 rounded border font-medium hover:opacity-85"
-                              style={{
-                                borderColor: 'var(--accent)',
-                                background: 'var(--accent-soft)',
-                                color: 'var(--accent)',
-                              }}
-                              title="Restore normal Local ↔ Drive sync notifications and upload controls"
-                            >
-                              <Pin size={10} /> Mark for Syncing
-                            </button>
-                          )}
+                          <FolderPinPill
+                            effectivePin={grp.pin}
+                            disabled={busy}
+                            onChange={(nextPin) => handlePinFolderClick(grp, nextPin)}
+                          />
 
                           {grp.driveUrl && (
                             <button

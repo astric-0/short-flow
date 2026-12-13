@@ -665,6 +665,10 @@ func resolveCascadingPin(normDir string, pins map[string]FolderPin, driveRootID 
 	for i := len(parts); i >= 1; i-- {
 		cand := strings.Join(parts[:i], "/")
 		if p, ok := pins[sync2way.PinKey(driveRootID, cand)]; ok && p != PinNone {
+			if p == PinTwoWay {
+				// Explicit 2-Way override stops ancestor inheritance for this subtree.
+				return PinNone, ""
+			}
 			if cand == normDir {
 				return p, ""
 			}

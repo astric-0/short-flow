@@ -629,7 +629,7 @@ func (m *Manager) SetFolderPin(
 	confirm bool,
 	onState func(ScanState),
 ) (ActionResult, error) {
-	if pin != PinNone && pin != PinDriveOnly && pin != PinLocalOnly {
+	if pin != PinNone && pin != PinTwoWay && pin != PinDriveOnly && pin != PinLocalOnly {
 		return ActionResult{}, fmt.Errorf("invalid folder pin %q", pin)
 	}
 	norm := strings.ToLower(strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), `\`, `/`), "/"))
@@ -667,10 +667,35 @@ func (m *Manager) SetFolderPin(
 		m.ledger.FolderPins = map[string]FolderPin{}
 	}
 	k := sync2way.PinKey(cfg.DriveFolderID, norm)
-	if pin == PinNone {
-		delete(m.ledger.FolderPins, k)
+	if pin == PinNone || pin == PinTwoWay {
+		parentNorm := ""
+		if idx := strings.LastIndex(norm, "/"); idx > 0 {
+			parentNorm = norm[:idx]
+		}
+		ancPin, _ := resolveCascadingPin(parentNorm, m.ledger.FolderPins, cfg.DriveFolderID, map[string]string{})
+		if ancPin != PinNone {
+			m.ledger.FolderPins[k] = PinTwoWay
+		} else {
+			delete(m.ledger.FolderPins, k)
+		}
 	} else {
 		m.ledger.FolderPins[k] = pin
+	}
+	// Clean up any PinTwoWay child overrides whose ancestors no longer pin anything.
+	prefix := strings.TrimSpace(cfg.DriveFolderID) + "::"
+	for pk, pv := range m.ledger.FolderPins {
+		if pv != PinTwoWay || !strings.HasPrefix(pk, prefix) {
+			continue
+		}
+		childNorm := strings.TrimPrefix(pk, prefix)
+		pNorm := ""
+		if idx := strings.LastIndex(childNorm, "/"); idx > 0 {
+			pNorm = childNorm[:idx]
+		}
+		anc, _ := resolveCascadingPin(pNorm, m.ledger.FolderPins, cfg.DriveFolderID, map[string]string{})
+		if anc == PinNone {
+			delete(m.ledger.FolderPins, pk)
+		}
 	}
 	err := m.saveLedgerLocked()
 	m.mu.Unlock()
