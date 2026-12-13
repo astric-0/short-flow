@@ -16,6 +16,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import appIcon from '../assets/appicon.png';
 import type { AgentStatus, NavSection, OAuthStatus, TaskItem, ThemeMode } from '../types';
 
 interface TitleBarProps {
@@ -127,12 +128,11 @@ export function TitleBar({
     >
       {/* Left: Brand & Drive status */}
       <div className="no-drag flex items-center gap-2.5 min-w-0">
-        <div
-          className="w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold text-white shrink-0"
-          style={{ background: 'var(--accent)' }}
-        >
-          SF
-        </div>
+        <img
+          src={appIcon}
+          alt="ShortFlow"
+          className="w-6 h-6 rounded-md shrink-0 select-none"
+        />
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-xs font-semibold tracking-tight">ShortFlow</span>
           <span
