@@ -124,9 +124,7 @@ func (g *GoogleClient) UploadFile(
 	if strings.TrimSpace(parentID) == "" {
 		parentID = "root"
 	}
-	if strings.TrimSpace(mimeType) == "" {
-		mimeType = "application/octet-stream"
-	}
+	mimeType = normalizeMimeType(mimeType)
 	pr := &uploadProgressReader{
 		ctx:        ctx,
 		r:          r,
@@ -140,14 +138,7 @@ func (g *GoogleClient) UploadFile(
 	}
 	call := g.svc.Files.Create(meta).
 		Media(pr, googleapi.ChunkSize(2*1024*1024), googleapi.ContentType(mimeType)).
-		ProgressUpdater(func(current, total int64) {
-			if onProgress != nil {
-				if total <= 0 {
-					total = sizeBytes
-				}
-				onProgress(current, total)
-			}
-		}).
+		ProgressUpdater(makeProgressUpdater(sizeBytes, onProgress)).
 		Fields(defaultFileFields).
 		SupportsAllDrives(true).
 		Context(ctx)
@@ -227,12 +218,14 @@ func (g *GoogleClient) MoveFile(ctx context.Context, fileID, fromParentID, toPar
 		meta.Name = newName
 	}
 	call := g.svc.Files.Update(fileID, meta).
-		AddParents(toParentID).
 		Fields(defaultFileFields).
 		SupportsAllDrives(true).
 		Context(ctx)
-	if fromParentID != "" {
-		call = call.RemoveParents(fromParentID)
+	if toParentID != "" && toParentID != fromParentID {
+		call = call.AddParents(toParentID)
+		if fromParentID != "" {
+			call = call.RemoveParents(fromParentID)
+		}
 	}
 	updated, err := call.Do()
 	if err != nil {
@@ -256,6 +249,72 @@ func (g *GoogleClient) CopyFile(ctx context.Context, fileID, toParentID, newName
 		return Item{}, fmt.Errorf("copy Drive file %s: %w", fileID, err)
 	}
 	return toItem(copied), nil
+}
+
+// ReplaceFile overwrites the binary content of an existing Drive file while preserving its ID.
+func (g *GoogleClient) ReplaceFile(
+	ctx context.Context,
+	fileID, mimeType string,
+	r io.Reader,
+	sizeBytes int64,
+	onProgress func(uploaded, total int64),
+) (Item, error) {
+	mimeType = normalizeMimeType(mimeType)
+	pr := &uploadProgressReader{
+		ctx:        ctx,
+		r:          r,
+		total:      sizeBytes,
+		onProgress: onProgress,
+	}
+	updated, err := g.svc.Files.Update(fileID, &gdrive.File{
+		MimeType: mimeType,
+	}).
+		Media(pr, googleapi.ChunkSize(2*1024*1024), googleapi.ContentType(mimeType)).
+		ProgressUpdater(makeProgressUpdater(sizeBytes, onProgress)).
+		Fields(defaultFileFields).
+		SupportsAllDrives(true).
+		Context(ctx).
+		Do()
+	if err != nil {
+		return Item{}, fmt.Errorf("replace Drive file %s: %w", fileID, err)
+	}
+	if onProgress != nil && sizeBytes > 0 {
+		onProgress(sizeBytes, sizeBytes)
+	}
+	return toItem(updated), nil
+}
+
+// TrashFile moves fileID into Google Drive's recoverable Trash.
+func (g *GoogleClient) TrashFile(ctx context.Context, fileID string) error {
+	_, err := g.svc.Files.Update(fileID, &gdrive.File{
+		Trashed: true,
+	}).
+		SupportsAllDrives(true).
+		Context(ctx).
+		Do()
+	if err != nil {
+		return fmt.Errorf("trash Drive file %s: %w", fileID, err)
+	}
+	return nil
+}
+
+func normalizeMimeType(mimeType string) string {
+	if strings.TrimSpace(mimeType) == "" {
+		return "application/octet-stream"
+	}
+	return mimeType
+}
+
+func makeProgressUpdater(sizeBytes int64, onProgress func(uploaded, total int64)) func(current, total int64) {
+	return func(current, total int64) {
+		if onProgress == nil {
+			return
+		}
+		if total <= 0 {
+			total = sizeBytes
+		}
+		onProgress(current, total)
+	}
 }
 
 func (g *GoogleClient) listQuery(ctx context.Context, q string) ([]Item, error) {

@@ -214,14 +214,44 @@ export namespace main {
 
 export namespace obs {
 	
+	export class ConflictItem {
+	    key: string;
+	    sessionDate: string;
+	    fileName: string;
+	    localSizeBytes: number;
+	    driveSizeBytes: number;
+	    driveFileId: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConflictItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.sessionDate = source["sessionDate"];
+	        this.fileName = source["fileName"];
+	        this.localSizeBytes = source["localSizeBytes"];
+	        this.driveSizeBytes = source["driveSizeBytes"];
+	        this.driveFileId = source["driveFileId"];
+	        this.reason = source["reason"];
+	    }
+	}
 	export class ClipItem {
 	    key: string;
 	    sessionDate: string;
 	    fileName: string;
 	    kind: string;
-	    sourcePath: string;
-	    organizedPath: string;
+	    sourcePath?: string;
+	    rootPath?: string;
+	    organizedPath?: string;
 	    atRoot: boolean;
+	    localExists: boolean;
+	    driveExists: boolean;
+	    isActiveWriter: boolean;
+	    localSizeBytes: number;
+	    driveSizeBytes: number;
 	    sizeBytes: number;
 	    modifiedAt: string;
 	    modifiedUnix: number;
@@ -231,6 +261,10 @@ export namespace obs {
 	    driveUrl?: string;
 	    syncedAt?: string;
 	    noteError?: string;
+	    canUpload: boolean;
+	    canDownload: boolean;
+	    canRename: boolean;
+	    canTrash: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ClipItem(source);
@@ -243,8 +277,14 @@ export namespace obs {
 	        this.fileName = source["fileName"];
 	        this.kind = source["kind"];
 	        this.sourcePath = source["sourcePath"];
+	        this.rootPath = source["rootPath"];
 	        this.organizedPath = source["organizedPath"];
 	        this.atRoot = source["atRoot"];
+	        this.localExists = source["localExists"];
+	        this.driveExists = source["driveExists"];
+	        this.isActiveWriter = source["isActiveWriter"];
+	        this.localSizeBytes = source["localSizeBytes"];
+	        this.driveSizeBytes = source["driveSizeBytes"];
 	        this.sizeBytes = source["sizeBytes"];
 	        this.modifiedAt = source["modifiedAt"];
 	        this.modifiedUnix = source["modifiedUnix"];
@@ -254,16 +294,27 @@ export namespace obs {
 	        this.driveUrl = source["driveUrl"];
 	        this.syncedAt = source["syncedAt"];
 	        this.noteError = source["noteError"];
+	        this.canUpload = source["canUpload"];
+	        this.canDownload = source["canDownload"];
+	        this.canRename = source["canRename"];
+	        this.canTrash = source["canTrash"];
 	    }
 	}
 	export class SessionGroup {
 	    sessionDate: string;
 	    driveFolderId?: string;
 	    driveUrl?: string;
-	    pendingCount: number;
-	    updatedCount: number;
+	    pin: string;
+	    folderStatus: string;
+	    autoExpanded: boolean;
+	    outOfSyncCount: number;
+	    localOnlyCount: number;
+	    driveOnlyCount: number;
+	    modifiedCount: number;
+	    conflictCount: number;
+	    activeCount: number;
 	    syncedCount: number;
-	    lockedCount: number;
+	    openRootCount: number;
 	    items: ClipItem[];
 	
 	    static createFrom(source: any = {}) {
@@ -275,10 +326,17 @@ export namespace obs {
 	        this.sessionDate = source["sessionDate"];
 	        this.driveFolderId = source["driveFolderId"];
 	        this.driveUrl = source["driveUrl"];
-	        this.pendingCount = source["pendingCount"];
-	        this.updatedCount = source["updatedCount"];
+	        this.pin = source["pin"];
+	        this.folderStatus = source["folderStatus"];
+	        this.autoExpanded = source["autoExpanded"];
+	        this.outOfSyncCount = source["outOfSyncCount"];
+	        this.localOnlyCount = source["localOnlyCount"];
+	        this.driveOnlyCount = source["driveOnlyCount"];
+	        this.modifiedCount = source["modifiedCount"];
+	        this.conflictCount = source["conflictCount"];
+	        this.activeCount = source["activeCount"];
 	        this.syncedCount = source["syncedCount"];
-	        this.lockedCount = source["lockedCount"];
+	        this.openRootCount = source["openRootCount"];
 	        this.items = this.convertValues(source["items"], ClipItem);
 	    }
 	
@@ -305,12 +363,17 @@ export namespace obs {
 	    driveFolderId: string;
 	    driveFolderName: string;
 	    organizeLocal: boolean;
+	    driveScanned: boolean;
 	    currentSessionDate: string;
 	    lastSyncedAt?: string;
-	    pendingCount: number;
-	    updatedCount: number;
+	    openRootCount: number;
+	    outOfSyncCount: number;
+	    localOnlyCount: number;
+	    driveOnlyCount: number;
+	    modifiedCount: number;
+	    conflictCount: number;
+	    activeCount: number;
 	    syncedCount: number;
-	    lockedCount: number;
 	    scanError?: string;
 	    sessions: SessionGroup[];
 	
@@ -324,12 +387,17 @@ export namespace obs {
 	        this.driveFolderId = source["driveFolderId"];
 	        this.driveFolderName = source["driveFolderName"];
 	        this.organizeLocal = source["organizeLocal"];
+	        this.driveScanned = source["driveScanned"];
 	        this.currentSessionDate = source["currentSessionDate"];
 	        this.lastSyncedAt = source["lastSyncedAt"];
-	        this.pendingCount = source["pendingCount"];
-	        this.updatedCount = source["updatedCount"];
+	        this.openRootCount = source["openRootCount"];
+	        this.outOfSyncCount = source["outOfSyncCount"];
+	        this.localOnlyCount = source["localOnlyCount"];
+	        this.driveOnlyCount = source["driveOnlyCount"];
+	        this.modifiedCount = source["modifiedCount"];
+	        this.conflictCount = source["conflictCount"];
+	        this.activeCount = source["activeCount"];
 	        this.syncedCount = source["syncedCount"];
-	        this.lockedCount = source["lockedCount"];
 	        this.scanError = source["scanError"];
 	        this.sessions = this.convertValues(source["sessions"], SessionGroup);
 	    }
@@ -352,6 +420,67 @@ export namespace obs {
 		    return a;
 		}
 	}
+	export class ActionResult {
+	    state: ScanState;
+	    needsConfirm?: boolean;
+	    confirmReason?: string;
+	    message?: string;
+	    conflicts?: ConflictItem[];
+	    warnings?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ActionResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = this.convertValues(source["state"], ScanState);
+	        this.needsConfirm = source["needsConfirm"];
+	        this.confirmReason = source["confirmReason"];
+	        this.message = source["message"];
+	        this.conflicts = this.convertValues(source["conflicts"], ConflictItem);
+	        this.warnings = source["warnings"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	export class MigrationInfo {
+	    oldDriveFolderId: string;
+	    entryCount: number;
+	    pinCount: number;
+	    hasData: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.oldDriveFolderId = source["oldDriveFolderId"];
+	        this.entryCount = source["entryCount"];
+	        this.pinCount = source["pinCount"];
+	        this.hasData = source["hasData"];
+	    }
+	}
+	
 
 }
 

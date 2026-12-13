@@ -26,9 +26,15 @@ export function CreateDriveFolder(arg1:string,arg2:string):Promise<drive.Item>;
 
 export function DetectExternalMeta(arg1:string):Promise<pipeline.Snapshot>;
 
+export function DownloadOBSFolder(arg1:string,arg2:boolean):Promise<obs.ActionResult>;
+
+export function DownloadOBSItem(arg1:string,arg2:boolean):Promise<obs.ActionResult>;
+
 export function EnsureVideoPlayable(arg1:string,arg2:string,arg3:number):Promise<pipeline.PlaybackResult>;
 
 export function GetBootstrapState():Promise<main.BootstrapState>;
+
+export function GetOBSMigrationInfo(arg1:string):Promise<obs.MigrationInfo>;
 
 export function GetOBSScanState():Promise<obs.ScanState>;
 
@@ -74,9 +80,11 @@ export function ReadBrandBrain():Promise<main.BrandBrainState>;
 
 export function ReadChannelProfile():Promise<string>;
 
-export function ReadOBSNotePreview(arg1:string):Promise<string>;
+export function ReadOBSNotePreview(arg1:string,arg2:string):Promise<string>;
 
 export function ReloadAgents():Promise<Array<store.AgentStatus>>;
+
+export function RenameOBSItem(arg1:string,arg2:string):Promise<obs.ActionResult>;
 
 export function RenameShort(arg1:string,arg2:string,arg3:string,arg4:string):Promise<pipeline.Snapshot>;
 
@@ -94,7 +102,7 @@ export function SaveBrandProfile(arg1:store.BrandProfile,arg2:string):Promise<ma
 
 export function SaveChannelProfile(arg1:string):Promise<void>;
 
-export function SaveOBSConfig(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<obs.ScanState>;
+export function SaveOBSConfig(arg1:string,arg2:string,arg3:string,arg4:boolean,arg5:boolean):Promise<obs.ScanState>;
 
 export function SaveSettings(arg1:store.Settings):Promise<store.Settings>;
 
@@ -104,7 +112,11 @@ export function SaveShortMetadata(arg1:string,arg2:ai.MetaData,arg3:boolean,arg4
 
 export function SaveStylePresets(arg1:Array<store.StylePreset>):Promise<main.BrandBrainState>;
 
+export function ScanOBSWithDrive():Promise<obs.ScanState>;
+
 export function SelectDriveRoot(arg1:string,arg2:string):Promise<main.BootstrapState>;
+
+export function SetOBSFolderPin(arg1:string,arg2:obs.FolderPin,arg3:boolean):Promise<obs.ActionResult>;
 
 export function SetSidebarCollapsed(arg1:boolean):Promise<store.Settings>;
 
@@ -116,14 +128,20 @@ export function SplitVideoToNewShort(arg1:string,arg2:number,arg3:string):Promis
 
 export function SyncDrive():Promise<pipeline.Snapshot>;
 
-export function SyncOBSClips():Promise<obs.ScanState>;
+export function SyncOBSClips(arg1:Record<string, obs.ConflictResolution>):Promise<obs.ActionResult>;
 
 export function ToggleMaximizeWindow():Promise<void>;
+
+export function TrashOBSItem(arg1:string,arg2:obs.TrashTarget):Promise<obs.ActionResult>;
 
 export function UploadFilesToDrive(arg1:string,arg2:string,arg3:Array<string>,arg4:boolean):Promise<Array<drive.Item>>;
 
 export function UploadNewShortDraft(arg1:string,arg2:string,arg3:string):Promise<pipeline.Snapshot>;
 
 export function UploadNextDraftVersion(arg1:string,arg2:string):Promise<pipeline.Snapshot>;
+
+export function UploadOBSFolder(arg1:string,arg2:obs.ConflictResolution):Promise<obs.ActionResult>;
+
+export function UploadOBSItem(arg1:string,arg2:obs.ConflictResolution):Promise<obs.ActionResult>;
 
 export function WrapLooseDraft(arg1:string,arg2:string,arg3:string):Promise<pipeline.Snapshot>;

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type fakeDriveNode struct {
@@ -165,7 +166,9 @@ func (f *fakeAppDrive) MoveFile(ctx context.Context, fileID, fromParentID, toPar
 	if newName != "" {
 		n.item.Name = newName
 	}
-	n.item.Parents = []string{toParentID}
+	if toParentID != "" && toParentID != fromParentID {
+		n.item.Parents = []string{toParentID}
+	}
 	return n.item, nil
 }
 
@@ -177,6 +180,38 @@ func (f *fakeAppDrive) CopyFile(ctx context.Context, fileID, toParentID, newName
 		return drive.Item{}, fmt.Errorf("missing %s", fileID)
 	}
 	return f.addFile(toParentID, newName, src.data), nil
+}
+
+func (f *fakeAppDrive) ReplaceFile(ctx context.Context, fileID, mimeType string, r io.Reader, sizeBytes int64, onProgress func(uploaded, total int64)) (drive.Item, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return drive.Item{}, err
+	}
+	if onProgress != nil {
+		onProgress(int64(len(data)), int64(len(data)))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.nodes[fileID]
+	if !ok {
+		return drive.Item{}, fmt.Errorf("missing %s", fileID)
+	}
+	n.data = append([]byte(nil), data...)
+	n.item.SizeBytes = int64(len(data))
+	if mimeType != "" {
+		n.item.MimeType = mimeType
+	}
+	return n.item, nil
+}
+
+func (f *fakeAppDrive) TrashFile(ctx context.Context, fileID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.nodes[fileID]; !ok {
+		return fmt.Errorf("missing %s", fileID)
+	}
+	delete(f.nodes, fileID)
+	return nil
 }
 
 type fakeAgentRunner struct{}
@@ -363,28 +398,60 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 		t.Fatalf("UploadFilesToDrive failed: %v (%+v)", err, uploaded)
 	}
 
-	// Verify OBS Replay Buffer local-to-Drive mapping, date arrangement, sync, and note preview.
+	// Verify OBS Replay Buffer local-to-Drive mapping, live diff scan, rename, Drive trash, download, and note preview.
 	obsLocal := t.TempDir()
 	obsClip := filepath.Join(obsLocal, "replay-clip.mkv")
 	obsNotes := filepath.Join(obsLocal, "session-markers.txt")
+	pastMod := time.Now().Add(-2 * time.Minute)
 	if err := os.WriteFile(obsClip, []byte("OBS_REPLAY_BYTES"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(obsNotes, []byte("[00:10] Intro hook\n[01:20] Payoff"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	_ = os.Chtimes(obsClip, pastMod, pastMod)
+	_ = os.Chtimes(obsNotes, pastMod, pastMod)
 	obsFolder, _ := fd.EnsureFolder(context.Background(), "root", "OBS Sync Dest")
-	obsScan, err := app.SaveOBSConfig(obsLocal, obsFolder.ID, obsFolder.Name, true)
-	if err != nil || obsScan.PendingCount != 2 {
+	obsScan, err := app.SaveOBSConfig(obsLocal, obsFolder.ID, obsFolder.Name, true, false)
+	if err != nil || obsScan.LocalOnlyCount != 2 || obsScan.OpenRootCount != 2 {
 		t.Fatalf("SaveOBSConfig/Scan failed: %v (%+v)", err, obsScan)
 	}
-	obsSynced, err := app.SyncOBSClips()
-	if err != nil || obsSynced.SyncedCount != 2 || obsSynced.PendingCount != 0 {
-		t.Fatalf("SyncOBSClips failed: %v (%+v)", err, obsSynced)
+	syncRes, err := app.SyncOBSClips(nil)
+	if err != nil || syncRes.State.SyncedCount != 2 || syncRes.State.LocalOnlyCount != 0 {
+		t.Fatalf("SyncOBSClips failed: %v (%+v)", err, syncRes)
 	}
-	noteText, err := app.ReadOBSNotePreview(obsNotes)
+	noteText, err := app.ReadOBSNotePreview(obsNotes, "")
 	if err != nil || !strings.Contains(noteText, "Payoff") {
 		t.Fatalf("ReadOBSNotePreview failed: %v (%q)", err, noteText)
+	}
+	renKey := syncRes.State.CurrentSessionDate + "/replay-clip.mkv"
+	renOut, err := app.RenameOBSItem(renKey, "Winning Clip")
+	if err != nil || len(renOut.State.Sessions) == 0 {
+		t.Fatalf("RenameOBSItem failed: %v (%+v)", err, renOut)
+	}
+	// Put a Drive-only file in session date folder & verify live DownloadOBSItem + Remote Note Preview.
+	todayFolder, _ := fd.EnsureFolder(context.Background(), obsFolder.ID, syncRes.State.CurrentSessionDate)
+	remoteTxt := fd.addFile(todayFolder.ID, "remote-log.txt", []byte("[02:00] Drive Only Marker"))
+	remotePreview, err := app.ReadOBSNotePreview("", remoteTxt.ID)
+	if err != nil || !strings.Contains(remotePreview, "Drive Only Marker") {
+		t.Fatalf("ReadOBSNotePreview (remote) failed: %v (%q)", err, remotePreview)
+	}
+	dlRes, err := app.DownloadOBSItem(syncRes.State.CurrentSessionDate+"/remote-log.txt", false)
+	if err != nil || dlRes.NeedsConfirm {
+		t.Fatalf("DownloadOBSItem failed: %v (%+v)", err, dlRes)
+	}
+	if _, err := app.TrashOBSItem(syncRes.State.CurrentSessionDate+"/Winning Clip.mkv", "drive"); err != nil {
+		t.Fatalf("TrashOBSItem (drive) failed: %v", err)
+	}
+	afterTrash := app.ScanOBSWithDrive()
+	if afterTrash.LocalOnlyCount != 1 {
+		t.Fatalf("expected 1 local_only after Drive trash, got %+v", afterTrash)
+	}
+	if _, err := app.SetOBSFolderPin(syncRes.State.CurrentSessionDate, "local_only", true); err != nil {
+		t.Fatalf("SetOBSFolderPin failed: %v", err)
+	}
+	if mig := app.GetOBSMigrationInfo(obsFolder.ID); !mig.HasData {
+		t.Fatalf("expected migration info to report pins/entries: %+v", mig)
 	}
 
 	// Verify task emissions still work cleanly.

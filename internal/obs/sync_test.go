@@ -9,6 +9,7 @@ import (
 	"short-flow/internal/drive"
 	"short-flow/internal/tasks"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ type fakeOBSDrive struct {
 	seq         int
 	uploadCount int
 	upsertCount int
+	moveErr     error
 	nodes       map[string]struct {
 		item drive.Item
 		data []byte
@@ -159,11 +161,79 @@ func (f *fakeOBSDrive) UpsertTextFile(ctx context.Context, parentID, name, mimeT
 }
 
 func (f *fakeOBSDrive) MoveFile(ctx context.Context, fileID, fromParentID, toParentID, newName string) (drive.Item, error) {
-	return drive.Item{}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.moveErr != nil {
+		return drive.Item{}, f.moveErr
+	}
+	n, ok := f.nodes[fileID]
+	if !ok {
+		return drive.Item{}, fmt.Errorf("missing %s", fileID)
+	}
+	if newName != "" {
+		n.item.Name = newName
+	}
+	if toParentID != "" && toParentID != fromParentID {
+		n.item.Parents = []string{toParentID}
+	}
+	f.nodes[fileID] = n
+	return n.item, nil
 }
 
 func (f *fakeOBSDrive) CopyFile(ctx context.Context, fileID, toParentID, newName string) (drive.Item, error) {
-	return drive.Item{}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	src, ok := f.nodes[fileID]
+	if !ok {
+		return drive.Item{}, fmt.Errorf("missing %s", fileID)
+	}
+	id := f.nextID()
+	it := drive.Item{
+		ID:        id,
+		Name:      newName,
+		MimeType:  src.item.MimeType,
+		SizeBytes: src.item.SizeBytes,
+		Parents:   []string{toParentID},
+	}
+	f.nodes[id] = struct {
+		item drive.Item
+		data []byte
+	}{item: it, data: append([]byte(nil), src.data...)}
+	return it, nil
+}
+
+func (f *fakeOBSDrive) ReplaceFile(ctx context.Context, fileID, mimeType string, r io.Reader, sizeBytes int64, onProgress func(uploaded, total int64)) (drive.Item, error) {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return drive.Item{}, err
+	}
+	if onProgress != nil {
+		onProgress(int64(len(raw)), int64(len(raw)))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.nodes[fileID]
+	if !ok {
+		return drive.Item{}, fmt.Errorf("missing %s", fileID)
+	}
+	f.uploadCount++
+	n.data = raw
+	n.item.SizeBytes = int64(len(raw))
+	if mimeType != "" {
+		n.item.MimeType = mimeType
+	}
+	f.nodes[fileID] = n
+	return n.item, nil
+}
+
+func (f *fakeOBSDrive) TrashFile(ctx context.Context, fileID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.nodes[fileID]; !ok {
+		return fmt.Errorf("missing %s", fileID)
+	}
+	delete(f.nodes, fileID)
+	return nil
 }
 
 func TestSessionDate4AMRolloverAndManualSyncWorkflow(t *testing.T) {
@@ -180,6 +250,8 @@ func TestSessionDate4AMRolloverAndManualSyncWorkflow(t *testing.T) {
 
 	baseDir := t.TempDir()
 	obsDir := t.TempDir()
+	trashDir := t.TempDir()
+	var recycled []string
 	tracker := tasks.NewTracker(nil)
 	mgr, err := NewManager(baseDir, tracker, nil)
 	if err != nil {
@@ -187,6 +259,10 @@ func TestSessionDate4AMRolloverAndManualSyncWorkflow(t *testing.T) {
 	}
 	mgr.loc = loc
 	mgr.now = func() time.Time { return morning }
+	mgr.trashLocal = func(path string) error {
+		recycled = append(recycled, path)
+		return os.Rename(path, filepath.Join(trashDir, fmt.Sprintf("%d_%s", len(recycled), filepath.Base(path))))
+	}
 
 	// Seed clips + txt from prior ended session (2026-12-12 via 01:45 AM) and today's active session (2026-12-13).
 	writeClip := func(name string, content []byte, mod time.Time) {
@@ -215,10 +291,13 @@ func TestSessionDate4AMRolloverAndManualSyncWorkflow(t *testing.T) {
 		OrganizeLocal:   true,
 	}
 
-	// Scan detects 4 pending items across 2 session dates.
-	scan := mgr.Scan(cfg)
-	if scan.PendingCount != 4 || len(scan.Sessions) != 2 {
-		t.Fatalf("expected 4 pending across 2 sessions, got pending=%d sessions=%d", scan.PendingCount, len(scan.Sessions))
+	// Scan detects 4 local_only items across 2 session dates, both auto-expanded as Out of Sync.
+	scan := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	if scan.LocalOnlyCount != 4 || scan.OpenRootCount != 4 || len(scan.Sessions) != 2 {
+		t.Fatalf("expected 4 local_only & open_root across 2 sessions, got %+v", scan)
+	}
+	if !scan.Sessions[0].AutoExpanded || scan.Sessions[0].FolderStatus != FolderOutOfSync {
+		t.Fatalf("expected out-of-sync session auto-expanded, got %+v", scan.Sessions[0])
 	}
 
 	// Manual sync moves videos + ended-day txt into date subfolders, COPIES today's active txt (keeps root intact for OBS!), and uploads.
@@ -226,8 +305,11 @@ func TestSessionDate4AMRolloverAndManualSyncWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync failed: %v", err)
 	}
-	if synced.SyncedCount != 4 || synced.PendingCount != 0 {
-		t.Fatalf("expected all 4 synced, got %+v", synced)
+	if synced.SyncedCount != 4 || synced.LocalOnlyCount != 0 || synced.OpenRootCount != 0 {
+		t.Fatalf("expected all 4 synced & 0 open root, got %+v", synced)
+	}
+	if synced.Sessions[0].AutoExpanded {
+		t.Fatalf("expected synced folder to auto-collapse, got %+v", synced.Sessions[0])
 	}
 	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-12", "old-clip.mkv")); err != nil {
 		t.Fatalf("expected old-clip.mkv moved to 2026-12-12/: %v", err)
@@ -246,7 +328,7 @@ func TestSessionDate4AMRolloverAndManualSyncWorkflow(t *testing.T) {
 		t.Fatalf("expected today-stream.txt copied to 2026-12-13/: %v", err)
 	}
 
-	// Second scan & sync with no file changes -> 0 uploads (no duplicates even if Drive folder was moved by editor!).
+	// Second scan & sync with no file changes -> 0 uploads.
 	prevUploads, prevUpserts := fd.uploadCount, fd.upsertCount
 	if _, err := mgr.Sync(context.Background(), fd, cfg, nil); err != nil {
 		t.Fatal(err)
@@ -255,14 +337,332 @@ func TestSessionDate4AMRolloverAndManualSyncWorkflow(t *testing.T) {
 		t.Fatalf("expected 0 redundant uploads on re-sync, got uploads=%d->%d upserts=%d->%d", prevUploads, fd.uploadCount, prevUpserts, fd.upsertCount)
 	}
 
-	// Simulate OBS appending new markers to today-stream.txt -> Scan flags 1 Updated, Sync upserts cleanly in place!
+	// Simulate OBS appending new markers to today-stream.txt -> ScanWithDrive flags 1 Modified, Sync upserts cleanly in place!
 	writeClip("today-stream.txt", []byte("[00:05] clutch play\n[01:40] epic win\n"), morning.Add(3*time.Minute))
-	scanUpdated := mgr.Scan(cfg)
-	if scanUpdated.UpdatedCount != 1 || scanUpdated.SyncedCount != 3 {
-		t.Fatalf("expected 1 Updated and 3 Synced after txt append, got %+v", scanUpdated)
+	scanUpdated := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	if scanUpdated.ModifiedCount != 1 || scanUpdated.SyncedCount != 3 || scanUpdated.OpenRootCount != 1 {
+		t.Fatalf("expected 1 Modified, 3 Synced, 1 OpenRoot after txt append, got %+v", scanUpdated)
 	}
+	// Advance clock by 6s so txt modtime is past active window, then sync.
+	mgr.now = func() time.Time { return morning.Add(3*time.Minute + 6*time.Second) }
 	synced2, err := mgr.Sync(context.Background(), fd, cfg, nil)
 	if err != nil || synced2.SyncedCount != 4 || fd.upsertCount != prevUpserts+1 || fd.uploadCount != prevUploads {
 		t.Fatalf("expected in-place txt upsert without re-uploading videos: %+v uploads=%d upserts=%d err=%v", synced2, fd.uploadCount, fd.upsertCount, err)
 	}
+	if len(recycled) != 0 {
+		t.Fatalf("unexpected local recycle during standard sync: %v", recycled)
+	}
+}
+
+func newTestOBSManager(t *testing.T, now time.Time) (*Manager, string, string, *[]string) {
+	t.Helper()
+	baseDir := t.TempDir()
+	obsDir := t.TempDir()
+	trashDir := t.TempDir()
+	recycled := []string{}
+	mgr, err := NewManager(baseDir, tasks.NewTracker(nil), nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	mgr.loc = time.FixedZone("IST", 5*3600+1800)
+	mgr.now = func() time.Time { return now }
+	mgr.trashLocal = func(path string) error {
+		recycled = append(recycled, path)
+		return os.Rename(path, filepath.Join(trashDir, fmt.Sprintf("%d_%s", len(recycled), filepath.Base(path))))
+	}
+	return mgr, obsDir, trashDir, &recycled
+}
+
+func TestOBSActiveWriterLockProtection(t *testing.T) {
+	now := time.Date(2026, 12, 13, 15, 0, 0, 0, time.FixedZone("IST", 5*3600+1800))
+	mgr, obsDir, _, _ := newTestOBSManager(t, now)
+	fd := newFakeOBSDrive()
+	dest, _ := fd.EnsureFolder(context.Background(), "root", "OBS-Dest")
+	cfg := Config{LocalDir: obsDir, DriveFolderID: dest.ID, DriveFolderName: "OBS-Dest", OrganizeLocal: true}
+
+	// Case 1: Recent modtime (< 5s).
+	recentClip := filepath.Join(obsDir, "recording-live.mkv")
+	if err := os.WriteFile(recentClip, []byte("LIVE_STREAM"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(recentClip, now.Add(-2*time.Second), now.Add(-2*time.Second))
+
+	// Case 2: Older modtime, but open OS write handle held!
+	handleClip := filepath.Join(obsDir, "obs-open-handle.mkv")
+	fh, err := os.OpenFile(handleClip, os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fh.Write([]byte("OPEN_HANDLE_BYTES"))
+	_ = fh.Sync()
+	_ = os.Chtimes(handleClip, now.Add(-2*time.Minute), now.Add(-2*time.Minute))
+
+	scan := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	if scan.ActiveCount != 2 || scan.OpenRootCount != 0 {
+		t.Fatalf("expected both active clips flagged and excluded from OpenRootCount, got %+v", scan)
+	}
+	for _, it := range scan.Sessions[0].Items {
+		if it.CanUpload || it.CanRename || it.CanTrash || it.Status != StatusActive {
+			t.Fatalf("expected active item capabilities disabled: %+v", it)
+		}
+	}
+
+	// Attempting SyncOpenClips skips active files cleanly without moving or uploading.
+	syncRes, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil)
+	if err != nil || len(syncRes.Warnings) < 2 || fd.uploadCount != 0 {
+		t.Fatalf("expected warnings & 0 uploads for active clips, got res=%+v err=%v uploads=%d", syncRes, err, fd.uploadCount)
+	}
+	if _, err := mgr.RenameItem(context.Background(), fd, cfg, "2026-12-13/obs-open-handle.mkv", "renamed.mkv", nil); err == nil {
+		t.Fatal("expected RenameItem to refuse active OBS file")
+	}
+	if _, err := mgr.TrashItem(context.Background(), fd, cfg, "2026-12-13/recording-live.mkv", TrashLocal, nil); err == nil {
+		t.Fatal("expected TrashItem to refuse active OBS file")
+	}
+
+	// Close handle and settle mtime -> now uploads cleanly!
+	_ = fh.Close()
+	_ = os.Chtimes(recentClip, now.Add(-10*time.Second), now.Add(-10*time.Second))
+	syncDone, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil)
+	if err != nil || syncDone.State.SyncedCount != 2 || fd.uploadCount != 2 {
+		t.Fatalf("expected settled clips to upload cleanly, got state=%+v err=%v uploads=%d", syncDone.State, err, fd.uploadCount)
+	}
+}
+
+func TestOBSDriveCollisionDownloadRenameTrashPinsAndMigration(t *testing.T) {
+	now := time.Date(2026, 12, 13, 16, 0, 0, 0, time.FixedZone("IST", 5*3600+1800))
+	mgr, obsDir, _, recycled := newTestOBSManager(t, now)
+	fd := newFakeOBSDrive()
+	dest, _ := fd.EnsureFolder(context.Background(), "root", "OBS-Root")
+	cfg := Config{LocalDir: obsDir, DriveFolderID: dest.ID, DriveFolderName: "OBS-Root", OrganizeLocal: true}
+
+	// Seed Drive folders:
+	// - "NotADateFolder" + loose root file (should be ignored!)
+	// - "2026-12-10" empty folder (should be hidden!)
+	// - "2026-12-11" synced clip + Drive-only clip + Drive collision clip
+	_, _ = fd.EnsureFolder(context.Background(), dest.ID, "NotADateFolder")
+	_, _ = fd.EnsureFolder(context.Background(), dest.ID, "2026-12-10")
+	_, _ = fd.UploadFile(context.Background(), dest.ID, "stray-at-root.mkv", "video/x-matroska", bytesReader("STRAY"), 5, nil)
+	d11, _ := fd.EnsureFolder(context.Background(), dest.ID, "2026-12-11")
+	_, _ = fd.UploadFile(context.Background(), d11.ID, "synced.mkv", "video/x-matroska", bytesReader("SAME_10B!!"), 10, nil)
+	_, _ = fd.UploadFile(context.Background(), d11.ID, "remote-only.mkv", "video/x-matroska", bytesReader("REMOTE_ONLY_BYTES"), 17, nil)
+	_, _ = fd.UploadFile(context.Background(), d11.ID, "clash.mkv", "video/x-matroska", bytesReader("OLD_REMOTE"), 10, nil)
+
+	// Matching local organized 2026-12-11 synced.mkv + newer local root clash.mkv
+	oldDay := time.Date(2026, 12, 11, 14, 0, 0, 0, mgr.loc)
+	if err := os.MkdirAll(filepath.Join(obsDir, "2026-12-11"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(obsDir, "2026-12-11", "synced.mkv"), []byte("SAME_10B!!"), 0o644)
+	_ = os.Chtimes(filepath.Join(obsDir, "2026-12-11", "synced.mkv"), oldDay, oldDay)
+	_ = os.WriteFile(filepath.Join(obsDir, "clash.mkv"), []byte("NEW_LOCAL_LONGER"), 0o644)
+	_ = os.Chtimes(filepath.Join(obsDir, "clash.mkv"), oldDay, oldDay)
+
+	scan := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	if len(scan.Sessions) != 1 || scan.Sessions[0].SessionDate != "2026-12-11" {
+		t.Fatalf("expected only non-empty valid date session 2026-12-11, got %+v", scan.Sessions)
+	}
+	if scan.SyncedCount != 1 || scan.DriveOnlyCount != 1 || scan.ConflictCount != 1 {
+		t.Fatalf("unexpected merged counts: %+v", scan)
+	}
+
+	// 1. SyncOpenClips pauses/flags Drive size conflict cleanly without overwriting Drive!
+	res, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil)
+	if err != nil || !res.NeedsConfirm || res.ConfirmReason != "drive_collision" || len(res.Conflicts) != 1 {
+		t.Fatalf("expected drive_collision prompt, got %+v err=%v", res, err)
+	}
+
+	// Resolve with Keep Both -> creates clash_2.mkv on BOTH local & Drive!
+	res2, err := mgr.SyncOpenClips(context.Background(), fd, cfg, map[string]ConflictResolution{
+		"2026-12-11/clash.mkv": ConflictKeepBoth,
+	}, nil)
+	if err != nil || res2.NeedsConfirm {
+		t.Fatalf("ConflictKeepBoth failed: %+v err=%v", res2, err)
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-11", "clash_2.mkv")); err != nil {
+		t.Fatalf("expected clash_2.mkv locally: %v", err)
+	}
+
+	// 2. Test ConflictReplace too: put a modified clash.mkv locally and replace Drive ID in place!
+	_ = os.WriteFile(filepath.Join(obsDir, "2026-12-11", "clash.mkv"), []byte("LOCAL_REPLACE_20B!!!"), 0o644)
+	_ = os.Chtimes(filepath.Join(obsDir, "2026-12-11", "clash.mkv"), oldDay, oldDay)
+	upAsk, err := mgr.UploadItem(context.Background(), fd, cfg, "2026-12-11/clash.mkv", ConflictAsk, nil)
+	if err != nil || !upAsk.NeedsConfirm {
+		t.Fatalf("expected collision prompt on UploadItem, got %+v err=%v", upAsk, err)
+	}
+	upRep, err := mgr.UploadItem(context.Background(), fd, cfg, "2026-12-11/clash.mkv", ConflictReplace, nil)
+	if err != nil || upRep.NeedsConfirm || upRep.State.ConflictCount != 0 {
+		t.Fatalf("expected ConflictReplace to resolve clash cleanly, got %+v err=%v", upRep, err)
+	}
+
+	// 3. Download remote-only.mkv locally!
+	dlRes, err := mgr.DownloadItem(context.Background(), fd, cfg, "2026-12-11/remote-only.mkv", false, nil)
+	if err != nil || dlRes.NeedsConfirm {
+		t.Fatalf("DownloadItem failed: %+v err=%v", dlRes, err)
+	}
+	gotDL, err := os.ReadFile(filepath.Join(obsDir, "2026-12-11", "remote-only.mkv"))
+	if err != nil || string(gotDL) != "REMOTE_ONLY_BYTES" {
+		t.Fatalf("unexpected downloaded file contents: %q err=%v", gotDL, err)
+	}
+
+	// Overwrite local with changed bytes asks confirmation FIRST, then sends old local to Recycle Bin cleanly!
+	_ = os.WriteFile(filepath.Join(obsDir, "2026-12-11", "remote-only.mkv"), []byte("LOCAL_DIFF"), 0o644)
+	_ = os.Chtimes(filepath.Join(obsDir, "2026-12-11", "remote-only.mkv"), oldDay, oldDay)
+	dlConfirm, err := mgr.DownloadItem(context.Background(), fd, cfg, "2026-12-11/remote-only.mkv", false, nil)
+	if err != nil || !dlConfirm.NeedsConfirm || dlConfirm.ConfirmReason != "overwrite_local" {
+		t.Fatalf("expected overwrite_local prompt, got %+v err=%v", dlConfirm, err)
+	}
+	prevRecycled := len(*recycled)
+	dlForce, err := mgr.DownloadItem(context.Background(), fd, cfg, "2026-12-11/remote-only.mkv", true, nil)
+	if err != nil || dlForce.NeedsConfirm || len(*recycled) != prevRecycled+1 {
+		t.Fatalf("expected overwrite download to recycle old copy and restore Drive bytes, got %+v err=%v recycled=%v", dlForce, err, *recycled)
+	}
+
+	// 4. 2-way Rename: extension auto-preserved, pre-collision rejected, rollback on Drive failure!
+	if _, err := mgr.RenameItem(context.Background(), fd, cfg, "2026-12-11/synced.mkv", "bad/name", nil); err == nil {
+		t.Fatal("expected invalid slash rejected in RenameItem")
+	}
+	if _, err := mgr.RenameItem(context.Background(), fd, cfg, "2026-12-11/synced.mkv", "clash_2", nil); err == nil {
+		t.Fatal("expected pre-collision rejected when target name exists on Local & Drive")
+	}
+	renRes, err := mgr.RenameItem(context.Background(), fd, cfg, "2026-12-11/synced.mkv", "Best Highlight", nil)
+	if err != nil {
+		t.Fatalf("RenameItem failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-11", "Best Highlight.mkv")); err != nil {
+		t.Fatalf("expected renamed local file Best Highlight.mkv: %v", err)
+	}
+	foundRemoteRenamed := false
+	for _, grp := range renRes.State.Sessions {
+		for _, it := range grp.Items {
+			if it.FileName == "Best Highlight.mkv" && it.Status == StatusSynced {
+				foundRemoteRenamed = true
+			}
+		}
+	}
+	if !foundRemoteRenamed {
+		t.Fatalf("expected renamed item synced on BOTH Local and Drive, got %+v", renRes.State.Sessions)
+	}
+
+	// Rollback test: inject Drive MoveFile error -> local file stays "Best Highlight.mkv"!
+	fd.moveErr = fmt.Errorf("simulated Drive 503")
+	if _, err := mgr.RenameItem(context.Background(), fd, cfg, "2026-12-11/Best Highlight.mkv", "Should Rollback", nil); err == nil {
+		t.Fatal("expected simulated Drive rename error")
+	}
+	fd.moveErr = nil
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-11", "Best Highlight.mkv")); err != nil {
+		t.Fatalf("expected local rename rolled back to Best Highlight.mkv: %v", err)
+	}
+
+	// 5. Folder Pins & Warnings & DriveOnly upload-then-recycle vs LocalOnly suppression!
+	d12 := time.Date(2026, 12, 12, 18, 0, 0, 0, mgr.loc)
+	unbacked := filepath.Join(obsDir, "drive-only-loose.mkv")
+	_ = os.WriteFile(unbacked, []byte("DRIVE_ONLY_BYTES"), 0o644)
+	_ = os.Chtimes(unbacked, d12, d12)
+
+	// Warn first because unuploaded local file exists for 2026-12-12!
+	pinAsk, err := mgr.SetFolderPin(context.Background(), fd, cfg, "2026-12-12", PinDriveOnly, false, nil)
+	if err != nil || !pinAsk.NeedsConfirm || pinAsk.ConfirmReason != "pin_drive_only_unbacked" {
+		t.Fatalf("expected pin_drive_only_unbacked warning, got %+v err=%v", pinAsk, err)
+	}
+	pinSet, err := mgr.SetFolderPin(context.Background(), fd, cfg, "2026-12-12", PinDriveOnly, true, nil)
+	if err != nil {
+		t.Fatalf("SetFolderPin failed: %v", err)
+	}
+	for _, g := range pinSet.State.Sessions {
+		if g.SessionDate == "2026-12-12" && (g.FolderStatus != FolderDriveOnly || g.AutoExpanded) {
+			t.Fatalf("expected 2026-12-12 FolderDriveOnly and auto-collapsed, got %+v", g)
+		}
+	}
+
+	// SyncOpenClips uploads drive-only-loose.mkv -> verifies DriveFileID -> sends local file to Recycle Bin!
+	syncDO, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil)
+	if err != nil || syncDO.State.DriveOnlyCount == 0 {
+		t.Fatalf("DriveOnly SyncOpenClips failed: %+v err=%v", syncDO, err)
+	}
+	if _, statErr := os.Stat(unbacked); !os.IsNotExist(statErr) {
+		t.Fatalf("expected DriveOnly loose file moved to Recycle Bin after verified Drive upload")
+	}
+
+	// LocalOnly pin hides CanUpload and refuses manual UploadItem.
+	if _, err := mgr.SetFolderPin(context.Background(), fd, cfg, "2026-12-11", PinLocalOnly, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(obsDir, "local-only-new.mkv"), []byte("LOCAL_ONLY_VIDEO"), 0o644)
+	_ = os.Chtimes(filepath.Join(obsDir, "local-only-new.mkv"), oldDay, oldDay)
+	scanLO := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	for _, g := range scanLO.Sessions {
+		if g.SessionDate == "2026-12-11" {
+			for _, it := range g.Items {
+				if it.CanUpload {
+					t.Fatalf("expected CanUpload=false inside Local Only pinned folder, got %+v", it)
+				}
+			}
+		}
+	}
+	if _, err := mgr.UploadItem(context.Background(), fd, cfg, "2026-12-11/local-only-new.mkv", ConflictAsk, nil); err == nil {
+		t.Fatal("expected UploadItem refused while folder pinned Local Only")
+	}
+
+	// TrashBoth recovers cleanly from both sides.
+	if _, err := mgr.TrashItem(context.Background(), fd, cfg, "2026-12-11/clash_2.mkv", TrashBoth, nil); err != nil {
+		t.Fatalf("TrashBoth failed: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(obsDir, "2026-12-11", "clash_2.mkv")); !os.IsNotExist(statErr) {
+		t.Fatal("expected clash_2.mkv trashed locally")
+	}
+
+	// Today's .txt copied to both root & 2026-12-13/: TrashLocal recycles BOTH local copies cleanly!
+	rootTxt := filepath.Join(obsDir, "live-markers.txt")
+	_ = os.WriteFile(rootTxt, []byte("[00:12] live\n"), 0o644)
+	_ = os.Chtimes(rootTxt, now.Add(-1*time.Minute), now.Add(-1*time.Minute))
+	if _, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil); err != nil {
+		t.Fatalf("Sync today txt failed: %v", err)
+	}
+	dailyTxt := filepath.Join(obsDir, "2026-12-13", "live-markers.txt")
+	if _, err := os.Stat(dailyTxt); err != nil {
+		t.Fatalf("expected daily copy at %s: %v", dailyTxt, err)
+	}
+	trashLocalRes, err := mgr.TrashItem(context.Background(), fd, cfg, "2026-12-13/live-markers.txt", TrashLocal, nil)
+	if err != nil {
+		t.Fatalf("TrashLocal on today txt failed: %v", err)
+	}
+	if _, sErr := os.Stat(rootTxt); !os.IsNotExist(sErr) {
+		t.Fatal("expected root live-markers.txt recycled")
+	}
+	if _, sErr := os.Stat(dailyTxt); !os.IsNotExist(sErr) {
+		t.Fatal("expected daily live-markers.txt recycled")
+	}
+	_ = trashLocalRes
+
+	// Migration info & MigrateDriveRoot copies pins cleanly to a new Drive destination.
+	mig := mgr.GetMigrationInfo(dest.ID)
+	if !mig.HasData || mig.PinCount < 2 {
+		t.Fatalf("expected migration info to detect existing pins & entries, got %+v", mig)
+	}
+	destNew, _ := fd.EnsureFolder(context.Background(), "root", "OBS-NewDest")
+	d12New, _ := fd.EnsureFolder(context.Background(), destNew.ID, "2026-12-12")
+	_, _ = fd.UploadFile(context.Background(), d12New.ID, "migrated-clip.mkv", "video/x-matroska", bytesReader("MIGRATED"), 8, nil)
+	if err := mgr.MigrateDriveRoot(dest.ID, destNew.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	scanMigrated := mgr.ScanWithDrive(context.Background(), fd, Config{
+		LocalDir: obsDir, DriveFolderID: destNew.ID, DriveFolderName: "OBS-NewDest", OrganizeLocal: true,
+	})
+	hasMigratedDrivePin := false
+	hasMigratedLocalPin := false
+	for _, g := range scanMigrated.Sessions {
+		if g.SessionDate == "2026-12-12" && g.Pin == PinDriveOnly {
+			hasMigratedDrivePin = true
+		}
+		if g.SessionDate == "2026-12-11" && g.Pin == PinLocalOnly {
+			hasMigratedLocalPin = true
+		}
+	}
+	if !hasMigratedDrivePin || !hasMigratedLocalPin {
+		t.Fatalf("expected migrated pins on new Drive destination, got %+v", scanMigrated.Sessions)
+	}
+}
+
+func bytesReader(s string) io.Reader {
+	return strings.NewReader(s)
 }

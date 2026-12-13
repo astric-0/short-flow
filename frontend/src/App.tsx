@@ -17,7 +17,10 @@ import type {
   FeedbackNote,
   MetaData,
   NavSection,
+  OBSConflictResolution,
+  OBSFolderPin,
   OBSScanState,
+  OBSTrashTarget,
   PipelineSnapshot,
   Settings,
   SkillStatus,
@@ -135,6 +138,13 @@ export function App() {
     if (theme === 'black') root.classList.add('black');
     if (theme === 'purple') root.classList.add('purple');
   }, [boot?.settings.theme]);
+
+  const hasBootDrive = Boolean(boot?.oauth.hasClientSecret && boot?.oauth.hasToken);
+  useEffect(() => {
+    if (section === 'obs' && hasBootDrive) {
+      api.scanOBSWithDrive().catch(() => {});
+    }
+  }, [section, hasBootDrive]);
 
   const handleEnsurePlayable = useCallback(
     async (stage: string, shortId: string, version: number) => {
@@ -433,18 +443,44 @@ export function App() {
     localDir: string,
     driveFolderId: string,
     driveFolderName: string,
-    organizeLocal: boolean
+    organizeLocal: boolean,
+    migratePins: boolean
   ) => {
-    applyOBSScan(await api.saveOBSConfig(localDir, driveFolderId, driveFolderName, organizeLocal));
+    applyOBSScan(await api.saveOBSConfig(localDir, driveFolderId, driveFolderName, organizeLocal, migratePins));
   };
 
   const handleRefreshOBSScan = async () => {
-    applyOBSScan(await api.getOBSScanState());
+    applyOBSScan(await api.scanOBSWithDrive());
   };
 
-  const handleSyncOBSClips = async () => {
-    applyOBSScan(await api.syncOBSClips());
+  const applyOBSActionResult = <T extends { state?: OBSScanState }>(res: T): T => {
+    if (res?.state) applyOBSScan(res.state);
+    return res;
   };
+
+  const handleSyncOBSClips = async (resolutions: Record<string, OBSConflictResolution> | null) =>
+    applyOBSActionResult(await api.syncOBSClips(resolutions));
+
+  const handleUploadOBSItem = async (itemKey: string, conflictMode: OBSConflictResolution) =>
+    applyOBSActionResult(await api.uploadOBSItem(itemKey, conflictMode));
+
+  const handleUploadOBSFolder = async (sessionDate: string, conflictMode: OBSConflictResolution) =>
+    applyOBSActionResult(await api.uploadOBSFolder(sessionDate, conflictMode));
+
+  const handleDownloadOBSItem = async (itemKey: string, confirmOverwrite: boolean) =>
+    applyOBSActionResult(await api.downloadOBSItem(itemKey, confirmOverwrite));
+
+  const handleDownloadOBSFolder = async (sessionDate: string, confirmOverwrite: boolean) =>
+    applyOBSActionResult(await api.downloadOBSFolder(sessionDate, confirmOverwrite));
+
+  const handleRenameOBSItem = async (itemKey: string, newName: string) =>
+    applyOBSActionResult(await api.renameOBSItem(itemKey, newName));
+
+  const handleTrashOBSItem = async (itemKey: string, target: OBSTrashTarget) =>
+    applyOBSActionResult(await api.trashOBSItem(itemKey, target));
+
+  const handleSetOBSFolderPin = async (sessionDate: string, pin: OBSFolderPin, confirm: boolean) =>
+    applyOBSActionResult(await api.setOBSFolderPin(sessionDate, pin, confirm));
 
   return (
     <div
@@ -497,13 +533,21 @@ export function App() {
               driveConnected={driveConnected}
               tasks={boot.tasks}
               onPickLocalDir={handlePickOBSLocalDir}
+              onGetMigrationInfo={(oldId) => api.getOBSMigrationInfo(oldId)}
               onSaveConfig={handleSaveOBSConfig}
               onRefreshScan={handleRefreshOBSScan}
-              onSyncNow={handleSyncOBSClips}
+              onSyncOpenClips={handleSyncOBSClips}
+              onUploadItem={handleUploadOBSItem}
+              onUploadFolder={handleUploadOBSFolder}
+              onDownloadItem={handleDownloadOBSItem}
+              onDownloadFolder={handleDownloadOBSFolder}
+              onRenameItem={handleRenameOBSItem}
+              onTrashItem={handleTrashOBSItem}
+              onSetFolderPin={handleSetOBSFolderPin}
               onCancelTask={(id) => api.cancelTask(id)}
               onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
               onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
-              onReadNotePreview={(filePath) => api.readOBSNotePreview(filePath)}
+              onReadNotePreview={(filePath, driveFileId) => api.readOBSNotePreview(filePath, driveFileId)}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
               onJumpToSetup={() => setSection('setup')}

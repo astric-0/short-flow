@@ -274,16 +274,36 @@ export interface LocalFileInfo {
   sizeBytes: number;
 }
 
-export type OBSItemStatus = 'pending' | 'updated' | 'synced' | 'locked';
+export type OBSItemStatus =
+  | 'synced'
+  | 'local_only'
+  | 'drive_only'
+  | 'modified'
+  | 'conflict'
+  | 'active';
+
+export type OBSFolderPin = '' | 'drive_only' | 'local_only';
+
+export type OBSFolderStatus = 'synced' | 'out_of_sync' | 'drive_only' | 'local_only';
+
+export type OBSConflictResolution = '' | 'replace' | 'keep_both' | 'skip';
+
+export type OBSTrashTarget = 'local' | 'drive' | 'both';
 
 export interface OBSClipItem {
   key: string;
   sessionDate: string;
   fileName: string;
   kind: string; // "video" | "notes"
-  sourcePath: string;
-  organizedPath: string;
+  sourcePath?: string;
+  rootPath?: string;
+  organizedPath?: string;
   atRoot: boolean;
+  localExists: boolean;
+  driveExists: boolean;
+  isActiveWriter: boolean;
+  localSizeBytes: number;
+  driveSizeBytes: number;
   sizeBytes: number;
   modifiedAt: string;
   modifiedUnix: number;
@@ -293,16 +313,27 @@ export interface OBSClipItem {
   driveUrl?: string;
   syncedAt?: string;
   noteError?: string;
+  canUpload: boolean;
+  canDownload: boolean;
+  canRename: boolean;
+  canTrash: boolean;
 }
 
 export interface OBSSessionGroup {
   sessionDate: string;
   driveFolderId?: string;
   driveUrl?: string;
-  pendingCount: number;
-  updatedCount: number;
+  pin: OBSFolderPin;
+  folderStatus: OBSFolderStatus;
+  autoExpanded: boolean;
+  outOfSyncCount: number;
+  localOnlyCount: number;
+  driveOnlyCount: number;
+  modifiedCount: number;
+  conflictCount: number;
+  activeCount: number;
   syncedCount: number;
-  lockedCount: number;
+  openRootCount: number;
   items: OBSClipItem[];
 }
 
@@ -311,14 +342,45 @@ export interface OBSScanState {
   driveFolderId: string;
   driveFolderName: string;
   organizeLocal: boolean;
+  driveScanned: boolean;
   currentSessionDate: string;
   lastSyncedAt?: string;
-  pendingCount: number;
-  updatedCount: number;
+  openRootCount: number;
+  outOfSyncCount: number;
+  localOnlyCount: number;
+  driveOnlyCount: number;
+  modifiedCount: number;
+  conflictCount: number;
+  activeCount: number;
   syncedCount: number;
-  lockedCount: number;
   scanError?: string;
   sessions: OBSSessionGroup[];
+}
+
+export interface OBSConflictItem {
+  key: string;
+  sessionDate: string;
+  fileName: string;
+  localSizeBytes: number;
+  driveSizeBytes: number;
+  driveFileId: string;
+  reason: string;
+}
+
+export interface OBSActionResult {
+  state: OBSScanState;
+  needsConfirm?: boolean;
+  confirmReason?: 'drive_collision' | 'overwrite_local' | 'pin_drive_only_unbacked' | 'pin_local_only_remote' | string;
+  message?: string;
+  conflicts?: OBSConflictItem[];
+  warnings?: string[];
+}
+
+export interface OBSMigrationInfo {
+  oldDriveFolderId: string;
+  entryCount: number;
+  pinCount: number;
+  hasData: boolean;
 }
 
 export interface BootstrapState {

@@ -192,6 +192,38 @@ func (m *mockDrive) CopyFile(ctx context.Context, fileID, toParentID, newName st
 	return m.putFile(toParentID, newName, src.content), nil
 }
 
+func (m *mockDrive) ReplaceFile(ctx context.Context, fileID, mimeType string, r io.Reader, sizeBytes int64, onProgress func(uploaded, total int64)) (drive.Item, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return drive.Item{}, err
+	}
+	if onProgress != nil {
+		onProgress(int64(len(data)), int64(len(data)))
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n, ok := m.nodes[fileID]
+	if !ok {
+		return drive.Item{}, fmt.Errorf("missing item %s", fileID)
+	}
+	n.content = append([]byte(nil), data...)
+	n.item.SizeBytes = int64(len(data))
+	if mimeType != "" {
+		n.item.MimeType = mimeType
+	}
+	return n.item, nil
+}
+
+func (m *mockDrive) TrashFile(ctx context.Context, fileID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.nodes[fileID]; !ok {
+		return fmt.Errorf("missing item %s", fileID)
+	}
+	delete(m.nodes, fileID)
+	return nil
+}
+
 func hasParent(parents []string, id string) bool {
 	for _, p := range parents {
 		if p == id {

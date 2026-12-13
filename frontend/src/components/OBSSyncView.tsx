@@ -2,25 +2,48 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Cloud,
+  Download,
+  Edit3,
   ExternalLink,
   FileText,
   Film,
   FolderOpen,
   HardDrive,
+  Pin,
   RefreshCw,
   Search,
   Square,
+  Trash2,
   Upload,
   Video,
   X,
 } from 'lucide-react';
 import { DriveFolderBrowser, type DriveBreadcrumb } from './DriveFolderBrowser';
+import {
+  formatBytes,
+  OBSConfirmPromptModal,
+  OBSConflictModal,
+  OBSMigrationModal,
+  OBSRenameModal,
+  OBSTrashModal,
+  type ConfirmPromptState,
+  type ConflictModalState,
+  type MigrationModalState,
+} from './OBSModals';
 import type {
   DriveItem,
+  OBSActionResult,
   OBSClipItem,
+  OBSConflictResolution,
+  OBSFolderPin,
+  OBSMigrationInfo,
   OBSScanState,
+  OBSSessionGroup,
+  OBSTrashTarget,
   PipelineSnapshot,
   TaskItem,
 } from '../types';
@@ -31,35 +54,49 @@ interface OBSSyncViewProps {
   driveConnected: boolean;
   tasks: TaskItem[];
   onPickLocalDir: () => Promise<void>;
+  onGetMigrationInfo: (oldDriveFolderId: string) => Promise<OBSMigrationInfo>;
   onSaveConfig: (
     localDir: string,
     driveFolderId: string,
     driveFolderName: string,
-    organizeLocal: boolean
+    organizeLocal: boolean,
+    migratePins: boolean
   ) => Promise<void>;
   onRefreshScan: () => Promise<void>;
-  onSyncNow: () => Promise<void>;
+  onSyncOpenClips: (resolutions: Record<string, OBSConflictResolution> | null) => Promise<OBSActionResult>;
+  onUploadItem: (itemKey: string, conflictMode: OBSConflictResolution) => Promise<OBSActionResult>;
+  onUploadFolder: (sessionDate: string, conflictMode: OBSConflictResolution) => Promise<OBSActionResult>;
+  onDownloadItem: (itemKey: string, confirmOverwrite: boolean) => Promise<OBSActionResult>;
+  onDownloadFolder: (sessionDate: string, confirmOverwrite: boolean) => Promise<OBSActionResult>;
+  onRenameItem: (itemKey: string, newName: string) => Promise<OBSActionResult>;
+  onTrashItem: (itemKey: string, target: OBSTrashTarget) => Promise<OBSActionResult>;
+  onSetFolderPin: (sessionDate: string, pin: OBSFolderPin, confirm: boolean) => Promise<OBSActionResult>;
   onCancelTask: (taskId: string) => void;
   onBrowseFolders: (parentId: string) => Promise<DriveItem[]>;
   onCreateFolder: (parentId: string, name: string) => Promise<DriveItem>;
-  onReadNotePreview: (filePath: string) => Promise<string>;
+  onReadNotePreview: (filePath: string, driveFileId: string) => Promise<string>;
   onOpenPath: (path: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
   onJumpToSetup: () => void;
 }
 
-const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
-  pending: { label: 'Pending', cls: 'bg-amber-500/15 text-amber-400' },
-  updated: { label: 'Updated', cls: 'bg-sky-500/15 text-sky-400' },
+const ITEM_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   synced: { label: 'Synced', cls: 'bg-emerald-500/15 text-emerald-400' },
-  locked: { label: 'Locked / Busy', cls: 'bg-rose-500/15 text-rose-400' },
+  local_only: { label: 'Local Only', cls: 'bg-amber-500/15 text-amber-400' },
+  drive_only: { label: 'Drive Only', cls: 'bg-sky-500/15 text-sky-400' },
+  modified: { label: 'Modified', cls: 'bg-indigo-500/15 text-indigo-300' },
+  conflict: { label: 'Conflict', cls: 'bg-rose-500/15 text-rose-400' },
+  active: { label: 'OBS Writing', cls: 'bg-orange-500/20 text-orange-300 animate-pulse' },
 };
 
-function formatMB(bytes: number): string {
-  if (!bytes || bytes <= 0) return '0 B';
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+const FOLDER_BADGE: Record<string, { label: string; cls: string }> = {
+  out_of_sync: { label: 'Out of Sync', cls: 'bg-amber-500/15 text-amber-400' },
+  drive_only: { label: 'Pinned: Drive Only', cls: 'bg-sky-500/15 text-sky-400' },
+  local_only: { label: 'Pinned: Local Only', cls: 'bg-purple-500/15 text-purple-300' },
+  synced: { label: 'Synced', cls: 'bg-emerald-500/15 text-emerald-400' },
+};
+
+type FilterTab = 'all' | 'out_of_sync' | 'local_only' | 'drive_only' | 'synced';
 
 export function OBSSyncView({
   scan,
@@ -67,9 +104,17 @@ export function OBSSyncView({
   driveConnected,
   tasks,
   onPickLocalDir,
+  onGetMigrationInfo,
   onSaveConfig,
   onRefreshScan,
-  onSyncNow,
+  onSyncOpenClips,
+  onUploadItem,
+  onUploadFolder,
+  onDownloadItem,
+  onDownloadFolder,
+  onRenameItem,
+  onTrashItem,
+  onSetFolderPin,
   onCancelTask,
   onBrowseFolders,
   onCreateFolder,
@@ -78,8 +123,11 @@ export function OBSSyncView({
   onOpenExternalUrl,
   onJumpToSetup,
 }: OBSSyncViewProps) {
-  const [filter, setFilter] = useState<'all' | 'unsynced' | 'synced'>('all');
+  const [filter, setFilter] = useState<FilterTab>('all');
   const [search, setSearch] = useState('');
+  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
+  const [rescanning, setRescanning] = useState(false);
+
   const [drivePickerOpen, setDrivePickerOpen] = useState(false);
   const [breadcrumbs, setBreadcrumbs] = useState<DriveBreadcrumb[]>([
     { id: 'root', name: 'My Drive' },
@@ -90,23 +138,29 @@ export function OBSSyncView({
   const [previewText, setPreviewText] = useState('');
   const [loadingPreview, setLoadingPreview] = useState(false);
 
+  const [renameTarget, setRenameTarget] = useState<OBSClipItem | null>(null);
+  const [trashTarget, setTrashTarget] = useState<OBSClipItem | null>(null);
+  const [conflictModal, setConflictModal] = useState<ConflictModalState | null>(null);
+  const [confirmPrompt, setConfirmPrompt] = useState<ConfirmPromptState | null>(null);
+  const [migrationModal, setMigrationModal] = useState<MigrationModalState | null>(null);
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const runningSyncTask = useMemo(
-    () => (tasks ?? []).find((t) => t.kind === 'upload' && t.status === 'running' && t.stage === 'obs'),
+  const runningOBSTask = useMemo(
+    () => (tasks ?? []).find((t) => t.status === 'running' && t.stage === 'obs'),
     [tasks]
   );
-
-  const unsyncedTotal = (scan?.pendingCount ?? 0) + (scan?.updatedCount ?? 0);
 
   const filteredSessions = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (scan?.sessions ?? [])
       .map((grp) => {
         const items = (grp.items ?? []).filter((it) => {
-          if (filter === 'unsynced' && it.status === 'synced') return false;
+          if (filter === 'out_of_sync' && it.status === 'synced') return false;
+          if (filter === 'local_only' && it.status !== 'local_only') return false;
+          if (filter === 'drive_only' && it.status !== 'drive_only') return false;
           if (filter === 'synced' && it.status !== 'synced') return false;
           if (!q) return true;
           return (
@@ -119,6 +173,14 @@ export function OBSSyncView({
       .filter((grp) => grp.items.length > 0);
   }, [scan?.sessions, filter, search]);
 
+  const applyActionFeedback = (res: OBSActionResult, defaultNotice: string) => {
+    if (res.warnings && res.warnings.length > 0) {
+      setNotice(res.warnings.join(' · '));
+    } else if (defaultNotice && !res.needsConfirm) {
+      setNotice(defaultNotice);
+    }
+  };
+
   const handleToggleOrganize = async (nextOrganize: boolean) => {
     setError('');
     setNotice('');
@@ -127,7 +189,8 @@ export function OBSSyncView({
         scan.localDir || '',
         scan.driveFolderId || '',
         scan.driveFolderName || '',
-        nextOrganize
+        nextOrganize,
+        false
       );
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -138,26 +201,192 @@ export function OBSSyncView({
     setError('');
     setNotice('');
     try {
+      if (scan.driveFolderId && scan.driveFolderId !== folderId) {
+        const info = await onGetMigrationInfo(scan.driveFolderId);
+        if (info.hasData && info.pinCount > 0) {
+          setDrivePickerOpen(false);
+          setMigrationModal({ newFolderId: folderId, newFolderName: folderLabel, info });
+          return;
+        }
+      }
       await onSaveConfig(
         scan.localDir || '',
         folderId,
         folderLabel,
-        scan.organizeLocal ?? true
+        scan.organizeLocal ?? true,
+        false
       );
       setDrivePickerOpen(false);
+      setExpandedOverrides({});
       setNotice(`Mapped Drive destination to "${folderLabel}".`);
     } catch (e: any) {
       setError(e?.message || String(e));
     }
   };
 
-  const handleSync = async () => {
+  const handleRescan = async () => {
+    setError('');
+    setNotice('');
+    setRescanning(true);
+    try {
+      await onRefreshScan();
+      setNotice('Live Local + Google Drive rescan complete.');
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setRescanning(false);
+    }
+  };
+
+  const handleSyncOpenClips = async (resolutions: Record<string, OBSConflictResolution> | null = null) => {
     setError('');
     setNotice('');
     setBusy(true);
     try {
-      await onSyncNow();
-      setNotice('OBS clips & time-range logs synced to Google Drive.');
+      const res = await onSyncOpenClips(resolutions);
+      if (res.needsConfirm && res.confirmReason === 'drive_collision' && res.conflicts?.length) {
+        setConflictModal({
+          sourceAction: 'sync_open',
+          conflicts: res.conflicts,
+        });
+      }
+      applyActionFeedback(res, 'Open OBS clips synced cleanly.');
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadItem = async (
+    itemKey: string,
+    conflictMode: OBSConflictResolution = ''
+  ) => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await onUploadItem(itemKey, conflictMode);
+      if (res.needsConfirm && res.confirmReason === 'drive_collision' && res.conflicts?.length) {
+        setConflictModal({
+          sourceAction: 'upload_item',
+          itemKey,
+          conflicts: res.conflicts,
+        });
+      }
+      applyActionFeedback(res, 'Uploaded file to Google Drive.');
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadFolder = async (
+    sessionDate: string,
+    conflictMode: OBSConflictResolution = ''
+  ) => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await onUploadFolder(sessionDate, conflictMode);
+      if (res.needsConfirm && res.confirmReason === 'drive_collision' && res.conflicts?.length) {
+        setConflictModal({
+          sourceAction: 'upload_folder',
+          sessionDate,
+          conflicts: res.conflicts,
+        });
+      }
+      applyActionFeedback(res, `Uploaded missing files in ${sessionDate}.`);
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadItem = async (it: OBSClipItem, confirmed = false) => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await onDownloadItem(it.key, confirmed);
+      if (res.needsConfirm && res.confirmReason === 'overwrite_local') {
+        setConfirmPrompt({
+          title: 'Confirm Overwrite Local File',
+          message:
+            res.message ||
+            `Move local "${it.fileName}" to Windows Recycle Bin and download Drive copy?`,
+          confirmLabel: 'Move Local to Recycle Bin & Download',
+          onConfirm: async () => {
+            setConfirmPrompt(null);
+            await handleDownloadItem(it, true);
+          },
+        });
+        return;
+      }
+      applyActionFeedback(res, `Downloaded "${it.fileName}" locally.`);
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadFolder = async (sessionDate: string, confirmed = false) => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await onDownloadFolder(sessionDate, confirmed);
+      if (res.needsConfirm && res.confirmReason === 'overwrite_local') {
+        setConfirmPrompt({
+          title: `Overwrite Local Files in ${sessionDate}?`,
+          message:
+            res.message ||
+            `Some files in ${sessionDate} already exist locally. Move old local copies to Windows Recycle Bin and download from Drive?`,
+          confirmLabel: 'Move Old to Recycle Bin & Download',
+          onConfirm: async () => {
+            setConfirmPrompt(null);
+            await handleDownloadFolder(sessionDate, true);
+          },
+        });
+        return;
+      }
+      applyActionFeedback(res, `Downloaded missing files in ${sessionDate}.`);
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePinFolder = async (sessionDate: string, pin: OBSFolderPin, confirmed = false) => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await onSetFolderPin(sessionDate, pin, confirmed);
+      if (res.needsConfirm) {
+        setConfirmPrompt({
+          title: pin === 'drive_only' ? `Mark ${sessionDate} Drive Only?` : `Mark ${sessionDate} Local Only?`,
+          message: res.message || `Apply folder pin rule to ${sessionDate}?`,
+          confirmLabel: pin === 'drive_only' ? 'Confirm Drive Only' : 'Confirm Local Only',
+          onConfirm: async () => {
+            setConfirmPrompt(null);
+            await handlePinFolder(sessionDate, pin, true);
+          },
+        });
+        return;
+      }
+      setExpandedOverrides((prev) => ({ ...prev, [sessionDate]: pin === '' }));
+      applyActionFeedback(
+        res,
+        pin === ''
+          ? `Marked ${sessionDate} for normal syncing.`
+          : `Pinned ${sessionDate} as ${pin === 'drive_only' ? 'Drive Only' : 'Local Only'}.`
+      );
     } catch (e: any) {
       setError(e?.message || String(e));
     } finally {
@@ -170,7 +399,7 @@ export function OBSSyncView({
     setLoadingPreview(true);
     setPreviewText('');
     try {
-      const content = await onReadNotePreview(it.sourcePath);
+      const content = await onReadNotePreview(it.sourcePath || '', it.driveFileId || '');
       setPreviewText(content);
     } catch (e: any) {
       setPreviewText(`Unable to read preview: ${e?.message || String(e)}`);
@@ -178,6 +407,13 @@ export function OBSSyncView({
       setLoadingPreview(false);
     }
   };
+
+  const toggleGroupExpand = (grp: OBSSessionGroup) => {
+    const cur = expandedOverrides[grp.sessionDate] ?? grp.autoExpanded;
+    setExpandedOverrides((prev) => ({ ...prev, [grp.sessionDate]: !cur }));
+  };
+
+  const openRootCount = scan.openRootCount ?? 0;
 
   return (
     <div className="h-full flex flex-col p-5 gap-4 overflow-y-auto text-xs">
@@ -191,9 +427,20 @@ export function OBSSyncView({
             <Video size={18} />
           </div>
           <div>
-            <h1 className="text-sm font-semibold">OBS Replay Buffer Sync</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-semibold">OBS Replay Buffer Sync</h1>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                  scan.driveScanned
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : 'bg-amber-500/15 text-amber-400'
+                }`}
+              >
+                {scan.driveScanned ? 'Live Local ↔ Drive' : 'Offline Local Scan'}
+              </span>
+            </div>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Maps your local OBS drop folder to Google Drive, grouped by stream day (4:00 AM session rollover)
+              2-way manual Local ↔ Drive diff manager · 4:00 AM stream day rollover · safe active-writer guard
             </p>
           </div>
         </div>
@@ -201,36 +448,33 @@ export function OBSSyncView({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={busy || Boolean(runningSyncTask) || !scan.localDir}
-            onClick={async () => {
-              setError('');
-              setNotice('');
-              await onRefreshScan();
-            }}
+            disabled={busy || rescanning || Boolean(runningOBSTask)}
+            onClick={handleRescan}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
           >
-            <RefreshCw size={13} /> Rescan
+            <RefreshCw size={13} className={rescanning ? 'animate-spin' : ''} /> Rescan
           </button>
 
-          {!runningSyncTask ? (
+          {!runningOBSTask ? (
             <button
               type="button"
-              disabled={busy || !driveConnected || !scan.localDir || !scan.driveFolderId}
-              onClick={handleSync}
+              disabled={busy || !driveConnected || !scan.localDir || !scan.driveFolderId || openRootCount === 0}
+              onClick={() => handleSyncOpenClips(null)}
               className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-white font-semibold hover:opacity-90 disabled:opacity-45"
               style={{ background: 'var(--accent)' }}
+              title="Processes only loose unorganized files sitting at your OBS root folder"
             >
               <Upload size={13} />
-              {unsyncedTotal > 0 ? `Sync Unsynced (${unsyncedTotal})` : 'Sync Clips'}
+              {openRootCount > 0 ? `Sync Open Clips (${openRootCount})` : 'Sync Open Clips (0)'}
             </button>
           ) : (
             <button
               type="button"
-              onClick={() => onCancelTask(runningSyncTask.id)}
+              onClick={() => onCancelTask(runningOBSTask.id)}
               className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:opacity-90"
             >
-              <Square size={12} /> Stop Sync ({runningSyncTask.progress >= 0 ? `${runningSyncTask.progress}%` : '...'})
+              <Square size={12} /> Stop ({runningOBSTask.progress >= 0 ? `${runningOBSTask.progress}%` : '...'})
             </button>
           )}
         </div>
@@ -242,7 +486,6 @@ export function OBSSyncView({
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          {/* Local OBS Folder */}
           <div className="space-y-1.5">
             <label className="font-medium block">Local OBS Clips Folder</label>
             <div className="flex items-center gap-2">
@@ -276,7 +519,6 @@ export function OBSSyncView({
             </div>
           </div>
 
-          {/* Remote Drive Folder */}
           <div className="space-y-1.5">
             <label className="font-medium block">Destination Google Drive Folder</label>
             <div className="flex items-center gap-2">
@@ -330,7 +572,7 @@ export function OBSSyncView({
           </div>
         </div>
 
-        {/* Toggle + Counters */}
+        {/* Toggle + Live Summary Badges */}
         <div
           className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-3"
           style={{ borderColor: 'var(--border-main)' }}
@@ -342,35 +584,50 @@ export function OBSSyncView({
               onChange={(e) => handleToggleOrganize(e.target.checked)}
             />
             <span>
-              Organize local files into <code>&lt;YYYY-MM-DD&gt;/</code> folders
+              Organize open files into <code>&lt;YYYY-MM-DD&gt;/</code> folders
             </span>
             <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              (Moves settled clips; copies today&apos;s live <code>.txt</code> safely so OBS stays uninterrupted)
+              (Moves settled clips; copies today&apos;s live <code>.txt</code> safely so OBS continues writing)
             </span>
           </label>
 
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
-              Pending: {scan.pendingCount ?? 0}
-            </span>
-            {(scan.updatedCount ?? 0) > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {openRootCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
+                Open Root: {openRootCount}
+              </span>
+            )}
+            {(scan.localOnlyCount ?? 0) > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
+                Local Only: {scan.localOnlyCount}
+              </span>
+            )}
+            {(scan.driveOnlyCount ?? 0) > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400">
-                Updated: {scan.updatedCount}
+                Drive Only: {scan.driveOnlyCount}
+              </span>
+            )}
+            {(scan.modifiedCount ?? 0) + (scan.conflictCount ?? 0) > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400">
+                Modified/Conflict: {(scan.modifiedCount ?? 0) + (scan.conflictCount ?? 0)}
               </span>
             )}
             <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">
               Synced: {scan.syncedCount ?? 0}
             </span>
-            {(scan.lockedCount ?? 0) > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400">
-                Busy: {scan.lockedCount}
-              </span>
-            )}
           </div>
         </div>
       </div>
 
-      {/* Notices & Errors */}
+      {/* Warnings, Errors & Progress */}
+      {(scan.activeCount ?? 0) > 0 && (
+        <div className="flex items-start gap-2 rounded-xl border border-orange-500/40 bg-orange-500/10 p-3 text-[11px] text-orange-300">
+          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+          <span>
+            {scan.activeCount} file(s) appear to be actively written by OBS right now — automatically skipped from sync, rename, and trash until writing finishes.
+          </span>
+        </div>
+      )}
       {(error || scan.scanError) && (
         <div className="flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-[11px] text-rose-300">
           <AlertTriangle size={14} className="shrink-0 mt-0.5" />
@@ -383,28 +640,30 @@ export function OBSSyncView({
           <span>{notice}</span>
         </div>
       )}
-      {runningSyncTask?.detail && (
+      {runningOBSTask?.detail && (
         <div
           className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px]"
           style={{ background: 'var(--bg-card)', borderColor: 'var(--accent)' }}
         >
-          <span className="truncate font-medium">{runningSyncTask.detail}</span>
-          {runningSyncTask.progress >= 0 && (
-            <span className="font-mono shrink-0">{runningSyncTask.progress}%</span>
+          <span className="truncate font-medium">{runningOBSTask.detail}</span>
+          {runningOBSTask.progress >= 0 && (
+            <span className="font-mono shrink-0">{runningOBSTask.progress}%</span>
           )}
         </div>
       )}
 
-      {/* Filter + Session List + Optional Inline .txt Preview */}
-      {scan.localDir && (
+      {/* Filter Bar & Merged Session List */}
+      {(scan.localDir || scan.driveFolderId) && (
         <div className="flex flex-col lg:flex-row gap-4 flex-1 min-h-0">
           <div className="flex-1 flex flex-col gap-3 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {(
                   [
                     ['all', 'All Files'],
-                    ['unsynced', `Unsynced (${unsyncedTotal + (scan.lockedCount ?? 0)})`],
+                    ['out_of_sync', `Out of Sync (${scan.outOfSyncCount ?? 0})`],
+                    ['local_only', `Local Only (${scan.localOnlyCount ?? 0})`],
+                    ['drive_only', `Drive Only (${scan.driveOnlyCount ?? 0})`],
                     ['synced', `Synced (${scan.syncedCount ?? 0})`],
                   ] as const
                 ).map(([k, lbl]) => (
@@ -412,7 +671,7 @@ export function OBSSyncView({
                     key={k}
                     type="button"
                     onClick={() => setFilter(k)}
-                    className="px-3 py-1 rounded-lg border font-medium text-[11px]"
+                    className="px-2.5 py-1 rounded-lg border font-medium text-[11px]"
                     style={{
                       background: filter === k ? 'var(--bg-card)' : 'transparent',
                       borderColor: filter === k ? 'var(--border-main)' : 'transparent',
@@ -424,20 +683,39 @@ export function OBSSyncView({
                 ))}
               </div>
 
-              <div className="relative w-56">
-                <Search
-                  size={12}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search clips or dates..."
-                  className="w-full pl-7 pr-2.5 py-1 rounded-lg border text-[11px] outline-none"
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, boolean> = {};
+                    const allOpen = filteredSessions.every(
+                      (g) => expandedOverrides[g.sessionDate] ?? g.autoExpanded
+                    );
+                    filteredSessions.forEach((g) => {
+                      next[g.sessionDate] = !allOpen;
+                    });
+                    setExpandedOverrides(next);
+                  }}
+                  className="px-2.5 py-1 rounded-lg border text-[11px] hover:opacity-85"
                   style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                />
+                >
+                  Toggle All
+                </button>
+                <div className="relative w-52">
+                  <Search
+                    size={12}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search clips or dates..."
+                    className="w-full pl-7 pr-2.5 py-1 rounded-lg border text-[11px] outline-none"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  />
+                </div>
               </div>
             </div>
 
@@ -446,109 +724,272 @@ export function OBSSyncView({
                 className="rounded-2xl border p-8 text-center text-xs"
                 style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
               >
-                No matching OBS video clips (<code>.mkv</code>, <code>.mp4</code>) or time-range notes (<code>.txt</code>) found in <code>{scan.localDir}</code>.
+                No matching OBS video clips or time-range notes found across Local or Google Drive.
               </div>
             ) : (
-              <div className="space-y-3">
-                {filteredSessions.map((grp) => (
-                  <div
-                    key={grp.sessionDate}
-                    className="rounded-2xl border overflow-hidden"
-                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                  >
+              <div className="space-y-2.5">
+                {filteredSessions.map((grp) => {
+                  const isExpanded = expandedOverrides[grp.sessionDate] ?? grp.autoExpanded;
+                  const fBadge = FOLDER_BADGE[grp.folderStatus] ?? FOLDER_BADGE.synced;
+                  const canUploadFolder =
+                    grp.pin !== 'local_only' && grp.items.some((it) => it.canUpload);
+                  const canDownloadFolder = grp.items.some((it) => it.canDownload);
+
+                  return (
                     <div
-                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-sidebar)' }}
+                      key={grp.sessionDate}
+                      className="rounded-2xl border overflow-hidden"
+                      style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
                     >
-                      <div className="flex items-center gap-2">
-                        <Clock size={13} style={{ color: 'var(--accent)' }} />
-                        <span className="font-semibold">{grp.sessionDate}</span>
-                        {grp.sessionDate === scan.currentSessionDate && (
-                          <span
-                            className="text-[10px] px-1.5 py-0.5 rounded-full"
-                            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-                          >
-                            Active Session
+                      {/* Collapsible Session Header */}
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => toggleGroupExpand(grp)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleGroupExpand(grp);
+                          }
+                        }}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 cursor-pointer select-none hover:opacity-95"
+                        style={{
+                          background: 'var(--bg-sidebar)',
+                          borderBottom: isExpanded ? '1px solid var(--border-main)' : 'none',
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                          {grp.folderStatus === 'out_of_sync' ? (
+                            <AlertTriangle size={13} className="text-amber-400 shrink-0" />
+                          ) : grp.folderStatus === 'drive_only' ? (
+                            <Cloud size={13} className="text-sky-400 shrink-0" />
+                          ) : grp.folderStatus === 'local_only' ? (
+                            <HardDrive size={13} className="text-purple-300 shrink-0" />
+                          ) : (
+                            <Clock size={13} className="text-emerald-400 shrink-0" />
+                          )}
+                          <span className="font-semibold">{grp.sessionDate}</span>
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${fBadge.cls}`}>
+                            {fBadge.label}
                           </span>
-                        )}
-                      </div>
+                          {grp.sessionDate === scan.currentSessionDate && (
+                            <span
+                              className="text-[10px] px-1.5 py-0.5 rounded-full"
+                              style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                            >
+                              Active Session
+                            </span>
+                          )}
+                          <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            {grp.items.length} item(s) · {grp.syncedCount} synced
+                            {grp.localOnlyCount > 0 ? ` · ${grp.localOnlyCount} local` : ''}
+                            {grp.driveOnlyCount > 0 ? ` · ${grp.driveOnlyCount} drive` : ''}
+                          </span>
+                        </div>
 
-                      <div className="flex items-center gap-2 text-[11px]">
-                        <span style={{ color: 'var(--text-muted)' }}>
-                          {grp.items.length} file(s) · {grp.syncedCount} synced
-                        </span>
-                        {grp.driveUrl && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenExternalUrl(grp.driveUrl!)}
-                            className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85"
-                            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                          >
-                            <ExternalLink size={10} /> Open Day Folder
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                        {/* Folder Level Controls */}
+                        <div
+                          className="flex flex-wrap items-center gap-1.5 text-[11px]"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {canUploadFolder && (
+                            <button
+                              type="button"
+                              disabled={busy || !driveConnected}
+                              onClick={() => handleUploadFolder(grp.sessionDate)}
+                              className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85 disabled:opacity-45"
+                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                              title="Upload local-only/modified files in this folder"
+                            >
+                              <Upload size={10} /> Upload
+                            </button>
+                          )}
+                          {canDownloadFolder && (
+                            <button
+                              type="button"
+                              disabled={busy || !driveConnected}
+                              onClick={() => handleDownloadFolder(grp.sessionDate, false)}
+                              className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85 disabled:opacity-45"
+                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                              title="Download missing Drive files locally"
+                            >
+                              <Download size={10} /> Download
+                            </button>
+                          )}
 
-                    <div className="divide-y" style={{ borderColor: 'var(--border-main)' }}>
-                      {grp.items.map((it) => {
-                        const badge = STATUS_BADGE[it.status] ?? STATUS_BADGE.pending;
-                        return (
-                          <div
-                            key={it.key}
-                            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
-                            style={{ borderColor: 'var(--border-main)' }}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              {it.kind === 'notes' ? (
-                                <FileText size={14} className="text-sky-400 shrink-0" />
-                              ) : (
-                                <Film size={14} style={{ color: 'var(--accent)' }} className="shrink-0" />
-                              )}
-                              <div className="min-w-0">
-                                <div className="font-medium truncate">{it.fileName}</div>
-                                <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
-                                  {formatMB(it.sizeBytes)}
-                                  {it.atRoot && scan.organizeLocal
-                                    ? it.kind === 'notes' && it.sessionDate >= scan.currentSessionDate
-                                      ? ` · stays at root + copies to ${it.sessionDate}/`
-                                      : ` · will move into ${it.sessionDate}/`
-                                    : ` · ${it.sessionDate}/`}
-                                  {it.noteError ? ` · ${it.noteError}` : ''}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${badge.cls}`}>
-                                {badge.label}
-                              </span>
-                              {it.kind === 'notes' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenPreview(it)}
-                                  className="px-2 py-0.5 rounded border text-[10px] hover:opacity-85"
-                                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                                >
-                                  Read Ranges
-                                </button>
-                              )}
+                          {grp.pin === '' ? (
+                            <>
                               <button
                                 type="button"
-                                onClick={() => onOpenPath(it.sourcePath)}
-                                className="p-1 rounded border hover:opacity-85"
-                                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                                title="Show file in Explorer"
+                                disabled={busy}
+                                onClick={() => handlePinFolder(grp.sessionDate, 'drive_only')}
+                                className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85"
+                                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                                title="Mark Drive Only: auto-collapse and reclaim local space for loose clips after upload"
                               >
-                                <FolderOpen size={11} />
+                                <Pin size={10} /> Drive Only
                               </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handlePinFolder(grp.sessionDate, 'local_only')}
+                                className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85"
+                                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                                title="Mark Local Only: auto-collapse and hide upload icons until marked for syncing"
+                              >
+                                <Pin size={10} /> Local Only
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handlePinFolder(grp.sessionDate, '', true)}
+                              className="flex items-center gap-1 px-2 py-0.5 rounded border font-medium hover:opacity-85"
+                              style={{
+                                borderColor: 'var(--accent)',
+                                background: 'var(--accent-soft)',
+                                color: 'var(--accent)',
+                              }}
+                              title="Restore normal Local ↔ Drive sync notifications and upload controls"
+                            >
+                              <Pin size={10} /> Mark for Syncing
+                            </button>
+                          )}
+
+                          {grp.driveUrl && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenExternalUrl(grp.driveUrl!)}
+                              className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85"
+                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                              title="Open Day Folder in Google Drive"
+                            >
+                              <ExternalLink size={10} /> Drive
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Expanded Merged Files List */}
+                      {isExpanded && (
+                        <div className="divide-y" style={{ borderColor: 'var(--border-main)' }}>
+                          {grp.items.map((it) => {
+                            const badge = ITEM_STATUS_BADGE[it.status] ?? ITEM_STATUS_BADGE.local_only;
+                            return (
+                              <div
+                                key={it.key}
+                                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
+                                style={{ borderColor: 'var(--border-main)' }}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  {it.kind === 'notes' ? (
+                                    <FileText size={14} className="text-sky-400 shrink-0" />
+                                  ) : (
+                                    <Film size={14} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="font-medium truncate">{it.fileName}</div>
+                                    <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                                      {it.localExists && it.driveExists
+                                        ? `Local: ${formatBytes(it.localSizeBytes)} · Drive: ${formatBytes(it.driveSizeBytes)}`
+                                        : it.localExists
+                                        ? `Local: ${formatBytes(it.localSizeBytes)}${it.atRoot ? ' · At Root' : ` · ${it.sessionDate}/`} · Not on Drive`
+                                        : `Drive: ${formatBytes(it.driveSizeBytes)} · Not on Local`}
+                                      {it.noteError ? ` · ${it.noteError}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${badge.cls}`}>
+                                    {badge.label}
+                                  </span>
+
+                                  {it.kind === 'notes' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenPreview(it)}
+                                      className="px-2 py-0.5 rounded border text-[10px] hover:opacity-85"
+                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                    >
+                                      Read Ranges
+                                    </button>
+                                  )}
+
+                                  {it.canUpload && (
+                                    <button
+                                      type="button"
+                                      disabled={busy || !driveConnected}
+                                      onClick={() => handleUploadItem(it.key)}
+                                      className="p-1 rounded border text-amber-300 hover:opacity-85 disabled:opacity-45"
+                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      title="Upload to Google Drive"
+                                    >
+                                      <Upload size={11} />
+                                    </button>
+                                  )}
+
+                                  {it.canDownload && (
+                                    <button
+                                      type="button"
+                                      disabled={busy || !driveConnected}
+                                      onClick={() => handleDownloadItem(it, false)}
+                                      className="p-1 rounded border text-sky-300 hover:opacity-85 disabled:opacity-45"
+                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      title="Download from Google Drive to Local Folder"
+                                    >
+                                      <Download size={11} />
+                                    </button>
+                                  )}
+
+                                  {it.canRename && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => setRenameTarget(it)}
+                                      className="p-1 rounded border hover:opacity-85 disabled:opacity-45"
+                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      title="Rename file across Local & Drive"
+                                    >
+                                      <Edit3 size={11} />
+                                    </button>
+                                  )}
+
+                                  {it.canTrash && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => setTrashTarget(it)}
+                                      className="p-1 rounded border text-rose-400 hover:opacity-85 disabled:opacity-45"
+                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      title="Move to Recycle Bin / Google Drive Trash"
+                                    >
+                                      <Trash2 size={11} />
+                                    </button>
+                                  )}
+
+                                  {it.localExists && it.sourcePath && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenPath(it.sourcePath!)}
+                                      className="p-1 rounded border hover:opacity-85"
+                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      title="Show local file in Explorer"
+                                    >
+                                      <FolderOpen size={11} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -669,7 +1110,7 @@ export function OBSSyncView({
                     const fullLabel = breadcrumbs.map((b) => b.name).join(' / ');
                     handleSelectDriveFolder(cur.id, fullLabel);
                   }}
-                  className="px-3 py-1.5 rounded-lg text-white font-semibold hover:opacity-90"
+                  className="px-3.5 py-1.5 rounded-lg text-white font-semibold hover:opacity-90"
                   style={{ background: 'var(--accent)' }}
                 >
                   Use This Folder
@@ -679,6 +1120,104 @@ export function OBSSyncView({
           </div>
         </div>
       )}
+
+      {/* Double-Check Validation & Action Modals */}
+      <OBSRenameModal
+        item={renameTarget}
+        busy={busy}
+        onClose={() => setRenameTarget(null)}
+        onConfirm={async (key, newName) => {
+          setBusy(true);
+          try {
+            const res = await onRenameItem(key, newName);
+            applyActionFeedback(res, `Renamed file to "${newName}" cleanly.`);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+
+      <OBSTrashModal
+        item={trashTarget}
+        busy={busy}
+        onClose={() => setTrashTarget(null)}
+        onConfirm={async (key, target) => {
+          setBusy(true);
+          try {
+            const res = await onTrashItem(key, target);
+            applyActionFeedback(res, 'Moved file to Trash recoverably.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+
+      <OBSConflictModal
+        modal={conflictModal}
+        busy={busy}
+        onClose={() => setConflictModal(null)}
+        onResolve={async (choices) => {
+          const cur = conflictModal;
+          setConflictModal(null);
+          if (!cur) return;
+          if (cur.sourceAction === 'sync_open') {
+            await handleSyncOpenClips(choices);
+          } else if (cur.sourceAction === 'upload_item' && cur.itemKey) {
+            await handleUploadItem(cur.itemKey, choices[cur.itemKey] || 'skip');
+          } else if (cur.sourceAction === 'upload_folder') {
+            setBusy(true);
+            try {
+              for (const [key, res] of Object.entries(choices)) {
+                if (res && res !== 'skip') {
+                  await onUploadItem(key, res);
+                }
+              }
+              setNotice('Applied collision resolutions for folder.');
+            } catch (e: any) {
+              setError(e?.message || String(e));
+            } finally {
+              setBusy(false);
+            }
+          }
+        }}
+      />
+
+      <OBSConfirmPromptModal
+        prompt={confirmPrompt}
+        busy={busy}
+        onClose={() => setConfirmPrompt(null)}
+      />
+
+      <OBSMigrationModal
+        modal={migrationModal}
+        busy={busy}
+        onClose={() => setMigrationModal(null)}
+        onChoose={async (migratePins) => {
+          const cur = migrationModal;
+          setMigrationModal(null);
+          if (!cur) return;
+          setBusy(true);
+          try {
+            await onSaveConfig(
+              scan.localDir || '',
+              cur.newFolderId,
+              cur.newFolderName,
+              scan.organizeLocal ?? true,
+              migratePins
+            );
+            setExpandedOverrides({});
+            setNotice(
+              migratePins
+                ? `Switched Drive folder to "${cur.newFolderName}" and migrated folder pins.`
+                : `Switched Drive folder to "${cur.newFolderName}" with fresh pins.`
+            );
+          } catch (e: any) {
+            setError(e?.message || String(e));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }

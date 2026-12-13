@@ -52,7 +52,7 @@ export function Sidebar({
   pipeline,
   obs,
 }: SidebarProps) {
-  const obsPending = (obs?.pendingCount ?? 0) + (obs?.updatedCount ?? 0) + (obs?.lockedCount ?? 0);
+  const obsPending = obs?.outOfSyncCount ?? 0;
   const draftsCount = (pipeline?.drafts?.length ?? 0) + (pipeline?.looseDrafts?.length ?? 0);
   const toBeUploadedCount = pipeline?.toBeUploaded?.length ?? 0;
   const uploadedCount = pipeline?.uploaded?.length ?? 0;

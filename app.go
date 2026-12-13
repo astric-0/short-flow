@@ -989,12 +989,32 @@ func (a *App) currentOBSConfig() obs.Config {
 	}
 }
 
-// GetOBSScanState scans the configured local OBS drop folder and reports synced vs pending files.
+// GetOBSScanState scans the configured local OBS drop folder quickly offline and reports status.
 func (a *App) GetOBSScanState() obs.ScanState {
 	if a.obs == nil {
 		return obs.ScanState{Sessions: []obs.SessionGroup{}}
 	}
 	return a.obs.Scan(a.currentOBSConfig())
+}
+
+// ScanOBSWithDrive queries live Google Drive date folders and merges them with local OBS clips and notes.
+func (a *App) ScanOBSWithDrive() obs.ScanState {
+	if a.obs == nil {
+		return obs.ScanState{Sessions: []obs.SessionGroup{}}
+	}
+	cfg := a.currentOBSConfig()
+	cli, err := a.driveClient(a.baseCtx())
+	var state obs.ScanState
+	if err != nil || cli == nil {
+		state = a.obs.Scan(cfg)
+		if err != nil && cfg.DriveFolderID != "" {
+			state.ScanError = err.Error()
+		}
+	} else {
+		state = a.obs.ScanWithDrive(a.baseCtx(), cli, cfg)
+	}
+	a.emit("shortflow:obs", state)
+	return state
 }
 
 // PickOBSLocalDir prompts for the local OBS clips folder, saves it in Settings, and returns a fresh scan.
@@ -1015,14 +1035,26 @@ func (a *App) PickOBSLocalDir() (obs.ScanState, error) {
 	if _, err := a.settings.Save(cfg); err != nil {
 		return obs.ScanState{}, err
 	}
-	state := a.GetOBSScanState()
-	a.emit("shortflow:obs", state)
-	return state, nil
+	return a.ScanOBSWithDrive(), nil
 }
 
-// SaveOBSConfig updates the local <-> Drive OBS folder mapping and organizeLocal preference.
-func (a *App) SaveOBSConfig(localDir, driveFolderID, driveFolderName string, organizeLocal bool) (obs.ScanState, error) {
+// GetOBSMigrationInfo reports whether an older mapped Drive folder has ledger history or folder pins.
+func (a *App) GetOBSMigrationInfo(oldDriveFolderID string) obs.MigrationInfo {
+	if a.obs == nil {
+		return obs.MigrationInfo{}
+	}
+	return a.obs.GetMigrationInfo(oldDriveFolderID)
+}
+
+// SaveOBSConfig updates the local <-> Drive OBS folder mapping, optionally migrating folder pins.
+func (a *App) SaveOBSConfig(localDir, driveFolderID, driveFolderName string, organizeLocal bool, migratePins bool) (obs.ScanState, error) {
 	cfg := a.settings.Get()
+	oldDriveID := cfg.OBSDriveFolderID
+	if migratePins && a.obs != nil && strings.TrimSpace(oldDriveID) != "" && strings.TrimSpace(driveFolderID) != "" && oldDriveID != driveFolderID {
+		if err := a.obs.MigrateDriveRoot(oldDriveID, driveFolderID, true); err != nil {
+			return obs.ScanState{}, err
+		}
+	}
 	cfg.OBSLocalDir = localDir
 	cfg.OBSDriveFolderID = driveFolderID
 	cfg.OBSDriveFolderName = driveFolderName
@@ -1030,44 +1062,169 @@ func (a *App) SaveOBSConfig(localDir, driveFolderID, driveFolderName string, org
 	if _, err := a.settings.Save(cfg); err != nil {
 		return obs.ScanState{}, err
 	}
-	state := a.GetOBSScanState()
-	a.emit("shortflow:obs", state)
-	return state, nil
+	return a.ScanOBSWithDrive(), nil
 }
 
-// SyncOBSClips organizes local OBS clips/notes by 4:00 AM session date and performs manual 1-way Drive sync.
-func (a *App) SyncOBSClips() (obs.ScanState, error) {
+// SyncOBSClips organizes and syncs ONLY loose open root OBS clips and notes cleanly.
+func (a *App) SyncOBSClips(resolutions map[string]obs.ConflictResolution) (obs.ActionResult, error) {
 	if a.obs == nil {
-		return obs.ScanState{}, errors.New("OBS manager is not initialized")
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
 	}
 	cli, err := a.driveClient(a.baseCtx())
 	if err != nil {
-		return obs.ScanState{}, err
+		return obs.ActionResult{}, err
 	}
-	state, err := a.obs.Sync(a.baseCtx(), cli, a.currentOBSConfig(), func(progress obs.ScanState) {
+	res, err := a.obs.SyncOpenClips(a.baseCtx(), cli, a.currentOBSConfig(), resolutions, func(progress obs.ScanState) {
 		a.emit("shortflow:obs", progress)
 	})
 	if err != nil {
 		a.logs.Error("SyncOBSClips failed: %v", err)
-		return state, err
+		return res, err
 	}
-	a.emit("shortflow:obs", state)
-	return state, nil
+	a.emit("shortflow:obs", res.State)
+	return res, nil
 }
 
-// ReadOBSNotePreview reads a local time-range .txt file inside the configured OBS directory for inline inspection.
-func (a *App) ReadOBSNotePreview(filePath string) (string, error) {
-	root := a.settings.Get().OBSLocalDir
-	if root == "" {
-		return "", errors.New("local OBS folder is not configured")
+// UploadOBSItem validates live state and uploads one specific OBS clip or note to Drive.
+func (a *App) UploadOBSItem(itemKey string, conflictMode obs.ConflictResolution) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
 	}
-	cleanRoot := filepath.Clean(root)
-	cleanTarget := filepath.Clean(filePath)
-	rel, err := filepath.Rel(cleanRoot, cleanTarget)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return "", errors.New("file is outside the configured OBS folder")
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return obs.ActionResult{}, err
 	}
-	return obs.ReadNotePreview(cleanTarget)
+	res, err := a.obs.UploadItem(a.baseCtx(), cli, a.currentOBSConfig(), itemKey, conflictMode, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// UploadOBSFolder uploads all eligible unbacked files inside one session date folder.
+func (a *App) UploadOBSFolder(sessionDate string, conflictMode obs.ConflictResolution) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return obs.ActionResult{}, err
+	}
+	res, err := a.obs.UploadFolder(a.baseCtx(), cli, a.currentOBSConfig(), sessionDate, conflictMode, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// DownloadOBSItem downloads a Drive file to <OBSLocalDir>/<YYYY-MM-DD>/ with overwrite confirmation.
+func (a *App) DownloadOBSItem(itemKey string, confirmOverwrite bool) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return obs.ActionResult{}, err
+	}
+	res, err := a.obs.DownloadItem(a.baseCtx(), cli, a.currentOBSConfig(), itemKey, confirmOverwrite, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// DownloadOBSFolder downloads all missing/selected Drive files in a session folder locally.
+func (a *App) DownloadOBSFolder(sessionDate string, confirmOverwrite bool) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return obs.ActionResult{}, err
+	}
+	res, err := a.obs.DownloadFolder(a.baseCtx(), cli, a.currentOBSConfig(), sessionDate, confirmOverwrite, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// RenameOBSItem validates collisions on both Local & Drive and renames in sync with automatic rollback.
+func (a *App) RenameOBSItem(itemKey string, newName string) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	res, err := a.obs.RenameItem(a.baseCtx(), cli, a.currentOBSConfig(), itemKey, newName, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// TrashOBSItem moves the chosen side(s) (local Recycle Bin, Drive Trash, or both) recoverably.
+func (a *App) TrashOBSItem(itemKey string, target obs.TrashTarget) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	res, err := a.obs.TrashItem(a.baseCtx(), cli, a.currentOBSConfig(), itemKey, target, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// SetOBSFolderPin pins a session folder as Drive Only, Local Only, or standard Syncing after checks.
+func (a *App) SetOBSFolderPin(sessionDate string, pin obs.FolderPin, confirm bool) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	res, err := a.obs.SetFolderPin(a.baseCtx(), cli, a.currentOBSConfig(), sessionDate, pin, confirm, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// ReadOBSNotePreview reads a local or Drive-only time-range .txt file for inline inspection.
+func (a *App) ReadOBSNotePreview(filePath string, driveFileID string) (string, error) {
+	if strings.TrimSpace(filePath) != "" {
+		root := a.settings.Get().OBSLocalDir
+		if root == "" {
+			return "", errors.New("local OBS folder is not configured")
+		}
+		cleanRoot := filepath.Clean(root)
+		cleanTarget := filepath.Clean(filePath)
+		rel, err := filepath.Rel(cleanRoot, cleanTarget)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			return "", errors.New("file is outside the configured OBS folder")
+		}
+		return obs.ReadNotePreview(cleanTarget)
+	}
+	if strings.TrimSpace(driveFileID) != "" {
+		cli, err := a.driveClient(a.baseCtx())
+		if err != nil {
+			return "", err
+		}
+		return obs.ReadRemoteNotePreview(a.baseCtx(), cli, driveFileID)
+	}
+	return "", errors.New("no local path or Drive file ID provided")
 }
 
 // OpenAgentsFile opens agents.json in Windows Explorer.

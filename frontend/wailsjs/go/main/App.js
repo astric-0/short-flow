@@ -38,12 +38,24 @@ export function DetectExternalMeta(arg1) {
   return window['go']['main']['App']['DetectExternalMeta'](arg1);
 }
 
+export function DownloadOBSFolder(arg1, arg2) {
+  return window['go']['main']['App']['DownloadOBSFolder'](arg1, arg2);
+}
+
+export function DownloadOBSItem(arg1, arg2) {
+  return window['go']['main']['App']['DownloadOBSItem'](arg1, arg2);
+}
+
 export function EnsureVideoPlayable(arg1, arg2, arg3) {
   return window['go']['main']['App']['EnsureVideoPlayable'](arg1, arg2, arg3);
 }
 
 export function GetBootstrapState() {
   return window['go']['main']['App']['GetBootstrapState']();
+}
+
+export function GetOBSMigrationInfo(arg1) {
+  return window['go']['main']['App']['GetOBSMigrationInfo'](arg1);
 }
 
 export function GetOBSScanState() {
@@ -134,12 +146,16 @@ export function ReadChannelProfile() {
   return window['go']['main']['App']['ReadChannelProfile']();
 }
 
-export function ReadOBSNotePreview(arg1) {
-  return window['go']['main']['App']['ReadOBSNotePreview'](arg1);
+export function ReadOBSNotePreview(arg1, arg2) {
+  return window['go']['main']['App']['ReadOBSNotePreview'](arg1, arg2);
 }
 
 export function ReloadAgents() {
   return window['go']['main']['App']['ReloadAgents']();
+}
+
+export function RenameOBSItem(arg1, arg2) {
+  return window['go']['main']['App']['RenameOBSItem'](arg1, arg2);
 }
 
 export function RenameShort(arg1, arg2, arg3, arg4) {
@@ -174,8 +190,8 @@ export function SaveChannelProfile(arg1) {
   return window['go']['main']['App']['SaveChannelProfile'](arg1);
 }
 
-export function SaveOBSConfig(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['SaveOBSConfig'](arg1, arg2, arg3, arg4);
+export function SaveOBSConfig(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SaveOBSConfig'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function SaveSettings(arg1) {
@@ -194,8 +210,16 @@ export function SaveStylePresets(arg1) {
   return window['go']['main']['App']['SaveStylePresets'](arg1);
 }
 
+export function ScanOBSWithDrive() {
+  return window['go']['main']['App']['ScanOBSWithDrive']();
+}
+
 export function SelectDriveRoot(arg1, arg2) {
   return window['go']['main']['App']['SelectDriveRoot'](arg1, arg2);
+}
+
+export function SetOBSFolderPin(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetOBSFolderPin'](arg1, arg2, arg3);
 }
 
 export function SetSidebarCollapsed(arg1) {
@@ -218,12 +242,16 @@ export function SyncDrive() {
   return window['go']['main']['App']['SyncDrive']();
 }
 
-export function SyncOBSClips() {
-  return window['go']['main']['App']['SyncOBSClips']();
+export function SyncOBSClips(arg1) {
+  return window['go']['main']['App']['SyncOBSClips'](arg1);
 }
 
 export function ToggleMaximizeWindow() {
   return window['go']['main']['App']['ToggleMaximizeWindow']();
+}
+
+export function TrashOBSItem(arg1, arg2) {
+  return window['go']['main']['App']['TrashOBSItem'](arg1, arg2);
 }
 
 export function UploadFilesToDrive(arg1, arg2, arg3, arg4) {
@@ -236,6 +264,14 @@ export function UploadNewShortDraft(arg1, arg2, arg3) {
 
 export function UploadNextDraftVersion(arg1, arg2) {
   return window['go']['main']['App']['UploadNextDraftVersion'](arg1, arg2);
+}
+
+export function UploadOBSFolder(arg1, arg2) {
+  return window['go']['main']['App']['UploadOBSFolder'](arg1, arg2);
+}
+
+export function UploadOBSItem(arg1, arg2) {
+  return window['go']['main']['App']['UploadOBSItem'](arg1, arg2);
 }
 
 export function WrapLooseDraft(arg1, arg2, arg3) {

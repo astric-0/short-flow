@@ -49,6 +49,8 @@ type Client interface {
 	UpsertTextFile(ctx context.Context, parentID, name, mimeType string, data []byte) (Item, error)
 	MoveFile(ctx context.Context, fileID, fromParentID, toParentID, newName string) (Item, error)
 	CopyFile(ctx context.Context, fileID, toParentID, newName string) (Item, error)
+	ReplaceFile(ctx context.Context, fileID, mimeType string, r io.Reader, sizeBytes int64, onProgress func(uploaded, total int64)) (Item, error)
+	TrashFile(ctx context.Context, fileID string) error
 }
 
 // FolderURL returns the canonical browser URL for a Google Drive folder ID.

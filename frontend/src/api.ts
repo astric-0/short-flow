@@ -11,7 +11,12 @@ import type {
   LocalFileInfo,
   MetaData,
   OAuthStatus,
+  OBSActionResult,
+  OBSConflictResolution,
+  OBSFolderPin,
+  OBSMigrationInfo,
   OBSScanState,
+  OBSTrashTarget,
   PipelineSnapshot,
   PlaybackResult,
   Settings,
@@ -152,17 +157,36 @@ export const api = {
   openCacheDir: (): Promise<void> => getApp().OpenCacheDir(),
   openPath: (target: string): Promise<void> => getApp().OpenPath(target),
   getOBSScanState: (): Promise<OBSScanState> => getApp().GetOBSScanState(),
+  scanOBSWithDrive: (): Promise<OBSScanState> => getApp().ScanOBSWithDrive(),
   pickOBSLocalDir: (): Promise<OBSScanState> => getApp().PickOBSLocalDir(),
+  getOBSMigrationInfo: (oldDriveFolderId: string): Promise<OBSMigrationInfo> =>
+    getApp().GetOBSMigrationInfo(oldDriveFolderId),
   saveOBSConfig: (
     localDir: string,
     driveFolderId: string,
     driveFolderName: string,
-    organizeLocal: boolean
+    organizeLocal: boolean,
+    migratePins: boolean
   ): Promise<OBSScanState> =>
-    getApp().SaveOBSConfig(localDir, driveFolderId, driveFolderName, organizeLocal),
-  syncOBSClips: (): Promise<OBSScanState> => getApp().SyncOBSClips(),
-  readOBSNotePreview: (filePath: string): Promise<string> =>
-    getApp().ReadOBSNotePreview(filePath),
+    getApp().SaveOBSConfig(localDir, driveFolderId, driveFolderName, organizeLocal, migratePins),
+  syncOBSClips: (resolutions: Record<string, OBSConflictResolution> | null): Promise<OBSActionResult> =>
+    getApp().SyncOBSClips(resolutions),
+  uploadOBSItem: (itemKey: string, conflictMode: OBSConflictResolution): Promise<OBSActionResult> =>
+    getApp().UploadOBSItem(itemKey, conflictMode),
+  uploadOBSFolder: (sessionDate: string, conflictMode: OBSConflictResolution): Promise<OBSActionResult> =>
+    getApp().UploadOBSFolder(sessionDate, conflictMode),
+  downloadOBSItem: (itemKey: string, confirmOverwrite: boolean): Promise<OBSActionResult> =>
+    getApp().DownloadOBSItem(itemKey, confirmOverwrite),
+  downloadOBSFolder: (sessionDate: string, confirmOverwrite: boolean): Promise<OBSActionResult> =>
+    getApp().DownloadOBSFolder(sessionDate, confirmOverwrite),
+  renameOBSItem: (itemKey: string, newName: string): Promise<OBSActionResult> =>
+    getApp().RenameOBSItem(itemKey, newName),
+  trashOBSItem: (itemKey: string, target: OBSTrashTarget): Promise<OBSActionResult> =>
+    getApp().TrashOBSItem(itemKey, target),
+  setOBSFolderPin: (sessionDate: string, pin: OBSFolderPin, confirm: boolean): Promise<OBSActionResult> =>
+    getApp().SetOBSFolderPin(sessionDate, pin, confirm),
+  readOBSNotePreview: (filePath: string, driveFileId: string): Promise<string> =>
+    getApp().ReadOBSNotePreview(filePath, driveFileId),
   openExternalUrl: (url: string): Promise<void> => getApp().OpenExternalURL(url),
   listTasks: (): Promise<TaskItem[]> => getApp().ListTasks(),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),
