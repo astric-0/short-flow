@@ -9,6 +9,7 @@ import { Sidebar } from './components/Sidebar';
 import { StagePreviewView } from './components/StagePreviewView';
 import { TitleBar } from './components/TitleBar';
 import { ToBeUploadedView } from './components/ToBeUploadedView';
+import { UpdateModal } from './components/UpdateModal';
 import { UploadModal } from './components/UploadModal';
 import type {
   AgentActivityEvent,
@@ -28,6 +29,7 @@ import type {
   SkillStatus,
   TaskItem,
   ThemeMode,
+  UpdateInfo,
 } from './types';
 
 const THEME_ORDER: ThemeMode[] = ['dark', 'black', 'purple', 'light'];
@@ -59,6 +61,10 @@ export function App() {
   const [selectedShortId, setSelectedShortId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState('');
   const [activityByShort, setActivityByShort] = useState<Record<string, AgentActivityEvent[]>>({});
   const [loadError, setLoadError] = useState('');
   const [syncing, setSyncing] = useState(false);
@@ -138,6 +144,9 @@ export function App() {
           : prev
       );
     });
+    const unsubUpdate = onWailsEvent<UpdateInfo>('shortflow:update', (update) => {
+      setBoot((prev) => (prev ? { ...prev, update } : prev));
+    });
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
@@ -146,6 +155,7 @@ export function App() {
       if (typeof unsubActivity === 'function') unsubActivity();
       if (typeof unsubOBS === 'function') unsubOBS();
       if (typeof unsubAssets === 'function') unsubAssets();
+      if (typeof unsubUpdate === 'function') unsubUpdate();
     };
   }, [refreshBootstrap]);
 
@@ -553,6 +563,34 @@ export function App() {
     applyAssetsScan(await api.createAssetsCategory(relPath));
   };
 
+  const handleCheckForUpdates = async () => {
+    setUpdateError('');
+    setCheckingUpdate(true);
+    try {
+      const info = await api.checkForUpdates();
+      setBoot((prev) => (prev ? { ...prev, update: info } : prev));
+      if (info.updateAvailable) {
+        setUpdateOpen(true);
+      }
+    } catch (e: any) {
+      setUpdateError(e?.message || String(e));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleApplySelfUpdate = async () => {
+    setUpdateError('');
+    setApplyingUpdate(true);
+    try {
+      const info = await api.applySelfUpdate();
+      setBoot((prev) => (prev ? { ...prev, update: info } : prev));
+    } catch (e: any) {
+      setUpdateError(e?.message || String(e));
+      setApplyingUpdate(false);
+    }
+  };
+
   return (
     <div
       className="flex flex-col h-screen overflow-hidden border"
@@ -565,12 +603,14 @@ export function App() {
         driveRootName={boot.settings.driveRootFolderName}
         lastSyncedAt={boot.pipeline.lastSyncedAt}
         activeAgent={activeAgent}
+        update={boot.update}
         tasks={boot.tasks}
         syncing={syncing}
         onSyncDrive={handleSyncDrive}
         onOpenUpload={() => setUploadOpen(true)}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenUpdate={() => setUpdateOpen(true)}
         onJumpToSetup={() => setSection('setup')}
         onJumpToTask={(targetSection, shortId) => {
           setSection(targetSection);
@@ -774,6 +814,9 @@ export function App() {
 
       <SettingsModal
         open={settingsOpen}
+        version={boot.version}
+        update={boot.update}
+        checkingUpdate={checkingUpdate}
         settings={boot.settings}
         cacheBytes={boot.cacheBytes}
         agents={boot.agents}
@@ -796,6 +839,25 @@ export function App() {
         onSaveRawMarkdown={handleSaveProfile}
         onRunChannelAudit={handleRunChannelAudit}
         onCancelTask={(id) => api.cancelTask(id)}
+        onCheckUpdates={handleCheckForUpdates}
+        onOpenUpdateModal={() => {
+          setSettingsOpen(false);
+          setUpdateOpen(true);
+        }}
+      />
+
+      <UpdateModal
+        open={updateOpen}
+        update={boot.update}
+        tasks={boot.tasks}
+        checking={checkingUpdate}
+        applying={applyingUpdate}
+        error={updateError}
+        onClose={() => setUpdateOpen(false)}
+        onCheckNow={handleCheckForUpdates}
+        onApplyUpdate={handleApplySelfUpdate}
+        onCancelTask={(id) => api.cancelTask(id)}
+        onOpenExternalUrl={(u) => api.openExternalUrl(u)}
       />
     </div>
   );

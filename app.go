@@ -17,6 +17,7 @@ import (
 	"short-flow/internal/pipeline"
 	"short-flow/internal/store"
 	"short-flow/internal/tasks"
+	"short-flow/internal/updater"
 	"short-flow/internal/window"
 	"strings"
 	"time"
@@ -24,7 +25,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const AppVersion = "0.3.0-dev"
+var AppVersion = "0.4.0"
 
 // BrandBrainState packages structured Brand Profile, format presets, raw markdown, and recent learnings.
 type BrandBrainState struct {
@@ -57,6 +58,7 @@ type BootstrapState struct {
 	BrandBrain     BrandBrainState     `json:"brandBrain"`
 	OBS            obs.ScanState       `json:"obs"`
 	Assets         assetsync.ScanState `json:"assets"`
+	Update         updater.UpdateInfo  `json:"update"`
 	Tasks          []tasks.Task        `json:"tasks"`
 	Pipeline       pipeline.Snapshot   `json:"pipeline"`
 	CacheBytes     int64               `json:"cacheBytes"`
@@ -82,6 +84,7 @@ type App struct {
 	media       *media.Server
 	obs         *obs.Manager
 	assets      *assetsync.Manager
+	updater     *updater.Manager
 	pipeline    *pipeline.Service
 	tasks       *tasks.Tracker
 	logs        *logs.Logger
@@ -142,8 +145,12 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	oauthStore := store.NewOAuthStore(d.baseDir)
 	skillStore := store.NewSkillStore(d.baseDir, d.agentSkillDir)
-	if _, err := skillStore.EnsureFiles(); err != nil {
+	skillStatus, err := skillStore.EnsureFiles()
+	if err != nil {
 		return nil, err
+	}
+	if skillStatus.AgentSkillInstalled {
+		_, _ = skillStore.InstallCoreToAgentDir()
 	}
 
 	mediaSrv, err := media.Start()
@@ -213,6 +220,13 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	a.assets = assetsMgr
 
+	a.updater = updater.NewManager(updater.ManagerConfig{
+		BaseDir:        d.baseDir,
+		CurrentVersion: AppVersion,
+		Tracker:        a.tasks,
+		Logger:         logger,
+	})
+
 	logger.Info("ShortFlow %s initialized at %s", AppVersion, d.baseDir)
 	return a, nil
 }
@@ -264,6 +278,19 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}
 	}
+	if a.updater != nil {
+		a.updater.SetQuitFunc(func() {
+			if a.ctx != nil {
+				runtime.Quit(a.ctx)
+			}
+		})
+		if a.settings.Get().AutoCheckUpdates {
+			go func() {
+				time.Sleep(2500 * time.Millisecond)
+				_, _ = a.CheckForUpdates()
+			}()
+		}
+	}
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -301,6 +328,7 @@ func (a *App) GetBootstrapState() BootstrapState {
 		BrandBrain:     bb,
 		OBS:            a.GetOBSScanState(),
 		Assets:         a.GetAssetsScanState(),
+		Update:         a.GetUpdateState(),
 		Tasks:          a.tasks.List(),
 		Pipeline:       a.pipeline.Snapshot(),
 		CacheBytes:     cacheBytes,
@@ -1538,6 +1566,34 @@ func (a *App) OpenExternalURL(url string) error {
 // ListTasks returns the current background task snapshot for the title bar.
 func (a *App) ListTasks() []tasks.Task {
 	return a.tasks.List()
+}
+
+// GetUpdateState returns the latest cached GitHub Releases update check result.
+func (a *App) GetUpdateState() updater.UpdateInfo {
+	if a.updater == nil {
+		return updater.UpdateInfo{CurrentVersion: updater.NormalizeVersion(AppVersion)}
+	}
+	return a.updater.LastInfo()
+}
+
+// CheckForUpdates queries GitHub Releases for a newer ShortFlow binary and emits shortflow:update.
+func (a *App) CheckForUpdates() (updater.UpdateInfo, error) {
+	if a.updater == nil {
+		return updater.UpdateInfo{CurrentVersion: updater.NormalizeVersion(AppVersion)}, errors.New("updater unavailable")
+	}
+	info, err := a.updater.Check(a.baseCtx())
+	a.emit("shortflow:update", info)
+	return info, err
+}
+
+// ApplySelfUpdate downloads the latest GitHub release executable, verifies it, and restarts ShortFlow cleanly.
+func (a *App) ApplySelfUpdate() (updater.UpdateInfo, error) {
+	if a.updater == nil {
+		return updater.UpdateInfo{CurrentVersion: updater.NormalizeVersion(AppVersion)}, errors.New("updater unavailable")
+	}
+	info, err := a.updater.DownloadAndApply(a.baseCtx())
+	a.emit("shortflow:update", info)
+	return info, err
 }
 
 // CancelTask cancels a running cancellable background task.

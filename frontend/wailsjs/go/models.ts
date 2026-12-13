@@ -517,6 +517,7 @@ export namespace main {
 	    brandBrain: BrandBrainState;
 	    obs: obs.ScanState;
 	    assets: assets.ScanState;
+	    update: updater.UpdateInfo;
 	    tasks: tasks.Task[];
 	    pipeline: pipeline.Snapshot;
 	    cacheBytes: number;
@@ -538,6 +539,7 @@ export namespace main {
 	        this.brandBrain = this.convertValues(source["brandBrain"], BrandBrainState);
 	        this.obs = this.convertValues(source["obs"], obs.ScanState);
 	        this.assets = this.convertValues(source["assets"], assets.ScanState);
+	        this.update = this.convertValues(source["update"], updater.UpdateInfo);
 	        this.tasks = this.convertValues(source["tasks"], tasks.Task);
 	        this.pipeline = this.convertValues(source["pipeline"], pipeline.Snapshot);
 	        this.cacheBytes = source["cacheBytes"];
@@ -1474,6 +1476,51 @@ export namespace tasks {
 	        this.error = source["error"];
 	        this.startedAt = source["startedAt"];
 	        this.endedAt = source["endedAt"];
+	    }
+	}
+
+}
+
+export namespace updater {
+	
+	export class UpdateInfo {
+	    currentVersion: string;
+	    latestVersion: string;
+	    tagName: string;
+	    releaseName: string;
+	    releaseNotes: string;
+	    releaseUrl: string;
+	    publishedAt: string;
+	    assetName: string;
+	    assetUrl: string;
+	    assetSize: number;
+	    sha256Url?: string;
+	    updateAvailable: boolean;
+	    canSelfUpdate: boolean;
+	    checkedAt: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.tagName = source["tagName"];
+	        this.releaseName = source["releaseName"];
+	        this.releaseNotes = source["releaseNotes"];
+	        this.releaseUrl = source["releaseUrl"];
+	        this.publishedAt = source["publishedAt"];
+	        this.assetName = source["assetName"];
+	        this.assetUrl = source["assetUrl"];
+	        this.assetSize = source["assetSize"];
+	        this.sha256Url = source["sha256Url"];
+	        this.updateAvailable = source["updateAvailable"];
+	        this.canSelfUpdate = source["canSelfUpdate"];
+	        this.checkedAt = source["checkedAt"];
+	        this.error = source["error"];
 	    }
 	}
 

@@ -28,6 +28,7 @@ import type {
   SkillStatus,
   StylePreset,
   TaskItem,
+  UpdateInfo,
 } from './types';
 
 function getApp(): any {
@@ -241,6 +242,9 @@ export const api = {
   openExternalUrl: (url: string): Promise<void> => getApp().OpenExternalURL(url),
   listTasks: (): Promise<TaskItem[]> => getApp().ListTasks(),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),
+  getUpdateState: (): Promise<UpdateInfo> => getApp().GetUpdateState(),
+  checkForUpdates: (): Promise<UpdateInfo> => getApp().CheckForUpdates(),
+  applySelfUpdate: (): Promise<UpdateInfo> => getApp().ApplySelfUpdate(),
   minimizeWindow: (): Promise<void> => getApp().MinimizeWindow(),
   toggleMaximizeWindow: (): Promise<void> => getApp().ToggleMaximizeWindow(),
   closeWindow: (): Promise<void> => getApp().CloseWindow(),

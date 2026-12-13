@@ -22,10 +22,14 @@ import type {
   SkillStatus,
   TaskItem,
   ThemeMode,
+  UpdateInfo,
 } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
+  version?: string;
+  update?: UpdateInfo;
+  checkingUpdate?: boolean;
   settings: Settings;
   cacheBytes: number;
   agents: AgentStatus[];
@@ -48,6 +52,8 @@ interface SettingsModalProps {
   onSaveRawMarkdown: (markdown: string) => Promise<void>;
   onRunChannelAudit: (channelHint: string, effortOverride: string) => Promise<void>;
   onCancelTask: (taskId: string) => void;
+  onCheckUpdates?: () => Promise<void>;
+  onOpenUpdateModal?: () => void;
 }
 
 const DEFAULT_PROFILE: BrandProfile = {
@@ -68,6 +74,9 @@ function splitLines(text: string): string[] {
 
 export function SettingsModal({
   open,
+  version,
+  update,
+  checkingUpdate,
   settings,
   cacheBytes,
   agents,
@@ -90,6 +99,8 @@ export function SettingsModal({
   onSaveRawMarkdown,
   onRunChannelAudit,
   onCancelTask,
+  onCheckUpdates,
+  onOpenUpdateModal,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<'general' | 'channel'>('general');
   const [draft, setDraft] = useState<Settings>(settings);
@@ -419,15 +430,49 @@ export function SettingsModal({
                 )}
               </div>
 
-              <div className="flex items-center justify-between pt-1">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={draft.autoCheckUpdates}
-                    onChange={(e) => setDraft({ ...draft, autoCheckUpdates: e.target.checked })}
-                  />
-                  <span>Auto-check GitHub Releases for updates</span>
-                </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draft.autoCheckUpdates}
+                      onChange={(e) => setDraft({ ...draft, autoCheckUpdates: e.target.checked })}
+                    />
+                    <span>Auto-check GitHub Releases for updates</span>
+                  </label>
+                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    (v{version || update?.currentVersion || '—'})
+                  </span>
+                  {onCheckUpdates && (
+                    <button
+                      type="button"
+                      disabled={Boolean(checkingUpdate)}
+                      onClick={onCheckUpdates}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] hover:opacity-85 disabled:opacity-50"
+                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                    >
+                      <RefreshCw size={10} className={checkingUpdate ? 'animate-spin' : ''} />
+                      Check Now
+                    </button>
+                  )}
+                  {update?.checkedAt && (
+                    update.updateAvailable && onOpenUpdateModal ? (
+                      <button
+                        type="button"
+                        onClick={onOpenUpdateModal}
+                        className="text-[11px] font-medium text-emerald-400 underline"
+                      >
+                        {update.tagName || `v${update.latestVersion}`} available
+                      </button>
+                    ) : !update.error ? (
+                      <span className="text-[11px] text-emerald-400">Up to date</span>
+                    ) : (
+                      <span className="text-[11px] text-rose-400" title={update.error}>
+                        Check failed
+                      </span>
+                    )
+                  )}
+                </div>
 
                 <button
                   type="button"

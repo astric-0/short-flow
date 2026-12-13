@@ -521,6 +521,24 @@ export interface AssetPreviewData {
   sizeBytes: number;
 }
 
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  tagName: string;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  publishedAt: string;
+  assetName: string;
+  assetUrl: string;
+  assetSize: number;
+  sha256Url?: string;
+  updateAvailable: boolean;
+  canSelfUpdate: boolean;
+  checkedAt: string;
+  error?: string;
+}
+
 export interface BootstrapState {
   version: string;
   baseDir: string;
@@ -532,6 +550,7 @@ export interface BootstrapState {
   brandBrain: BrandBrainState;
   obs: OBSScanState;
   assets: AssetsScanState;
+  update?: UpdateInfo;
   tasks: TaskItem[];
   pipeline: PipelineSnapshot;
   cacheBytes: number;

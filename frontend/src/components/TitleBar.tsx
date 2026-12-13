@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpCircle,
   Bot,
   CheckCircle2,
   Cloud,
@@ -17,7 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import appIcon from '../assets/appicon.png';
-import type { AgentStatus, NavSection, OAuthStatus, TaskItem, ThemeMode } from '../types';
+import type { AgentStatus, NavSection, OAuthStatus, TaskItem, ThemeMode, UpdateInfo } from '../types';
 
 interface TitleBarProps {
   version: string;
@@ -26,12 +27,14 @@ interface TitleBarProps {
   driveRootName: string;
   lastSyncedAt?: string;
   activeAgent?: AgentStatus;
+  update?: UpdateInfo;
   tasks: TaskItem[];
   syncing: boolean;
   onSyncDrive: () => void;
   onOpenUpload: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
+  onOpenUpdate: () => void;
   onJumpToSetup: () => void;
   onJumpToTask: (section: NavSection, shortId?: string) => void;
   onCancelTask: (id: string) => void;
@@ -47,12 +50,14 @@ export function TitleBar({
   driveRootName,
   lastSyncedAt,
   activeAgent,
+  update,
   tasks,
   syncing,
   onSyncDrive,
   onOpenUpload,
   onCycleTheme,
   onOpenSettings,
+  onOpenUpdate,
   onJumpToSetup,
   onJumpToTask,
   onCancelTask,
@@ -340,6 +345,18 @@ export function TitleBar({
             }`}
           />
         </button>
+
+        {update?.updateAvailable && (
+          <button
+            type="button"
+            onClick={onOpenUpdate}
+            className="flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium text-emerald-300 bg-emerald-500/15 border-emerald-500/40 hover:opacity-90"
+            title={`New release ${update.tagName || update.latestVersion} available — click to review & install`}
+          >
+            <ArrowUpCircle size={12} />
+            <span className="hidden md:inline">Update {update.tagName || `v${update.latestVersion}`}</span>
+          </button>
+        )}
 
         <button
           type="button"
