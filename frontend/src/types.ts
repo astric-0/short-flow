@@ -556,6 +556,8 @@ export interface UpdateInfo {
   sha256Url?: string;
   updateAvailable: boolean;
   canSelfUpdate: boolean;
+  exePath?: string;
+  updatesDir?: string;
   checkedAt: string;
   error?: string;
 }

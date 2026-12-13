@@ -1570,6 +1570,8 @@ export namespace updater {
 	    sha256Url?: string;
 	    updateAvailable: boolean;
 	    canSelfUpdate: boolean;
+	    exePath?: string;
+	    updatesDir?: string;
 	    checkedAt: string;
 	    error?: string;
 	
@@ -1592,6 +1594,8 @@ export namespace updater {
 	        this.sha256Url = source["sha256Url"];
 	        this.updateAvailable = source["updateAvailable"];
 	        this.canSelfUpdate = source["canSelfUpdate"];
+	        this.exePath = source["exePath"];
+	        this.updatesDir = source["updatesDir"];
 	        this.checkedAt = source["checkedAt"];
 	        this.error = source["error"];
 	    }

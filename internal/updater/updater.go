@@ -42,6 +42,8 @@ type UpdateInfo struct {
 	Sha256URL       string `json:"sha256Url,omitempty"`
 	UpdateAvailable bool   `json:"updateAvailable"`
 	CanSelfUpdate   bool   `json:"canSelfUpdate"`
+	ExePath         string `json:"exePath,omitempty"`
+	UpdatesDir      string `json:"updatesDir,omitempty"`
 	CheckedAt       string `json:"checkedAt"`
 	Error           string `json:"error,omitempty"`
 }
@@ -121,7 +123,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 		spawnFn = spawnDetachedUpdaterScript
 	}
 	cur := NormalizeVersion(cfg.CurrentVersion)
-	return &Manager{
+	mgr := &Manager{
 		baseDir:        cfg.BaseDir,
 		currentVersion: cur,
 		repoOwner:      owner,
@@ -133,10 +135,29 @@ func NewManager(cfg ManagerConfig) *Manager {
 		exePathFn:      exeFn,
 		spawnScriptFn:  spawnFn,
 		quitAppFn:      cfg.QuitAppFn,
-		lastInfo: UpdateInfo{
-			CurrentVersion: cur,
-			CanSelfUpdate:  canSelfUpdatePath(exeFn),
-		},
+	}
+	initInfo := UpdateInfo{
+		CurrentVersion: cur,
+		CanSelfUpdate:  canSelfUpdatePath(exeFn),
+	}
+	mgr.populateLocations(&initInfo)
+	mgr.lastInfo = initInfo
+	return mgr
+}
+
+func (m *Manager) populateLocations(info *UpdateInfo) {
+	if info == nil {
+		return
+	}
+	if strings.TrimSpace(m.baseDir) != "" {
+		info.UpdatesDir = filepath.Join(m.baseDir, "updates")
+	}
+	if p, ok := resolveSelfUpdateTarget(m.exePathFn); ok {
+		info.ExePath = p
+	} else if m.exePathFn != nil {
+		if raw, err := m.exePathFn(); err == nil && strings.TrimSpace(raw) != "" {
+			info.ExePath = filepath.Clean(raw)
+		}
 	}
 }
 
@@ -161,6 +182,7 @@ func (m *Manager) Check(ctx context.Context) (UpdateInfo, error) {
 		CanSelfUpdate:  canSelfUpdatePath(m.exePathFn),
 		CheckedAt:      time.Now().UTC().Format(time.RFC3339),
 	}
+	m.populateLocations(&info)
 
 	url := fmt.Sprintf("%s/repos/%s/%s/releases/latest", m.apiBaseURL, m.repoOwner, m.repoName)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -366,8 +388,9 @@ func (m *Manager) DownloadAndApply(ctx context.Context) (UpdateInfo, error) {
 		return info, failTask(fmt.Errorf("write update helper script: %w", err))
 	}
 
+	logPath := filepath.Join(updatesDir, "apply-update.log")
 	pidArg := strconv.Itoa(os.Getpid())
-	if err := m.spawnScriptFn(scriptPath, "-WaitPid", pidArg, "-CurrentExe", exePath, "-StagedExe", stagedExe); err != nil {
+	if err := m.spawnScriptFn(scriptPath, "-WaitPid", pidArg, "-CurrentExe", exePath, "-StagedExe", stagedExe, "-LogPath", logPath); err != nil {
 		return info, failTask(fmt.Errorf("launch Windows update helper: %w", err))
 	}
 
@@ -547,40 +570,64 @@ func parseSemverParts(raw string) ([3]int, string) {
 const applyUpdatePowerShellScript = `param(
   [int]$WaitPid,
   [string]$CurrentExe,
-  [string]$StagedExe
+  [string]$StagedExe,
+  [string]$LogPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
-# Wait for old ShortFlow instance and SingleInstanceLock mutex to release cleanly
-for ($i = 0; $i -lt 80; $i++) {
-  $p = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
-  if (-not $p) { break }
-  Start-Sleep -Milliseconds 350
-}
-Start-Sleep -Milliseconds 450
-
-$prevExe = "$CurrentExe.prev"
-$swapped = $false
-
-for ($attempt = 0; $attempt -lt 12; $attempt++) {
-  try {
-    if (Test-Path -LiteralPath $CurrentExe) {
-      Move-Item -LiteralPath $CurrentExe -Destination $prevExe -Force
-    }
-    Move-Item -LiteralPath $StagedExe -Destination $CurrentExe -Force
-    $swapped = $true
-    break
-  } catch {
-    if ((-not (Test-Path -LiteralPath $CurrentExe)) -and (Test-Path -LiteralPath $prevExe)) {
-      Move-Item -LiteralPath $prevExe -Destination $CurrentExe -Force -ErrorAction SilentlyContinue
-    }
-    Start-Sleep -Milliseconds 350
+function Write-Log([string]$msg) {
+  if ($LogPath) {
+    Add-Content -LiteralPath $LogPath -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $msg) -ErrorAction SilentlyContinue
   }
 }
 
-if ($swapped) {
-  $workDir = Split-Path -LiteralPath $CurrentExe -Parent
-  Start-Process -FilePath $CurrentExe -WorkingDirectory $workDir
+try {
+  Write-Log ("--- Self-update helper started: WaitPid={0} CurrentExe={1} StagedExe={2} ---" -f $WaitPid, $CurrentExe, $StagedExe)
+
+  # Wait for old ShortFlow instance and SingleInstanceLock mutex to release cleanly
+  for ($i = 0; $i -lt 80; $i++) {
+    $p = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
+    if (-not $p) {
+      Write-Log ("Parent PID {0} exited at poll {1}" -f $WaitPid, $i)
+      break
+    }
+    Start-Sleep -Milliseconds 350
+  }
+  Start-Sleep -Milliseconds 700
+
+  $prevExe = "$CurrentExe.prev"
+  $swapped = $false
+
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    try {
+      if (Test-Path -LiteralPath $CurrentExe) {
+        Move-Item -LiteralPath $CurrentExe -Destination $prevExe -Force
+      }
+      Move-Item -LiteralPath $StagedExe -Destination $CurrentExe -Force
+      $swapped = $true
+      Write-Log ("Binary swap succeeded on attempt {0}" -f $attempt)
+      break
+    } catch {
+      Write-Log ("Swap attempt {0} failed: {1}" -f $attempt, $_.Exception.Message)
+      if ((-not (Test-Path -LiteralPath $CurrentExe)) -and (Test-Path -LiteralPath $prevExe)) {
+        Move-Item -LiteralPath $prevExe -Destination $CurrentExe -Force -ErrorAction SilentlyContinue
+      }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+
+  if ($swapped) {
+    $workDir = [System.IO.Path]::GetDirectoryName($CurrentExe)
+    Write-Log ("Launching updated executable: {0} (cwd={1})" -f $CurrentExe, $workDir)
+    Start-Process -FilePath $CurrentExe -WorkingDirectory $workDir
+    Write-Log "Relaunch triggered successfully"
+  } else {
+    Write-Log "ERROR: Exhausted binary swap retries; executable was not replaced or restarted"
+    exit 1
+  }
+} catch {
+  Write-Log ("FATAL: {0}" -f $_.Exception.Message)
+  exit 1
 }
 `

@@ -118,6 +118,30 @@ export function UpdateModal({
             </div>
           )}
 
+          {(update?.exePath || update?.updatesDir) && (
+            <div
+              className="rounded-xl border p-2.5 space-y-1 text-[10px]"
+              style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+            >
+              {update?.exePath && (
+                <div className="flex items-start justify-between gap-2">
+                  <span className="shrink-0 font-medium">App binary:</span>
+                  <span className="font-mono break-all text-right select-all" style={{ color: 'var(--text-main)' }}>
+                    {update.exePath}
+                  </span>
+                </div>
+              )}
+              {update?.updatesDir && (
+                <div className="flex items-start justify-between gap-2">
+                  <span className="shrink-0 font-medium">Update staging &amp; logs:</span>
+                  <span className="font-mono break-all text-right select-all" style={{ color: 'var(--text-main)' }}>
+                    {update.updatesDir}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {available && !update?.canSelfUpdate && (
             <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-300 flex items-start gap-2">
               <AlertTriangle size={14} className="shrink-0 mt-0.5" />

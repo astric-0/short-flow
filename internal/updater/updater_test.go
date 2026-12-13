@@ -8,12 +8,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"short-flow/internal/logs"
 	"short-flow/internal/tasks"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestCompareSemver(t *testing.T) {
@@ -115,6 +118,10 @@ func TestUpdaterCheckAndDownloadApplyWithSha256(t *testing.T) {
 	if !info.UpdateAvailable || info.LatestVersion != "0.5.0" || !info.CanSelfUpdate || info.Sha256URL == "" {
 		t.Fatalf("unexpected UpdateInfo: %+v", info)
 	}
+	wantUpdatesDir := filepath.Join(tmp, "updates")
+	if info.ExePath != fakeCurrentExe || info.UpdatesDir != wantUpdatesDir {
+		t.Fatalf("expected ExePath=%q UpdatesDir=%q, got ExePath=%q UpdatesDir=%q", fakeCurrentExe, wantUpdatesDir, info.ExePath, info.UpdatesDir)
+	}
 
 	applied, err := mgr.DownloadAndApply(context.Background())
 	if err != nil {
@@ -128,10 +135,132 @@ func TestUpdaterCheckAndDownloadApplyWithSha256(t *testing.T) {
 	if err != nil || len(gotBytes) != len(fakeExeBytes) {
 		t.Fatalf("expected staged executable at %s, err=%v len=%d", staged, err, len(gotBytes))
 	}
-	if spawnedScript == "" || len(spawnedArgs) < 6 {
-		t.Fatalf("expected detached PowerShell updater invocation, script=%q args=%v", spawnedScript, spawnedArgs)
+	if spawnedScript == "" || len(spawnedArgs) < 8 {
+		t.Fatalf("expected detached PowerShell updater invocation with LogPath, script=%q args=%v", spawnedScript, spawnedArgs)
 	}
 	_ = quitCalled
+}
+
+func TestWindowsDetachedSwapAndRelaunchEndToEnd(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows self-update helper test")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain not available")
+	}
+
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	updatesDir := filepath.Join(tmp, "updates")
+	srcDir := filepath.Join(tmp, "src")
+	for _, d := range []string{binDir, updatesDir, srcDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	currentExe := filepath.Join(binDir, "short-flow.exe")
+	stagedExe := filepath.Join(updatesDir, "short-flow.exe.new")
+	scriptPath := filepath.Join(updatesDir, "apply-update.ps1")
+	logPath := filepath.Join(updatesDir, "apply-update.log")
+	markerPath := filepath.Join(binDir, "relaunched-v2.txt")
+
+	if err := os.WriteFile(scriptPath, []byte(applyUpdatePowerShellScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build v2 helper GUI binary (creates marker on launch).
+	v2Src := filepath.Join(srcDir, "v2.go")
+	v2Code := `package main
+import (
+	"os"
+	"path/filepath"
+)
+func main() {
+	exe, _ := os.Executable()
+	_ = os.WriteFile(filepath.Join(filepath.Dir(exe), "relaunched-v2.txt"), []byte("ok"), 0o644)
+}
+`
+	if err := os.WriteFile(v2Src, []byte(v2Code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	buildV2 := exec.Command("go", "build", "-ldflags=-H windowsgui", "-o", stagedExe, v2Src)
+	if out, err := buildV2.CombinedOutput(); err != nil {
+		t.Fatalf("build v2 stub failed: %v\n%s", err, string(out))
+	}
+
+	// Build v1 helper GUI binary that invokes the exact production script via NewManager's spawn helper flags.
+	v1Src := filepath.Join(srcDir, "v1.go")
+	v1Code := `package main
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+)
+func main() {
+	script := os.Getenv("UPD_SCRIPT")
+	staged := os.Getenv("UPD_STAGED")
+	logPath := os.Getenv("UPD_LOG")
+	exe, _ := os.Executable()
+	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	cmd := exec.Command(ps,
+		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+		"-File", script,
+		"-WaitPid", strconv.Itoa(os.Getpid()),
+		"-CurrentExe", exe,
+		"-StagedExe", staged,
+		"-LogPath", logPath,
+	)
+	cmd.Dir = filepath.Dir(script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: 0x08000000 | 0x00000200,
+	}
+	if err := cmd.Start(); err != nil {
+		os.Exit(2)
+	}
+	time.Sleep(150 * time.Millisecond)
+}
+`
+	if err := os.WriteFile(v1Src, []byte(v1Code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	buildV1 := exec.Command("go", "build", "-ldflags=-H windowsgui", "-o", currentExe, v1Src)
+	if out, err := buildV1.CombinedOutput(); err != nil {
+		t.Fatalf("build v1 stub failed: %v\n%s", err, string(out))
+	}
+
+	runV1 := exec.Command(currentExe)
+	runV1.Env = append(os.Environ(),
+		"UPD_SCRIPT="+scriptPath,
+		"UPD_STAGED="+stagedExe,
+		"UPD_LOG="+logPath,
+	)
+	if err := runV1.Run(); err != nil {
+		t.Fatalf("v1 stub failed: %v", err)
+	}
+
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(markerPath); err == nil {
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+
+	logBytes, _ := os.ReadFile(logPath)
+	if _, err := os.Stat(markerPath); err != nil {
+		t.Fatalf("expected relaunched v2 marker %s, err=%v\napply-update.log:\n%s", markerPath, err, string(logBytes))
+	}
+	if _, err := os.Stat(currentExe + ".prev"); err != nil {
+		t.Fatalf("expected .prev backup executable beside %s, err=%v", currentExe, err)
+	}
+	if !strings.Contains(string(logBytes), "Relaunch triggered successfully") {
+		t.Fatalf("expected relaunch log confirmation, got:\n%s", string(logBytes))
+	}
 }
 
 func TestUpdater404NoReleaseGraceful(t *testing.T) {
