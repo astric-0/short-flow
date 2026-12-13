@@ -893,9 +893,19 @@ export function OBSSyncView({
                                     <div className="font-medium truncate">{it.fileName}</div>
                                     <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
                                       {it.localExists && it.driveExists
-                                        ? `Local: ${formatBytes(it.localSizeBytes)} · Drive: ${formatBytes(it.driveSizeBytes)}`
+                                        ? `Local: ${formatBytes(it.localSizeBytes)} · Drive: ${formatBytes(it.driveSizeBytes)}${
+                                            it.atRoot && it.kind === 'notes' && it.sessionDate >= scan.currentSessionDate
+                                              ? ` · root kept open for OBS (copy in ${it.sessionDate}/)`
+                                              : ''
+                                          }`
                                         : it.localExists
-                                        ? `Local: ${formatBytes(it.localSizeBytes)}${it.atRoot ? ' · At Root' : ` · ${it.sessionDate}/`} · Not on Drive`
+                                        ? `Local: ${formatBytes(it.localSizeBytes)}${
+                                            it.atRoot
+                                              ? it.kind === 'notes' && it.sessionDate >= scan.currentSessionDate
+                                                ? ` · At Root (will copy to ${it.sessionDate}/ & keep root for OBS)`
+                                                : ` · At Root (will move to ${it.sessionDate}/)`
+                                              : ` · ${it.sessionDate}/`
+                                          } · Not on Drive`
                                         : `Drive: ${formatBytes(it.driveSizeBytes)} · Not on Local`}
                                       {it.noteError ? ` · ${it.noteError}` : ''}
                                     </div>

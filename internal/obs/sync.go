@@ -531,7 +531,7 @@ func (m *Manager) scanLocalFolder(
 			}
 			subPath := filepath.Join(fullDir, sub.Name())
 			st, stErr := os.Stat(subPath)
-			if stErr != nil || st.Size() == 0 {
+			if stErr != nil || (kind == "video" && st.Size() == 0) {
 				continue
 			}
 			key := name + "/" + sub.Name()
@@ -566,7 +566,7 @@ func (m *Manager) scanLocalFolder(
 		}
 		fullPath := filepath.Join(cleanLocal, name)
 		st, stErr := os.Stat(fullPath)
-		if stErr != nil || st.Size() == 0 {
+		if stErr != nil || (kind == "video" && st.Size() == 0) {
 			continue
 		}
 		sessDate := SessionDateForTime(st.ModTime(), loc)

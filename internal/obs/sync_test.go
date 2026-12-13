@@ -352,6 +352,27 @@ func TestSessionDate4AMRolloverAndManualSyncWorkflow(t *testing.T) {
 	if len(recycled) != 0 {
 		t.Fatalf("unexpected local recycle during standard sync: %v", recycled)
 	}
+
+	// Empty 0-byte today .txt note must still be discovered, copied to <today>/, kept at root for OBS, and synced!
+	emptyTxt := filepath.Join(obsDir, "abc.txt")
+	if err := os.WriteFile(emptyTxt, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(emptyTxt, morning, morning)
+	scanEmpty := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	if scanEmpty.LocalOnlyCount != 1 || scanEmpty.OpenRootCount != 1 {
+		t.Fatalf("expected 0-byte abc.txt discovered as 1 LocalOnly/OpenRoot, got %+v", scanEmpty)
+	}
+	syncEmpty, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil)
+	if err != nil || syncEmpty.State.SyncedCount != 5 || syncEmpty.State.OpenRootCount != 0 {
+		t.Fatalf("expected 0-byte abc.txt synced cleanly, got %+v err=%v", syncEmpty, err)
+	}
+	if _, err := os.Stat(emptyTxt); err != nil {
+		t.Fatalf("expected root abc.txt kept open for OBS writes: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-13", "abc.txt")); err != nil {
+		t.Fatalf("expected 0-byte abc.txt copied into 2026-12-13/: %v", err)
+	}
 }
 
 func newTestOBSManager(t *testing.T, now time.Time) (*Manager, string, string, *[]string) {
