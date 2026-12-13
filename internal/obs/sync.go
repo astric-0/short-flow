@@ -414,27 +414,22 @@ func (m *Manager) scanInternal(
 				g.LocalOnlyCount++
 				g.OutOfSyncCount++
 				state.LocalOnlyCount++
-				state.OutOfSyncCount++
 			case StatusDriveOnly:
 				g.DriveOnlyCount++
 				g.OutOfSyncCount++
 				state.DriveOnlyCount++
-				state.OutOfSyncCount++
 			case StatusModified:
 				g.ModifiedCount++
 				g.OutOfSyncCount++
 				state.ModifiedCount++
-				state.OutOfSyncCount++
 			case StatusConflict:
 				g.ConflictCount++
 				g.OutOfSyncCount++
 				state.ConflictCount++
-				state.OutOfSyncCount++
 			case StatusActive:
 				g.ActiveCount++
 				g.OutOfSyncCount++
 				state.ActiveCount++
-				state.OutOfSyncCount++
 			case StatusSynced:
 				g.SyncedCount++
 				state.SyncedCount++
@@ -470,6 +465,7 @@ func (m *Manager) scanInternal(
 			if g.OutOfSyncCount > 0 {
 				g.FolderStatus = FolderOutOfSync
 				g.AutoExpanded = true
+				state.OutOfSyncCount += g.OutOfSyncCount
 			} else {
 				g.FolderStatus = FolderSynced
 				g.AutoExpanded = false

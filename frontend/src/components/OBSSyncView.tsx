@@ -164,6 +164,9 @@ export function OBSSyncView({
     const q = search.trim().toLowerCase();
     return (scan?.sessions ?? [])
       .map((grp) => {
+        if (filter === 'out_of_sync' && grp.folderStatus !== 'out_of_sync') {
+          return { ...grp, items: [] };
+        }
         const items = (grp.items ?? []).filter((it) => {
           if (filter === 'out_of_sync' && it.status === 'synced') return false;
           if (filter === 'local_only' && it.status !== 'local_only') return false;

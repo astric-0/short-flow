@@ -756,6 +756,9 @@ func TestOBSFreeUpLocalSpaceAndTrashSyncedDrive(t *testing.T) {
 	if pinnedMap["2026-12-12"] != PinDriveOnly || pinnedMap["2026-12-13"] != PinDriveOnly {
 		t.Fatalf("expected cleaned folders auto-pinned DriveOnly, got %+v", pinnedMap)
 	}
+	if res.State.OutOfSyncCount != 0 {
+		t.Fatalf("expected OutOfSyncCount=0 when all non-synced folders are pinned DriveOnly/LocalOnly, got %d", res.State.OutOfSyncCount)
+	}
 
 	// Now test TrashSyncedDrive on LocalOnly folder 2026-12-11 -> trashes Drive copy while keeping local file intact!
 	trRes, err := mgr.TrashSyncedDrive(context.Background(), fd, cfg, "2026-12-11", true, nil)
