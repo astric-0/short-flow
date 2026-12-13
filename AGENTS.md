@@ -4,49 +4,61 @@ Instructions for AI coding agents and developers working on **ShortFlow (`SHOW`)
 
 ## 1. Project Overview
 
-**ShortFlow** is a Windows desktop workflow manager built with **Go + Wails v2** and **React + TypeScript + Tailwind CSS**. It treats **Google Drive** as the single source of truth for an editor-to-owner YouTube Shorts pipeline (`dump/`, `drafts/<editor>/<short>/`, `ToBeUploaded/<slug>/`, `Uploaded/`), downloads active videos on demand into a local cache served over a loopback `127.0.0.1` HTTP `206` Range server for in-app playback, manages timestamped revision feedback (`feedback.md` + `state.json`), invokes any configured local AI agent (`agy` via ACP/CLI by default, or custom CLIs) with a two-layer Skill to analyze cached `.mp4`s + YouTube Analytics + historical edits, and prepares 1-click Copy buttons for manual YouTube Studio uploads.
+**ShortFlow** is a Windows desktop application (**Go + Wails v2 + React + TypeScript + Tailwind CSS**) combining:
+1. **YouTube Shorts Pipeline:** Google Drive single-source-of-truth workflow (`drafts/<editor>/<short>/` → `ToBeUploaded/<slug>/` → `Uploaded/`), on-demand video caching + `127.0.0.1` HTTP `206` Range playback, timestamped `feedback.md`, and agent-agnostic AI packaging (`agy` / CLI / ACP + YouTube Analytics skills).
+2. **OBS Replay Buffer 2-Way Sync:** Local ↔ Drive session organizer (`4:00 AM` stream-day rollover, active-writer guard, `.txt` markers preview, recoverable cleanup).
+3. **Assets Library 2-Way Sync:** Recursive nested category sync with quiet `drafts/` gateway, cascading modes + explicit `2-Way` child overrides, batch categorization, and Universal Preview.
+4. **GitHub Releases Self-Updater:** Verified PE/SHA-256 binary updates cleanly respecting Windows `SingleInstanceLock`.
 
-## 2. Target Repository Layout (Blueprint)
-
-> Note: Directories below outside `README.md`, `SPEC.md`, `AGENTS.md`, and `.gitignore` represent the planned module layout specified in `SPEC.md` and will be created across issues `SHOW-1` through `SHOW-5`.
+## 2. Repository Layout
 
 | Path | Purpose |
 |---|---|
-| `main.go` | Wails v2 frameless window configuration (`1180x760`, min `900x600`), `SingleInstanceLock`, asset embedding, startup error dialog |
-| `app.go` | Wails-bound backend methods (`GetBootstrapState`, `SaveSettings`, `ListAgents`, `ImportClientSecret`, `SyncDrive`, `SelectVideo`, `RequestChanges`, `ApproveDraft`, `RunAgent`, `CancelTask`, `SaveMetaEdits`, `MarkUploaded`, `CheckForUpdate`, etc.) |
-| `internal/tasks/` | Thread-safe background task tracker emitting `shortflow:tasks` events to drive the seamless title-bar Activity Pill & cancellation |
-| `internal/drive/` | `DriveClient` interface, Google Drive v3 API client, loopback PKCE OAuth using client-imported `client_secret.json`, folder bootstrap & promotion moves |
-| `internal/cache/` | On-demand `.mp4` download manager, cache validity checks (`driveFileId`, `modifiedTime`, `sizeBytes`), LRU eviction |
-| `internal/media/` | Local `127.0.0.1:0` HTTP `206 Partial Content` Range server (`http.ServeContent`) gated by per-launch session token |
-| `internal/ai/` | Agent-agnostic runner (`ACP`, CLI subprocess via `stdin`, passive `meta.json` watcher), Windows `HideWindow` + `CREATE_NO_WINDOW` + `KILL_ON_JOB_CLOSE` cancellation |
-| `internal/store/` | Atomic JSON persistence (`writeAtomic`) for `settings.json`, `agents.json`, `state.json`, `meta.json`, `channel-profile.md`, and `learnings.jsonl` |
-| `internal/updater/` | GitHub Releases version check & safe `.exe` + core `SKILL.md` refresh (preserving client files) |
-| `internal/logs/` | Daily diagnostic logger (`%LOCALAPPDATA%\short-flow\logs\`) |
-| `skills/embed.go` & `skills/short-flow/` | Embedded updatable `SKILL.md` (`//go:embed`) + initial `channel-profile.md` template |
-| `frontend/` | React + TypeScript + Vite + Tailwind CSS review cockpit, onboarding wizard, video player with timestamp notes, AI metadata editor & Studio copy helpers |
-| `SPEC.md` | Authoritative architectural specification, JSON schemas, and `SHOW-1..SHOW-5` implementation roadmap |
+| `main.go` | Wails v2 frameless window (`1180x760`, min `900x600`), `SingleInstanceLock` (`short-flow-astric-0-single-instance`), `//go:embed all:frontend/dist` (`var assets embed.FS`) |
+| `app.go` | `var AppVersion = "0.4.0"` + Wails-bound `App` methods (`GetBootstrapState`, Shorts pipeline, `OBS`, `Assets` using import alias `assetsync`, `CheckForUpdates`, `GetUpdateState`, `ApplySelfUpdate`, window controls) |
+| `app_test.go` | End-to-end mocked Drive + temporary filesystem round-trip tests (Pipeline, OBS, Assets) |
+| `internal/drive/` | `Client` interface, Google Drive v3 client, loopback PKCE OAuth (`client_secret.json`) |
+| `internal/pipeline/` | Shorts folder bootstrap, loose `.mp4` wrapping, promotion to `ToBeUploaded/`, Send Back to Drafts, renaming, resumable uploads, AI orchestration |
+| `internal/obs/` | Date-grouped OBS session scan (`4:00 AM` rollover), active writer lock checks, 2-way rename/trash, `FreeUpSyncedLocal`, `TrashSyncedDrive`, flat date pins |
+| `internal/assets/` | Recursive Assets scan, `drafts/` inbox, cascading pins + `PinTwoWay` (`"2way"`) child overrides, `MoveItemsToCategory`, `PreparePreview` |
+| `internal/sync2way/` | Shared OS/Drive helpers (`IsFileWriteLocked`, `MoveToRecycleBin` / `SHFileOperationW`, `ValidateFilename`, `ValidateCategoryRelPath`, `PinKey`, `DetectMimeType`, `CopyFileAtomic`, `DownloadToDirAtomic`, text previews) |
+| `internal/cache/` | Bounded LRU cache (`cache/<short-slug>/` & `cache/assets_preview/`) keyed on `(fileId, modTime, sizeBytes)` |
+| `internal/media/` | Loopback `127.0.0.1:0` HTTP `206` Range server (`http.ServeContent`) gated by per-launch session token; MIME fallbacks for images/fonts/audio/PDF |
+| `internal/ai/` | Agent-agnostic runner (`stdin` prompt/ACP, `CREATE_NO_WINDOW`, Job Object / `taskkill /T /F /PID`, live NDJSON step events, passive watcher) |
+| `internal/store/` | `WriteAtomic` stores: `settings.json`, `agents.json`, `oauth/`, `brand-brain.json`, `presets.json`, `channel-profile.md`, `learnings.jsonl` |
+| `internal/updater/` | GitHub Releases `/latest` check (`astric-0/short-flow`), PE `MZ` + `SHA-256` verification, detached PowerShell PID-wait binary swap & relaunch |
+| `internal/tasks/` | Thread-safe background task tracker emitting `shortflow:tasks` events (title-bar Activity Pill & cancellation) |
+| `internal/logs/` & `internal/window/` | Daily file logger & Win32 helpers (`ShellExecuteW` foreground open, startup error dialogs) |
+| `skills/` | `//go:embed` updater-managed `short-flow/SKILL.md` + `short-flow-channel-audit/SKILL.md` and seed-once `channel-profile.md` |
+| `frontend/src/` | React views (`DraftsView`, `ToBeUploadedView`, `StagePreviewView`, `OBSSyncView`, `AssetsSyncView`, `OnboardingView`), shared sync widgets (`FolderMappingCard`, `FolderPinPill`, `OBSModals`, `DriveFolderBrowser`), modals (`AssetsModals`, `UploadModal`, `RenameModal`, `SettingsModal`, `UpdateModal`), and Wails API bindings (`api.ts`, `types.ts`, `wailsjs/`) |
+| `SPEC.md` | Authoritative technical architecture & persistence specification |
 
-## 3. Build, Test, and Conventions
+## 3. Build, Bindings, Test, and Release Commands
 
-- **Frontend build (must run before `wails build` whenever `frontend/` changes):**
+- **Regenerate Wails Go ↔ TS bindings whenever exported `App` methods or structs change:**
   ```powershell
-  cd frontend
-  npm.cmd run build
+  wails generate module
   ```
-- **Go unit tests (must pass without launching WebView or calling live Google APIs):**
+- **Frontend build (use `npm.cmd` in PowerShell; must pass `tsc && vite build` before `wails build`):**
   ```powershell
-  go test -count=1 -v ./...
+  cd frontend; npm.cmd run build
   ```
-- **Desktop binary (`build/bin/short-flow.exe`):**
+- **Go tests (must pass cleanly offline using mocks & `t.TempDir()`):**
   ```powershell
-  wails build -s
+  go test -count=1 ./...
+  ```
+- **Release Windows executable (`vX.Y.Z`):**
+  ```powershell
+  wails build -trimpath -ldflags "-X main.AppVersion=0.4.0"
   ```
 
 ## 4. Non-Negotiable Engineering Invariants
 
-1. **Drive Ownership Boundary:** Never assume editors touch `state.json` or `feedback.md`; treat editor `.mp4` files as immutable versions and isolate loose `.mp4` normalization cleanly.
-2. **Never Store OAuth Secrets in Drive:** `client_secret.json` and `token.json` stay strictly under local AppData (`%LOCALAPPDATA%\short-flow\oauth\`).
-3. **Never Stream Video Over Wails IPC:** Always serve cached `.mp4` files through the `127.0.0.1` HTTP `206` Range server (`http.ServeContent`) with a per-launch random token.
-4. **Never Pass Rich Prompts via Windows CLI Flags:** Pipe long prompts/context via `stdin` (or ACP stdio) and enforce `HideWindow: true` + `CREATE_NO_WINDOW` (`0x08000000`) + `taskkill /T /F /PID` process-tree cleanup.
-5. **Preserve Client Customizations on Updates:** App/Skill updates may refresh the embedded core `SKILL.md` only—never overwrite `channel-profile.md`, `learnings.jsonl`, `settings.json`, or `oauth/`.
-6. **PowerShell `npm.cmd` Rule:** Always run `npm.cmd` (not `npm`) in PowerShell to avoid `.ps1` execution policy blocks.
+1. **Avoid Package Collision in `main`:** `main.go` declares `var assets embed.FS`. Always import `short-flow/internal/assets` under alias `assetsync` in package `main`.
+2. **Drive Ownership & Destructive Safety:** Editors own only immutable video versions in Shorts drafts; ShortFlow owns JSON/Markdown state. In OBS/Assets sync, never hard-delete user files — route removals through `sync2way.MoveToRecycleBin` or Drive Trash, enforce `sync2way.IsFileWriteLocked`, and roll back local changes if remote rename/move fails.
+3. **Never Store Secrets in Drive:** Keep `client_secret.json` and `token.json` strictly under `%LOCALAPPDATA%\short-flow\oauth\`.
+4. **Loopback Media & Safe SVG Previews:** Always stream video/audio/fonts/PDFs through `internal/media` HTTP `127.0.0.1` URLs (never pass media blobs over Wails IPC). Render `.svg` assets exclusively inside `<img src={...} />`, never via `dangerouslySetInnerHTML`.
+5. **AI Subprocess Hygiene & Skill Preservation:** Pass prompts over `stdin` with `HideWindow: true` + `CREATE_NO_WINDOW` (`0x08000000`) + process-tree termination. Updates may overwrite bundled `SKILL.md` files only — never overwrite `channel-profile.md`, `brand-brain.json`, `presets.json`, `learnings.jsonl`, `settings.json`, or `oauth/`.
+6. **Self-Update Restart Discipline:** Any self-update helper (`apply-update.ps1`) MUST wait for the running PID and Wails `SingleInstanceLock` mutex (`short-flow-astric-0-single-instance`) to exit completely before swapping and relaunching `short-flow.exe`.
+7. **Reuse Shared Sync Components (DRY):** Extend `internal/sync2way`, `FolderMappingCard.tsx`, `FolderPinPill.tsx`, and `OBSModals.tsx` rather than duplicating mapping cards, pin pills, file validation, or collision/trash modals between OBS Clips and Assets.
+8. **PowerShell Commands:** Always use `npm.cmd` (not `npm`) and `;` instead of `&&` when writing PowerShell examples/commands for Windows.

@@ -1,243 +1,132 @@
-# ShortFlow (`SHOW`) — Architectural Specification & Implementation Blueprint
+# ShortFlow (`SHOW`) — Architectural Specification (`v0.4.0`)
 
-> This specification captures the complete product, architecture, data contracts, Drive layout, agent-agnostic skill protocol, and phased implementation roadmap for **ShortFlow**, designed so an engineer or AI coding agent can implement it cleanly in **Go + Wails v2 + React + TypeScript + Tailwind CSS**.
-
----
-
-## 1. Product Goal
-
-**ShortFlow** is a standalone Windows desktop workflow cockpit for content creators and channel owners who delegate video editing to external editors and want a low-friction, token-efficient pipeline from **Google Drive drafts** to **YouTube Shorts**:
-
-- **Zero-chaos single source of truth:** Google Drive holds all canonical media and Short bundle state (`state.json`, `feedback.md`, `meta.json`, `metadata.txt`)—no Notion, no separate cloud database, no dual-truth sync drift.
-- **Minimal one-time client setup:** Packaged as a standalone Windows `.exe` (`Go + Wails v2` + WebView2) with guided `client_secret.json` Drive OAuth onboarding and a built-in GitHub Releases self-updater for seamless feature updates.
-- **Zero tokens wasted on housekeeping:** Deterministic Go code handles Google Drive sync, loose-file normalization, on-demand video caching, `127.0.0.1` HTTP `206` playback, timestamped revision feedback, folder promotion to `ToBeUploaded/`, and upload tracking.
-- **Agent-agnostic creative AI (`agy` first, swappable):** An external file contract (`bundle/` -> `meta.json`) paired with a configurable CLI/ACP runner (defaulting to the client's existing `agy` setup with **YouTube Analytics** access) and a two-layer Skill (`//go:embed` updatable core `SKILL.md` + preserved client `channel-profile.md` & `learnings.jsonl`) that improves over time from historical titles, edits, and analytics.
-- **Zero YouTube API audit hassle:** Publishing stays manual inside YouTube Studio with 1-click **Copy Title / Description / Tags** and local file access—no `youtube.upload` scope, no `private`-upload lock, and no compliance audit required.
+> Authoritative as-built technical specification for **ShortFlow**, a Windows desktop application built with **Go + Wails v2 + React + TypeScript + Tailwind CSS**.
 
 ---
 
-## 2. Prompt / Reference Blueprint
+## 1. Product Scope
 
-If assigning an implementation slice or recreating from scratch, follow:
+ShortFlow unifies three creator-and-editor Google Drive workflows inside a single standalone Windows executable (`short-flow.exe`):
 
-> Build **ShortFlow** in **Go + Wails v2 + React + TypeScript + Tailwind CSS** adhering strictly to the Google Drive layout, file-ownership rules, schemas, loopback HTTP Range media streaming, agent-agnostic file/ACP contract, two-layer embedded Skill, UI screens, and self-updater defined in Sections 3–9 of `SPEC.md`. Verify with `npm.cmd run build`, `go test -count=1 ./...`, and `wails build -s`.
+1. **YouTube Shorts Pipeline (`internal/pipeline`, `internal/ai`):** Google Drive single-source-of-truth review (`Drafts` → `ToBeUploaded` → `Uploaded`), on-demand caching + `127.0.0.1` HTTP `206` Range playback, timestamped `feedback.md`, and agent-agnostic AI packaging (`meta.json`) backed by a two-layer Skill and YouTube Analytics (`short-flow-channel-audit`).
+2. **OBS Replay Buffer 2-Way Sync (`internal/obs`, `internal/sync2way`):** Local ↔ Google Drive session organizer with `4:00 AM` stream-day rollover, active-writer protection, `.txt` time-range preview, recoverable Trash / Recycle Bin, **Free Up Local Space**, **Trash Drive Copies**, and per-folder sync modes.
+3. **Assets Library 2-Way Sync (`internal/assets`, `internal/sync2way`, `internal/media`):** Arbitrary nested category tree sync with a quiet `drafts/` team review gateway, cascading folder modes with explicit `2-Way` child overrides, multi-select categorization, explicit Push/Pull controls, and a Universal Preview drawer.
+4. **Built-In Self-Updater (`internal/updater`):** GitHub Releases checker & PE/SHA-256 verified atomic binary updater with automatic core Skill refresh across versions.
 
 ---
 
-## 3. Google Drive Source-of-Truth Layout & Ownership Rules
+## 2. Google Drive Layout & Ownership Boundaries
 
-All pipeline state lives under one chosen Drive root folder (default name: `ShortFlow/`, selectable/created during onboarding):
+### A. Shorts Pipeline Root (`<DriveRoot>/`)
+Selectable or created cleanly via the Setup wizard (default: `ShortFlow/`):
 
 ```text
 <DriveRoot>/
-├── dump/                                 # Drive-only raw footage / clip drop (not managed in app UI)
+├── dump/                                 # Optional raw clip drop target (also default OBS Quick Pick)
 ├── drafts/
-│   └── <editor>/                         # Per-editor lane (starts with 1 editor; scales via per-folder Drive sharing)
-│       └── <short-slug>/                 # One folder per Short
-│           ├── v1.mp4                    # Editor-owned immutable video versions
-│           ├── v2.mp4
-│           ├── feedback.md               # App-owned human-readable latest + historical revision notes
-│           └── state.json                # App-owned canonical draft lifecycle state
+│   └── <editor>/
+│       └── <short-slug>/
+│           ├── v1.mp4, v2.mp4            # Editor-owned immutable cut versions
+│           ├── feedback.md               # App-owned revision notes
+│           └── state.json                # App-owned pipeline state
 ├── ToBeUploaded/
-│   └── <short-slug>/                     # Promoted winning cut + AI packaging
+│   └── <short-slug>/
 │       ├── <YYYY-MM-DD>_<short-slug>.mp4 # Winning cut renamed cleanly on approval
-│       ├── state.json                    # App-owned packaging/AI/publish status
-│       ├── meta.json                     # Agent-generated (and client-edited) structured YouTube metadata
-│       └── metadata.txt                  # App-generated human-readable copy of title/desc/tags/pinned comment
+│       ├── state.json                    # Stage + aiStatus tracking
+│       ├── meta.json                     # Agent-generated & client-edited metadata
+│       └── metadata.txt                  # Human-readable title/desc/tags/pinned comment
 ├── _archive/
-│   └── drafts/
-│       └── <editor>/<short-slug>/        # Older rejected cuts (v1, etc.) archived on promotion
+│   └── drafts/<editor>/<short-slug>/     # Archived non-winning draft versions + feedback
 └── Uploaded/
-    └── <short-slug>/                     # Final archive after user clicks "Mark as Uploaded"
-        ├── <YYYY-MM-DD>_<short-slug>.mp4
-        ├── state.json                    # Includes publishedAt & optional youtubeUrl
-        ├── meta.json
-        └── metadata.txt
+    └── <short-slug>/                     # Final published archive (youtubeUrl + publishedAt)
 ```
 
-### Strict File-Ownership & Anti-Chaos Rules
-1. **Editor writes only video files:** Editors drop `v1.mp4`, `v2.mp4`, etc. inside `drafts/<editor>/<short-slug>/` and never touch `state.json` or `feedback.md`.
-2. **Loose `.mp4` auto-wrapping:** If an editor drops a standalone `.mp4` directly inside `drafts/<editor>/` (without creating `<short-slug>/`), ShortFlow detects it during sync and either offers/performs automatic wrapping into `<short-slug>/v1.mp4` or lets the reviewer attach it as the next version (`vN.mp4`) of an existing Short.
-3. **App owns JSON & Markdown state:** Only the `.exe` creates/updates `state.json`, `feedback.md`, and `metadata.txt`, preventing concurrent edit conflicts.
-4. **Atomic promotion:** Approving version `vK` in `drafts/<editor>/<short-slug>/`:
-   - Copies/moves `vK.mp4` into `ToBeUploaded/<short-slug>/<YYYY-MM-DD>_<short-slug>.mp4`.
-   - Moves remaining old draft files (`v1..vK-1`, draft `feedback.md`) into `_archive/drafts/<editor>/<short-slug>/` (keeping revision history intact without cluttering `drafts/` or `ToBeUploaded/`).
-   - Sets `ToBeUploaded/<short-slug>/state.json` with `stage: "to_be_uploaded"` and `aiStatus: "pending"`.
+- **Strict Ownership:** Editors upload only `.mp4` cuts (standalone drops in `drafts/<editor>/` wrap cleanly via `WrapLoose` or attach as `vN+1`). Only ShortFlow creates/updates `state.json`, `feedback.md`, and `metadata.txt`.
+- **Stage Lifecycle (`stage` & `aiStatus`):** `draft_needs_review` ↔ `draft_changes_requested` → `to_be_uploaded` (`pending` → `running` → `done` | `failed` → `ready`) → `uploaded`, with reversible **Send Back to Drafts** and **Short/File Renaming**.
+
+### B. OBS Replay Buffer Mapping (Independent Local ↔ Drive Pair)
+- Maps user-chosen `obsLocalDir` ↔ `obsDriveFolderId` (Quick Pick: `<DriveRoot>/dump/`).
+- Files use `4:00 AM` local rollover so late-night streams group under one `YYYY-MM-DD/` session folder.
+- Open root videos settle into date folders when unlocked; today's active `.txt` marker file mirrors safely while OBS continues writing locally.
+
+### C. Assets Library Mapping (Independent Local ↔ Drive Pair)
+- Maps user-chosen `assetsLocalDir` ↔ `assetsDriveFolderId` using arbitrary nested folders:
+  - `drafts/` acts as the shared team dropbox (synced files inside `drafts/` do **not** increment sidebar alerts; unsynced `Drive Only` drops surface `DraftsNewDriveCount`).
+  - Loose files at `<assetsLocalDir>` root surface in **Unsorted Root Drops** for categorization.
+  - Ignores hidden dotfiles (`.`), `~$*` Office/Adobe locks, `desktop.ini`, `Thumbs.db`, `*.tmp`, and Drive shortcuts; surfaces native Google Workspace docs (`application/vnd.google-apps.*`) as open-in-browser `google_doc` items.
 
 ---
 
-## 4. State Machine & Data Schemas
+## 3. Local App Persistence (`%LOCALAPPDATA%\short-flow\`)
 
-### Short Lifecycle Stages (`stage` & `aiStatus`)
-1. `draft_needs_review` — New `v1` or new `vN` detected in `drafts/<editor>/<short>/`.
-2. `draft_changes_requested` — Reviewer submitted timestamped notes; `feedback.md` updated in Drive; waiting for next `v(N+1).mp4`.
-3. `to_be_uploaded` with `aiStatus`:
-   - `pending` — Promoted to `ToBeUploaded/`, awaiting AI agent run.
-   - `running` — Local agent subprocess active (never re-triggered redundantly).
-   - `done` — `meta.json` validated and synced to Drive; awaiting human review of AI work.
-   - `failed` — Agent exited non-zero or produced invalid JSON; error surfaced with **Retry**.
-   - `ready` — Client approved/edited AI metadata (`Copy Title / Desc / Tags` ready for YouTube Studio).
-4. `uploaded` — Client marked as uploaded (optionally recording `youtubeUrl`) and bundle moved to `Uploaded/`.
+All JSON/state writes use `store.WriteAtomic` (`*.tmp` + `os.Rename`). OAuth secrets never enter Google Drive.
 
-### `state.json` (in Drive bundle + local cache)
-```json
-{
-  "schemaVersion": 1,
-  "shortId": "morning-routine-hook",
-  "editor": "editor-1",
-  "stage": "draft_needs_review",
-  "aiStatus": "none",
-  "latestVersion": 2,
-  "approvedVersion": 0,
-  "versions": [
-    {
-      "version": 1,
-      "fileName": "v1.mp4",
-      "driveFileId": "1abc...",
-      "sizeBytes": 18421000,
-      "uploadedAt": "2026-12-12T10:15:00Z"
-    },
-    {
-      "version": 2,
-      "fileName": "v2.mp4",
-      "driveFileId": "1def...",
-      "sizeBytes": 17910000,
-      "uploadedAt": "2026-12-12T15:40:00Z"
-    }
-  ],
-  "feedbackRounds": [
-    {
-      "version": 1,
-      "createdAt": "2026-12-12T11:02:00Z",
-      "summary": "Tighten the hook pause and brighten captions.",
-      "notes": [
-        { "timestampSec": 3, "timestampLabel": "0:03", "text": "Cut dead air before first word" },
-        { "timestampSec": 14, "timestampLabel": "0:14", "text": "Enlarge subtitle contrast" }
-      ]
-    }
-  ],
-  "youtubeUrl": "",
-  "publishedAt": "",
-  "updatedAt": "2026-12-12T15:40:00Z"
-}
-```
-
-### `meta.json` (Agent output + Client edits)
-```json
-{
-  "schemaVersion": 1,
-  "shortId": "morning-routine-hook",
-  "selectedTitleIndex": 0,
-  "titles": [
-    "Why Most Morning Routines Fail Before 7 AM",
-    "Stop Doing This First Thing Every Morning",
-    "The 30-Second Habit Shift That Changed My Mornings"
-  ],
-  "title": "Why Most Morning Routines Fail Before 7 AM",
-  "description": "...\n\n#Shorts",
-  "tags": ["morning routine", "productivity", "habits", "shorts"],
-  "pinnedComment": "Which habit are you fixing first this week?",
-  "analyticsRationale": "Compared against top 30-day channel Shorts: curiosity-gap 'Why Most X Fail' titles held higher 3s retention than generic 'Top 5' framing.",
-  "agentId": "agy",
-  "generatedAt": "2026-12-12T16:05:00Z",
-  "clientEdited": false,
-  "regenerationFeedback": []
-}
-```
-
-### Local App Persistence (`%LOCALAPPDATA%\short-flow\`)
-All JSON writes use `writeAtomic` (`<file>.tmp` + `os.Rename`). Never store Google OAuth tokens inside Google Drive.
-- `settings.json`: Drive root folder ID, cache path, cache max GB, active agent ID, selected model/effort, theme (`dark` | `black` | `purple` | `light`), auto-update preference.
-- `oauth/client_secret.json` & `oauth/token.json`: Client-imported Google OAuth Desktop credentials and local refresh token.
-- `agents.json`: Configurable local agent presets (`agy`, `claude`, `gemini`, `custom`) using `prof`-style command + ACP/one-shot settings.
-- `skill/channel-profile.md`: Client-editable channel voice, niche rules, CTA conventions, and forbidden terms (**never overwritten on update**).
-- `skill/learnings.jsonl`: Append-only record of `(aiTitles, chosenOrEditedTitle, regenerationFeedback, analyticsSummary)` feeding future Skill runs (**never overwritten on update**).
-- `cache/<short-slug>/`: On-demand downloaded `.mp4` files, `context.json`, `meta.json`, and `state.json`.
-- `logs/short-flow-YYYY-MM-DD.log`: Daily diagnostic logs.
+| Path | Owner / Lifecycle | Contents |
+|---|---|---|
+| `settings.json` | User settings (`store.Settings`) | Theme (`dark`/`black`/`purple`/`light`), `sidebarCollapsed`, Drive root, cache config, active agent/effort/extra dirs, `obs*` & `assets*` mappings, `autoCheckUpdates` |
+| `oauth/client_secret.json`, `token.json` | Google OAuth (`store.OAuthStore`) | Client Desktop OAuth credentials and PKCE refresh token (`drive` scope) |
+| `agents.json` | Agent runner presets (`store.AgentStore`) | `agy` (default), `claude`, `gemini`, and custom CLI/ACP entries |
+| `obs_sync_ledger.json` | OBS sync (`obs.Manager`) | Synced baselines (`LedgerEntry`) & date-folder `FolderPins` keyed by `PinKey(driveRootID, date)` |
+| `assets_sync_ledger.json` | Assets sync (`assets.Manager`) | Synced baselines & nested `FolderPins` (`""`, `"2way"`, `"drive_only"`, `"local_only"`) keyed by `PinKey(driveRootID, normDir)` |
+| `skill/SKILL.md` & `skill/channel-audit/SKILL.md` | **Overwritten on app update** (`//go:embed`) | Bundled packaging + channel-audit Skills (auto-refreshed in `~/.gemini/config/skills/` if installed) |
+| `skill/brand-brain.json`, `channel-profile.md`, `presets.json`, `learnings.jsonl` | **Preserved across updates** | Compact 4-field Channel DNA, format presets, and append-only edit history |
+| `cache/<short-slug>/` & `cache/assets_preview/` | Bounded LRU cache (`cache.Manager`) | Cached `.mp4` cuts, `context.json`, `meta.json`, and remote asset preview files |
+| `updates/short-flow.exe.new`, `apply-update.ps1` | Self-updater (`updater.Manager`) | Downloaded candidate binary verified before relaunch + PowerShell PID-wait swap script |
+| `logs/short-flow-YYYY-MM-DD.log` | Daily diagnostic logs (`logs.Logger`) | Runtime, sync, AI, and update events |
 
 ---
 
-## 5. Google Drive Connection & Loopback Media Streaming
+## 4. Shared Sync Core, OBS & Assets Architecture
 
-### Onboarding & Google OAuth (`internal/drive/`)
-- Guided 3-step onboarding wizard inside the `.exe`:
-  1. **Import `client_secret.json`:** Drag-and-drop or browse for a Desktop App OAuth JSON from the client's Google Cloud Console (with inline reminder: enable **Google Drive API** and set OAuth consent publishing status to **In production** or **Internal** so refresh tokens do not expire after 7 days in *Testing* mode).
-  2. **Connect Google Drive:** Loopback OAuth 2.0 (`127.0.0.1:<port>/callback` + PKCE) requesting `https://www.googleapis.com/auth/drive` scope (required instead of `drive.file` so the client's token can see `.mp4` files uploaded by editors).
-  3. **Pick or Create Root Folder:** Select an existing Drive folder or create `ShortFlow/` (`dump/`, `drafts/<initial-editor>/`, `ToBeUploaded/`, `Uploaded/`, `_archive/`).
+### Shared Primitive (`internal/sync2way`)
+Shared between `internal/obs` and `internal/assets` to eliminate duplicated OS/Drive primitives:
+- `IsFileWriteLocked` (`fileops_windows.go` via exclusive Windows `CreateFile` share mode excluding write share) & `MoveToRecycleBin` (`SHFileOperationW` `FO_DELETE` + `FOF_ALLOWUNDO`, fallback trash on non-Windows).
+- `ValidateFilename`, `ValidateCategoryRelPath`, `PinKey`, `NextAvailablePath`, `NextAvailableNameBoth`, `DetectMimeType`, `CopyFileAtomic`, `DownloadToDirAtomic` (with byte-count abort guard), `ReadLocalTextPreview`, `ReadRemoteTextPreview`, `ParseDriveTimeUnix`, `FormatBytesShort`.
 
-### On-Demand Caching & Playback (`internal/cache/` + `internal/media/`)
-- Videos are **not** bulk-downloaded on startup.
-- Clicking a Short in `Drafts` or `ToBeUploaded` triggers on-demand download (with live byte progress bar and cancel support) into `cache/<short-slug>/`, keying cache validity on `(driveFileId, modifiedTime, sizeBytes)`.
-- Clicking **Run Agent** on an uncached `ToBeUploaded` Short automatically downloads the video into cache before launching the agent.
-- **Internal Go HTTP Range Server:** Listens on `127.0.0.1:0` with a per-launch random session token in the URL path (`/media/<token>/<short-slug>/<filename>`), serving local files via `http.ServeContent` so WebView2's `<video>` receives native `Accept-Ranges: bytes` and `206 Partial Content` for instantaneous hook scrubbing.
-- **Fallback:** Provide an `"Open in Explorer"` button on the player bar if an editor ever uploads an exotic codec that WebView2 cannot decode natively.
-- **Cache Cleanup:** Provide a configurable cache cap (default `10 GB`, LRU cleanup) and auto-purge cached `.mp4` files once a Short is marked `Uploaded` (keeping tiny JSON/text logs).
+### Unified Folder Pinning & Cascade (`FolderPinPill`)
+- Both OBS Clips and Assets use a shared **`FolderPinPill`** (`[ 2-Way | Drive Only | Local Only ]`):
+  - **`Drive Only` (`drive_only`):** Collapses folder, suppresses `OutOfSyncCount` / sidebar alerts, enables `Free Up Local` (and optionally recycles synced local files in one confirmation step), hides `Trash Drive`.
+  - **`Local Only` (`local_only`):** Collapses folder, suppresses alerts, sets `CanUpload = false`, excludes from global `Free Up Local`, optionally trashes Drive copies in one confirmation step, and hides `Free Local`.
+  - **Assets Nested Inheritance & Explicit `2-Way` Override (`PinTwoWay = "2way"`):** `resolveCascadingPin` walks child→parent segments (`effectivePin`, `inheritedFrom`). Setting a child under a pinned ancestor back to `2-Way` persists `PinTwoWay` to isolate that child subtree without clearing the parent pin; redundant `PinTwoWay` entries prune automatically when the ancestor returns to `2-Way`. `drafts/` and root `.` cannot be pinned single-sided.
 
----
-
-## 6. Agent-Agnostic Runner & Two-Layer Skill (`internal/ai/` + `skills/`)
-
-### File-Based Handoff Contract (Token-Minimal)
-When triggering AI on `ToBeUploaded/<short-slug>/`:
-1. Go ensures `<YYYY-MM-DD>_<short-slug>.mp4` is cached locally and writes `context.json` in `cache/<short-slug>/` containing:
-   - `videoPath`, `shortId`, `editor`, `feedbackRounds` (what needed fixing during editing), optional `regenerationFeedback`, paths to `channel-profile.md` & `learnings.jsonl`, and exact `outputPath` (`meta.json`).
-2. **Configurable Execution (`agents.json`):**
-   - **Primary (`agy`):** Invokes configured `agy` CLI/ACP runner (reusing `prof`'s `internal/ai/` engine abstraction, Windows `CREATE_NO_WINDOW` (`0x08000000`), `KILL_ON_JOB_CLOSE` Job Object, and `taskkill /T /F /PID` cancellation) with workspace/directory access granted to `cache/<short-slug>/` and `%LOCALAPPDATA%\short-flow\skill\`. Rich prompt payloads go over **`stdin`** (never long Windows CLI args).
-   - **Agent-Agnostic Portability:** Any local CLI agent (`claude`, `gemini`, custom script) can be configured in `agents.json` with a command template or ACP config; if a user prefers running their agent inside an existing terminal session, a **Copy Agent Prompt** button + passive folder watcher detects when `meta.json` is written and automatically promotes the card to `aiStatus: "done"`.
-3. **Strict Validation:** Go validates `meta.json` (non-empty `titles` or `title`, `description`, `tags` array), generates `metadata.txt`, syncs `meta.json` + `metadata.txt` + `state.json` to Drive `ToBeUploaded/<short-slug>/`, and updates UI status.
-
-### Two-Layer Embedded Skill (`skills/embed.go`)
-1. **Core Engine (`skills/short-flow/SKILL.md` — `//go:embed`):**
-   - Installed/updated automatically into the client's `~/.gemini/config/skills/short-flow/SKILL.md` (with 1-click install/sync in Settings and version header check).
-   - Instructs the agent to:
-     1. Inspect the cached `.mp4` natively via `read_file` (visuals, hook, pacing, captions, spoken audio).
-     2. Read `context.json`, `channel-profile.md`, and recent entries in `learnings.jsonl` (avoiding repeated mistakes and matching client preferences).
-     3. Query the client's available **YouTube Analytics** tools/MCP (if present in their agent environment) for recent top vs. underperforming Shorts on related topics, comparing title styles, lengths, and retention hooks.
-     4. Produce **3 distinct alternate titles**, `description`, `tags`, `pinnedComment`, and a concise `analyticsRationale`, writing strict JSON to `meta.json`.
-2. **Preserved Client Memory (`channel-profile.md` + `learnings.jsonl`):**
-   - Seeded once if missing; **never overwritten** by app or Skill updates.
-   - Whenever the client picks an alternate title, edits the AI title/description/tags, or clicks **Regenerate with feedback**, ShortFlow appends a compact delta record to `learnings.jsonl`.
+### Universal Asset Preview & Loopback Server (`internal/assets/preview.go` + `internal/media`)
+- `internal/media/Server` listens on `127.0.0.1:0`, serves registered local files over `/media/<token>/<key>/<filename>` with native HTTP `206` `http.ServeContent`, and includes MIME fallbacks for `.svg`, `.webp`, fonts (`.ttf`, `.otf`, `.woff2`), audio (`.mp3`, `.wav`, `.ogg`), and `.pdf`.
+- `PreparePreview` resolves local files directly or downloads Drive-only assets into bounded `cache/assets_preview`:
+  - Renders `image` (`.svg` safely inside `<img />` only), `video` (`<video>`), `audio` (`<audio>`), `font` (dynamic `@font-face` live tester), `text` (`<=64 KB` UTF-8), `pdf` (`<iframe>`), `zip` (Go `archive/zip` TOC list), and `google_doc` / `binary` with **Open in Default App** & **Open in Drive**.
 
 ---
 
-## 7. Desktop UI Architecture (`frontend/` + `app.go`)
+## 5. Agent-Agnostic AI & Two-Layer Skill (`internal/ai/` + `skills/`)
 
-Clean, uncluttered landscape-first workspace (`1180×760`, min `900×600`, `Frameless: true` with native Windows resize edges/Snap, `SingleInstanceLock`, themeable Slate Dark / Pure Black OLED / Cosmic Purple / Warm Light):
-
-1. **Row 1 — Seamless Hybrid Title Bar (`drag-region`, `42px`):**
-   - **Left (`no-drag`):** `ShortFlow` emblem + Drive readiness pill (`Setup needed` / `Connected`).
-   - **Center (clickable `Live Activity Pill`, `no-drag` inside `drag-region`):**
-     - Surfaces real-time background task status without eating workspace height: `Syncing Drive`, `⬇ Caching <short> (64%)` (whether triggered on-click or by AI pre-cache), or `✦ agy packaging <short>...`.
-     - Clicking the pill opens a compact **Background Tasks Popover** listing active and recent tasks (`running` / `done` / `failed` / `canceled`) with per-task **Cancel** / **Jump to Short** controls.
-   - **Right (`no-drag`):** `Upload` (modal targeting `dump/`, `drafts/<editor>/` new Short or `vN+1`, `ToBeUploaded/`, `Uploaded/`, or browsing/creating any folder in Google Drive), `Sync Drive`, active Agent status pill (`agy` + `PATH` availability), `Update available` pill (when applicable), Theme cycle, and native `Minimize / Maximize / Close` window controls (while `Setup & Drive` and `Settings` live in the bottom-left sidebar).
-2. **Left Navigation Rail (Queue Stages with live counts, collapsible to icon-only `56px` rail via `sidebarCollapsed`):**
-   - `Drafts` (filterable by editor / `Needs Review` / `Changes Requested`; shows loose `.mp4` intake banner if any exist)
-   - `To Be Uploaded` (grouped/filterable by `Needs AI`, `AI Done — Review`, `Ready to Publish`)
-   - `Uploaded` (searchable archive with YT link & date)
-3. **Center + Right Split Workspace:**
-   - **In `Drafts`:**
-     - Left/Center: HTML5 `<video>` player streamed from `127.0.0.1` with Play/Pause, keyboard shortcuts (`Space`, `J/L` or `←/→`), current timestamp display, and **`+ Add Note at <MM:SS>`** button.
-     - Right Panel: Version switcher (`v1`, `v2`, ...), latest + previous `feedbackRounds`, structured feedback composer, **`Request Changes`** (writes Drive `feedback.md` + `state.json`, exposes **1-click `Copy Feedback Message`** formatted with timestamps + Drive folder link), and **`Approve vN & Move to ToBeUploaded`**.
-   - **In `ToBeUploaded`:**
-     - Video preview + **`Run Agent`** / **`Copy Prompt`** trigger (with live spinner & **Stop** button wired to subprocess tree kill).
-     - **Review AI Output Panel:** 3 clickable title radio cards (with `100`-char counter), editable Title/Description/Tags/Pinned Comment, collapsible **Analytics Rationale**, **`Regenerate with feedback`** inline prompt, and **`Mark Ready`**.
-     - **Publish Helper Bar:** 1-click **`Copy Title`**, **`Copy Description`**, **`Copy Tags`**, **`Copy Pinned Comment`**, **`Open Local File Folder`**, and **`Mark as Uploaded`** (optional YouTube Shorts URL input -> moves Drive bundle to `Uploaded/` and frees local `.mp4` cache).
+- **Subprocess Safety:** Rich prompts flow over **`stdin`** (never long Windows CLI args) with `HideWindow: true`, `CREATE_NO_WINDOW` (`0x08000000`), Job Object `KILL_ON_JOB_CLOSE`, and `taskkill /T /F /PID` cancellation; supports live NDJSON activity streaming (`shortflow:agent-activity`) and passive `meta.json` detection.
+- **Two Embedded Skills (`skills/embed.go`):**
+  - `skills/short-flow/SKILL.md`: inspects cached `.mp4` natively, reads `context.json`, `channel-profile.md`, `presets.json`, and recent `learnings.jsonl`, optionally queries YouTube Analytics, and outputs 3 title options, description, tags, pinned comment, and rationale into `meta.json`.
+  - `skills/short-flow-channel-audit/SKILL.md`: audits YouTube Analytics to populate the 4 structured `BrandProfile` fields inside Settings.
 
 ---
 
-## 8. Packaging, Updates & Testing (`internal/updater/`, `main.go`)
+## 6. Self-Updater (`internal/updater/`)
 
-- **Build Pipeline:** `cd frontend && npm.cmd run build` -> `go test -count=1 ./...` -> `wails build -s`.
-- **Self-Updater (`internal/updater/`):** Checks public GitHub Releases (`github.com/astric-0/short-flow/releases/latest`), compares semantic versions, lets the client click **Update & Restart** to swap `short-flow.exe` cleanly and refresh the embedded core `SKILL.md` while keeping `channel-profile.md`, `learnings.jsonl`, `settings.json`, and `oauth/` untouched.
-- **Testability (`app_test.go` & package tests):**
-  - Mock Drive interface (`DriveClient` interface), mock Agent runner, real temporary filesystem + `httptest` Range checks so state machine transitions, loose-file wrapping, `meta.json` validation, `learnings.jsonl` append logic, HTTP `206` seeking, and subprocess cancellation run without needing live Google Drive or WebView2.
+- Queries `GET https://api.github.com/repos/astric-0/short-flow/releases/latest` (treating `404` when no releases exist gracefully).
+- Compares semver cleanly (`0.4.0 > 0.3.0-dev`), locates `short-flow.exe` + optional `short-flow.exe.sha256`.
+- **`DownloadAndApply`:** Streams download with tracked progress (`tasks.KindUpdate`), checks exact byte length, verifies Windows `MZ` PE header + `SHA-256` digest, writes `updates/apply-update.ps1`, launches it detached (`CREATE_NO_WINDOW | DETACHED_PROCESS`), and calls `runtime.Quit`.
+- `apply-update.ps1` waits until the exiting PID releases `SingleInstanceLock` (`UniqueId: "short-flow-astric-0-single-instance"`), moves `short-flow.exe` → `short-flow.exe.prev` (`Move-Item -Force`), moves `short-flow.exe.new` → `short-flow.exe` with rollback on failure, and relaunches `short-flow.exe`.
 
 ---
 
-## 9. Phased Implementation Roadmap (For `SHOW-*` Issues)
+## 7. Frontend Architecture (`frontend/src/`)
 
-1. **`SHOW-1` — Go + Wails + React Scaffold & Local Store:** `go.mod`, `wails.json`, `main.go`, `internal/store/` (`settings`, `agents`, `atomic`), daily logs, React shell + theming.
-2. **`SHOW-2` — Google Drive OAuth (`client_secret.json`) & Folder Layout Sync:** Loopback PKCE OAuth, Drive v3 client, Root folder bootstrap (`dump/`, `drafts/<editor>/`, `ToBeUploaded/`, `Uploaded/`, `_archive/`), loose `.mp4` wrapping, `state.json` + `feedback.md` sync.
-3. **`SHOW-3` — On-Demand Video Cache & Loopback HTTP `206` Player:** `internal/cache/`, `internal/media/` (`127.0.0.1` Range server), React `<video>` review player + timestamp notes + `Request Changes` (Copy Feedback) + `Approve` promotion.
-4. **`SHOW-4` — Agent-Agnostic Runner, Embedded Two-Layer Skill & `ToBeUploaded` Review UI:** `internal/ai/` (ACP/CLI + `stdin` + Job Object + watcher fallback), `skills/short-flow/SKILL.md` (`//go:embed`), `channel-profile.md` + `learnings.jsonl`, `ToBeUploaded` AI review & Studio Copy/Upload flow.
-5. **`SHOW-5` — GitHub Releases Self-Updater & Client Polish:** `internal/updater/`, skill version refresh without clobbering `channel-profile.md`, end-to-end release build.
+- **Shell:** `TitleBar.tsx` (status badge, clickable live Background Tasks popover, Upload modal trigger, Drive Sync, Agent pill, Update pill, Theme cycle, frameless window controls), collapsible `Sidebar.tsx` (`OBS Clips`, `Assets`, `Drafts`, `To Be Uploaded`, `Uploaded`, `Setup & Drive`, `Settings`), and `ErrorBoundary.tsx`.
+- **Shared Sync UI:** `FolderMappingCard.tsx`, `FolderPinPill.tsx`, `DriveFolderBrowser.tsx`, `OBSModals.tsx` (`OBSRenameModal`, `OBSTrashModal` single + batch, `OBSConflictModal`, `OBSConfirmPromptModal`, `OBSMigrationModal`).
+- **Feature Views & Modals:** `DraftsView.tsx`, `ToBeUploadedView.tsx`, `StagePreviewView.tsx`, `OBSSyncView.tsx`, `AssetsSyncView.tsx`, `AssetsModals.tsx`, `UploadModal.tsx`, `RenameModal.tsx`, `SettingsModal.tsx`, `OnboardingView.tsx`, `UpdateModal.tsx`.
+
+---
+
+## 8. Build & Test Verification
+
+- **Mocked Offline Testability (`go test -count=1 ./...`):** Covers `app_test.go` plus all unit/integration packages (`ai`, `assets`, `cache`, `media`, `obs`, `pipeline`, `store`, `sync2way`, `tasks`, `updater`) using `httptest` / mock `drive.Client` / `t.TempDir()`.
+- **Release Pipeline:**
+  1. `wails generate module` (whenever `App` methods or structs change)
+  2. `cd frontend; npm.cmd run build` (`tsc && vite build`)
+  3. `go test -count=1 ./...`
+  4. `wails build -trimpath -ldflags "-X main.AppVersion=<semver>"` -> `build/bin/short-flow.exe` + `.sha256` sidecar uploaded to GitHub Releases.
