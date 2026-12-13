@@ -7,12 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // OAuthStatus summarizes local Google Drive OAuth readiness without exposing secrets.
 type OAuthStatus struct {
 	HasClientSecret  bool   `json:"hasClientSecret"`
 	HasToken         bool   `json:"hasToken"`
+	NeedsReconnect   bool   `json:"needsReconnect,omitempty"`
+	AuthError        string `json:"authError,omitempty"`
 	ClientIDPreview  string `json:"clientIdPreview,omitempty"`
 	ClientSecretPath string `json:"clientSecretPath"`
 	TokenPath        string `json:"tokenPath"`
@@ -31,8 +34,11 @@ type googleOAuthClient struct {
 
 // OAuthStore manages client-supplied OAuth JSON and refresh tokens strictly on local disk.
 type OAuthStore struct {
-	secretPath string
-	tokenPath  string
+	mu             sync.RWMutex
+	secretPath     string
+	tokenPath      string
+	needsReconnect bool
+	authError      string
 }
 
 // NewOAuthStore creates an OAuthStore rooted under baseDir/oauth.
@@ -69,6 +75,11 @@ func (o *OAuthStore) ImportClientSecret(raw []byte) (OAuthStatus, error) {
 
 // Status reports current local OAuth readiness.
 func (o *OAuthStore) Status() OAuthStatus {
+	o.mu.RLock()
+	needsReconnect := o.needsReconnect
+	authErr := o.authError
+	o.mu.RUnlock()
+
 	st := OAuthStatus{
 		ClientSecretPath: o.secretPath,
 		TokenPath:        o.tokenPath,
@@ -82,8 +93,28 @@ func (o *OAuthStore) Status() OAuthStatus {
 	}
 	if raw, err := os.ReadFile(o.tokenPath); err == nil && len(strings.TrimSpace(string(raw))) > 2 {
 		st.HasToken = true
+		st.NeedsReconnect = needsReconnect
+		st.AuthError = authErr
 	}
 	return st
+}
+
+// SetReconnectRequired marks the local token as expired/revoked until browser re-auth replaces it.
+func (o *OAuthStore) SetReconnectRequired(reason string) OAuthStatus {
+	o.mu.Lock()
+	o.needsReconnect = true
+	o.authError = strings.TrimSpace(reason)
+	o.mu.Unlock()
+	return o.Status()
+}
+
+// ClearReconnectRequired clears any prior expired-token flag.
+func (o *OAuthStore) ClearReconnectRequired() OAuthStatus {
+	o.mu.Lock()
+	o.needsReconnect = false
+	o.authError = ""
+	o.mu.Unlock()
+	return o.Status()
 }
 
 // ReadClientSecret loads the locally saved client_secret.json bytes.
@@ -96,9 +127,13 @@ func (o *OAuthStore) ReadTokenBytes() ([]byte, error) {
 	return os.ReadFile(o.tokenPath)
 }
 
-// SaveTokenBytes atomically writes OAuth token JSON with owner-only permissions.
+// SaveTokenBytes atomically writes OAuth token JSON with owner-only permissions and resets reconnect state.
 func (o *OAuthStore) SaveTokenBytes(raw []byte) error {
-	return WriteAtomicPerm(o.tokenPath, raw, 0o600)
+	if err := WriteAtomicPerm(o.tokenPath, raw, 0o600); err != nil {
+		return err
+	}
+	o.ClearReconnectRequired()
+	return nil
 }
 
 func maskClientID(id string) string {

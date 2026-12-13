@@ -30,7 +30,9 @@ interface TitleBarProps {
   update?: UpdateInfo;
   tasks: TaskItem[];
   syncing: boolean;
+  connectingDrive?: boolean;
   onSyncDrive: () => void;
+  onReconnectDrive?: () => void;
   onOpenUpload: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
@@ -53,7 +55,9 @@ export function TitleBar({
   update,
   tasks,
   syncing,
+  connectingDrive = false,
   onSyncDrive,
+  onReconnectDrive,
   onOpenUpload,
   onCycleTheme,
   onOpenSettings,
@@ -89,7 +93,7 @@ export function TitleBar({
   const safeTasks = tasks ?? [];
   const running = safeTasks.filter((t) => t.status === 'running');
   const lead = running[0] ?? safeTasks[0];
-  const driveConnected = oauth.hasClientSecret && oauth.hasToken;
+  const driveConnected = Boolean(oauth.hasClientSecret && oauth.hasToken && !oauth.needsReconnect);
 
   const renderTaskIcon = (task: TaskItem) => {
     if (task.status === 'failed') {
@@ -149,31 +153,47 @@ export function TitleBar({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onJumpToSetup}
-          className="hidden sm:flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-full border hover:opacity-85 transition-opacity"
-          style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          title="Google Drive setup & folder status"
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              driveConnected
-                ? 'bg-emerald-400'
+        {oauth.needsReconnect && onReconnectDrive ? (
+          <button
+            type="button"
+            disabled={connectingDrive}
+            onClick={onReconnectDrive}
+            className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full border border-amber-500/50 bg-amber-500/15 text-amber-300 font-medium hover:opacity-90 disabled:opacity-50"
+            title={
+              oauth.authError ||
+              'Google Drive authorization expired — click to sign in again in browser (keeps all folders and settings)'
+            }
+          >
+            <RefreshCw size={11} className={connectingDrive ? 'animate-spin shrink-0' : 'shrink-0'} />
+            <span>{connectingDrive ? 'Reconnecting...' : 'Reconnect Drive'}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onJumpToSetup}
+            className="hidden sm:flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-full border hover:opacity-85 transition-opacity"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            title="Google Drive setup & folder status"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                driveConnected
+                  ? 'bg-emerald-400'
+                  : oauth.hasClientSecret
+                    ? 'bg-amber-400'
+                    : 'bg-zinc-400'
+              }`}
+            />
+            <Cloud size={12} style={{ color: 'var(--text-muted)' }} />
+            <span className="truncate max-w-[140px]">
+              {driveConnected
+                ? driveRootName
                 : oauth.hasClientSecret
-                  ? 'bg-amber-400'
-                  : 'bg-zinc-400'
-            }`}
-          />
-          <Cloud size={12} style={{ color: 'var(--text-muted)' }} />
-          <span className="truncate max-w-[140px]">
-            {driveConnected
-              ? driveRootName
-              : oauth.hasClientSecret
-                ? 'Connect Drive'
-                : 'Setup Needed'}
-          </span>
-        </button>
+                  ? 'Connect Drive'
+                  : 'Setup Needed'}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Center: Seamless Live Activity Pill */}

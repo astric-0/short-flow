@@ -101,12 +101,18 @@ export function Sidebar({
   const setupItem: SidebarNavItem = {
     id: 'setup',
     label: 'Setup & Drive',
-    badge: oauth.hasToken ? 'Ready' : oauth.hasClientSecret ? 'Auth' : 'Setup',
-    hasAlert: !oauth.hasToken,
+    badge: oauth.needsReconnect
+      ? 'Expired'
+      : oauth.hasToken
+        ? 'Ready'
+        : oauth.hasClientSecret
+          ? 'Auth'
+          : 'Setup',
+    hasAlert: !oauth.hasToken || Boolean(oauth.needsReconnect),
     icon: <Wrench size={16} />,
   };
 
-  const driveConnected = oauth.hasClientSecret && oauth.hasToken;
+  const driveConnected = Boolean(oauth.hasClientSecret && oauth.hasToken && !oauth.needsReconnect);
 
   const renderNavButton = (item: SidebarNavItem) => {
     const active = activeSection === item.id;
@@ -268,12 +274,18 @@ export function Sidebar({
                 className={
                   driveConnected
                     ? 'text-emerald-400 font-medium'
-                    : oauth.hasClientSecret
-                      ? 'text-amber-400'
+                    : oauth.needsReconnect || oauth.hasClientSecret
+                      ? 'text-amber-400 font-medium'
                       : 'text-zinc-400'
                 }
               >
-                {driveConnected ? 'Connected' : oauth.hasClientSecret ? 'Sign in needed' : 'No secret'}
+                {driveConnected
+                  ? 'Connected'
+                  : oauth.needsReconnect
+                    ? 'Expired'
+                    : oauth.hasClientSecret
+                      ? 'Sign in needed'
+                      : 'No secret'}
               </span>
             </div>
 

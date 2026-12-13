@@ -1399,6 +1399,8 @@ export namespace store {
 	export class OAuthStatus {
 	    hasClientSecret: boolean;
 	    hasToken: boolean;
+	    needsReconnect?: boolean;
+	    authError?: string;
 	    clientIdPreview?: string;
 	    clientSecretPath: string;
 	    tokenPath: string;
@@ -1411,6 +1413,8 @@ export namespace store {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.hasClientSecret = source["hasClientSecret"];
 	        this.hasToken = source["hasToken"];
+	        this.needsReconnect = source["needsReconnect"];
+	        this.authError = source["authError"];
 	        this.clientIdPreview = source["clientIdPreview"];
 	        this.clientSecretPath = source["clientSecretPath"];
 	        this.tokenPath = source["tokenPath"];

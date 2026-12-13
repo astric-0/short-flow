@@ -20,6 +20,7 @@ import type {
   FeedbackNote,
   MetaData,
   NavSection,
+  OAuthStatus,
   OBSConflictResolution,
   OBSFolderPin,
   OBSScanState,
@@ -68,6 +69,7 @@ export function App() {
   const [activityByShort, setActivityByShort] = useState<Record<string, AgentActivityEvent[]>>({});
   const [loadError, setLoadError] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [connectingDrive, setConnectingDrive] = useState(false);
   const [obsScanning, setObsScanning] = useState(false);
   const [assetsScanning, setAssetsScanning] = useState(false);
 
@@ -152,6 +154,9 @@ export function App() {
     const unsubCache = onWailsEvent<number>('shortflow:cache', (cacheBytes) => {
       setBoot((prev) => (prev ? { ...prev, cacheBytes: Number(cacheBytes) || 0 } : prev));
     });
+    const unsubOAuth = onWailsEvent<OAuthStatus>('shortflow:oauth', (oauth) => {
+      setBoot((prev) => (prev ? { ...prev, oauth } : prev));
+    });
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
@@ -162,6 +167,7 @@ export function App() {
       if (typeof unsubAssets === 'function') unsubAssets();
       if (typeof unsubUpdate === 'function') unsubUpdate();
       if (typeof unsubCache === 'function') unsubCache();
+      if (typeof unsubOAuth === 'function') unsubOAuth();
     };
   }, [refreshBootstrap]);
 
@@ -174,7 +180,9 @@ export function App() {
     if (theme === 'purple') root.classList.add('purple');
   }, [boot?.settings.theme]);
 
-  const hasBootDrive = Boolean(boot?.oauth.hasClientSecret && boot?.oauth.hasToken);
+  const hasBootDrive = Boolean(
+    boot?.oauth.hasClientSecret && boot?.oauth.hasToken && !boot?.oauth.needsReconnect
+  );
   useEffect(() => {
     if (section === 'obs' && hasBootDrive) {
       setObsScanning(true);
@@ -217,7 +225,9 @@ export function App() {
 
   const activeAgent =
     boot.agents.find((a) => a.id === boot.settings.activeAgentId) ?? boot.agents[0];
-  const driveConnected = boot.oauth.hasClientSecret && boot.oauth.hasToken;
+  const driveConnected = Boolean(
+    boot.oauth.hasClientSecret && boot.oauth.hasToken && !boot.oauth.needsReconnect
+  );
 
   const handleSaveSettings = async (next: Settings) => {
     const saved = await api.saveSettings(next);
@@ -247,8 +257,18 @@ export function App() {
   };
 
   const handleConnectDrive = async () => {
-    const nextState = await api.connectGoogleDrive();
-    setBoot(nextState);
+    setConnectingDrive(true);
+    try {
+      const nextState = await api.connectGoogleDrive();
+      setBoot(nextState);
+      if (section === 'obs') {
+        api.scanOBSWithDrive().catch(() => {});
+      } else if (section === 'assets') {
+        api.scanAssetsWithDrive().catch(() => {});
+      }
+    } finally {
+      setConnectingDrive(false);
+    }
   };
 
   const handleSelectDriveRoot = async (folderId: string, folderName: string) => {
@@ -620,7 +640,11 @@ export function App() {
         update={boot.update}
         tasks={boot.tasks}
         syncing={syncing}
+        connectingDrive={connectingDrive}
         onSyncDrive={handleSyncDrive}
+        onReconnectDrive={() => {
+          handleConnectDrive().catch(() => {});
+        }}
         onOpenUpload={() => setUploadOpen(true)}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setSettingsOpen(true)}

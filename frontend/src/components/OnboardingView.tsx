@@ -63,7 +63,7 @@ export function OnboardingView({
   const [selectedExistingId, setSelectedExistingId] = useState(settings.driveRootFolderId || '');
 
   const activeAgent = agents.find((a) => a.id === settings.activeAgentId) ?? agents[0];
-  const driveConnected = oauth.hasClientSecret && oauth.hasToken;
+  const driveConnected = Boolean(oauth.hasClientSecret && oauth.hasToken && !oauth.needsReconnect);
 
   const runAction = async (fn: () => Promise<void>, okMessage: string) => {
     setError('');
@@ -208,9 +208,26 @@ export function OnboardingView({
                 : 'bg-amber-500/15 text-amber-400'
             }`}
           >
-            {driveConnected ? 'Connected' : 'Pending Sign-In'}
+            {driveConnected
+              ? 'Connected'
+              : oauth.needsReconnect
+                ? 'Session Expired'
+                : 'Pending Sign-In'}
           </span>
         </div>
+
+        {oauth.needsReconnect && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300 flex items-start gap-2">
+            <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+            <div>
+              <div className="font-semibold">Google Drive session expired or was revoked</div>
+              <div className="text-[11px] opacity-90">
+                {oauth.authError ||
+                  'Click Reconnect Google Drive below to sign in again. All folder mappings and pins remain intact.'}
+              </div>
+            </div>
+          </div>
+        )}
 
         <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
           Sign in via browser PKCE OAuth (`drive` scope) to bootstrap{' '}
@@ -230,7 +247,7 @@ export function OnboardingView({
             style={{ background: 'var(--accent)' }}
           >
             <Cloud size={13} />
-            {driveConnected ? 'Reconnect Google Drive' : 'Connect Google Drive'}
+            {driveConnected || oauth.needsReconnect ? 'Reconnect Google Drive' : 'Connect Google Drive'}
           </button>
 
           {driveConnected && (

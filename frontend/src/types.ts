@@ -49,6 +49,8 @@ export interface AgentStatus {
 export interface OAuthStatus {
   hasClientSecret: boolean;
   hasToken: boolean;
+  needsReconnect?: boolean;
+  authError?: string;
   clientIdPreview?: string;
   clientSecretPath: string;
   tokenPath: string;

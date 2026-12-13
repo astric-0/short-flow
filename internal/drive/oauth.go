@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"short-flow/internal/store"
+	"strings"
 	"sync"
 	"time"
 
@@ -129,6 +130,11 @@ func ConnectWithBrowser(ctx context.Context, oauthStore *store.OAuthStore, openB
 
 // NewClientFromStore builds an authenticated Google Drive API client using client_secret.json + token.json.
 func NewClientFromStore(ctx context.Context, oauthStore *store.OAuthStore) (Client, error) {
+	return NewClientFromStoreWithHook(ctx, oauthStore, nil)
+}
+
+// NewClientFromStoreWithHook builds an authenticated Google Drive API client and invokes onReconnect if Google rejects the refresh token.
+func NewClientFromStoreWithHook(ctx context.Context, oauthStore *store.OAuthStore, onReconnect func(store.OAuthStatus)) (Client, error) {
 	if oauthStore == nil {
 		return nil, errors.New("oauth store unavailable")
 	}
@@ -161,15 +167,32 @@ func NewClientFromStore(ctx context.Context, oauthStore *store.OAuthStore) (Clie
 				_ = oauthStore.SaveTokenBytes(append(raw, '\n'))
 			}
 		},
+		onInvalidGrant: func(err error) {
+			st := oauthStore.SetReconnectRequired("Google Drive authorization expired or was revoked — click Reconnect Drive.")
+			if onReconnect != nil {
+				onReconnect(st)
+			}
+		},
 	}
 	return newGoogleClient(ctx, ts)
 }
 
+// IsInvalidGrantError reports whether err reflects an expired or revoked Google OAuth refresh token.
+func IsInvalidGrantError(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "invalid_grant") ||
+		strings.Contains(lower, "token has been expired or revoked")
+}
+
 type persistingTokenSource struct {
-	mu    sync.Mutex
-	inner oauth2.TokenSource
-	last  oauth2.Token
-	save  func(oauth2.Token)
+	mu             sync.Mutex
+	inner          oauth2.TokenSource
+	last           oauth2.Token
+	save           func(oauth2.Token)
+	onInvalidGrant func(error)
 }
 
 func (p *persistingTokenSource) Token() (*oauth2.Token, error) {
@@ -177,6 +200,12 @@ func (p *persistingTokenSource) Token() (*oauth2.Token, error) {
 	defer p.mu.Unlock()
 	tok, err := p.inner.Token()
 	if err != nil {
+		if IsInvalidGrantError(err) {
+			if p.onInvalidGrant != nil {
+				p.onInvalidGrant(err)
+			}
+			return nil, fmt.Errorf("Google Drive authorization expired or was revoked — click Reconnect Drive: %w", err)
+		}
 		return nil, err
 	}
 	if tok.AccessToken != p.last.AccessToken || tok.RefreshToken != p.last.RefreshToken {

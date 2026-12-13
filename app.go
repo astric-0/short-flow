@@ -195,7 +195,9 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	if a.driveClient == nil {
 		a.driveClient = func(ctx context.Context) (drive.Client, error) {
-			return drive.NewClientFromStore(ctx, a.oauth)
+			return drive.NewClientFromStoreWithHook(ctx, a.oauth, func(st store.OAuthStatus) {
+				a.emit("shortflow:oauth", st)
+			})
 		}
 	}
 	a.tasks = tasks.NewTracker(func(snapshot []tasks.Task) {
@@ -484,11 +486,13 @@ func (a *App) ConnectGoogleDrive() (BootstrapState, error) {
 	authCtx, cancelTimeout := context.WithTimeout(taskCtx, 3*time.Minute)
 	defer cancelTimeout()
 
-	if _, err := drive.ConnectWithBrowser(authCtx, a.oauth, a.openBrowser); err != nil {
+	st, err := drive.ConnectWithBrowser(authCtx, a.oauth, a.openBrowser)
+	if err != nil {
 		a.tasks.Fail(taskID, err)
 		a.logs.Error("ConnectGoogleDrive failed: %v", err)
 		return BootstrapState{}, err
 	}
+	a.emit("shortflow:oauth", st)
 	a.tasks.Complete(taskID, "Google Drive connected")
 
 	if _, err := a.SyncDrive(); err != nil {
