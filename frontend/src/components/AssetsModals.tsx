@@ -90,7 +90,7 @@ export function MoveCategoryModal({
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
       <form
         onSubmit={submit}
-        className="w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden text-xs"
+        className="sf-modal-enter w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div
@@ -259,7 +259,7 @@ export function NewCategoryModal({
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
       <form
         onSubmit={submit}
-        className="w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
+        className="sf-modal-enter w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div
@@ -380,7 +380,7 @@ export function AssetPreviewDrawer({
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end">
       <div
-        className="w-full max-w-2xl h-full border-l shadow-2xl flex flex-col text-xs"
+        className="sf-drawer-enter w-full max-w-2xl h-full border-l shadow-2xl flex flex-col text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         {/* Header */}

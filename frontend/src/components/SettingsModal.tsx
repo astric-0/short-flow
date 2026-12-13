@@ -187,7 +187,7 @@ export function SettingsModal({
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div
-        className="w-full max-w-2xl max-h-[88vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden"
+        className="sf-modal-enter w-full max-w-2xl max-h-[88vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         {/* Header */}

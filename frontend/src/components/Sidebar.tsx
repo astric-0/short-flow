@@ -119,7 +119,7 @@ export function Sidebar({
         title={
           collapsed
             ? `${item.label}${item.badge !== undefined ? ` (${item.badge})` : ''}`
-            : undefined
+            : `Switch to ${item.label}`
         }
         className={`relative w-full flex items-center ${
           collapsed ? 'justify-center p-2.5' : 'justify-between gap-2 px-2.5 py-2'

@@ -65,6 +65,7 @@ import type {
 interface AssetsSyncViewProps {
   scan: AssetsScanState;
   driveConnected: boolean;
+  scanning?: boolean;
   tasks: TaskItem[];
   onPickLocalDir: () => Promise<void>;
   onGetMigrationInfo: (oldDriveFolderId: string) => Promise<OBSMigrationInfo>;
@@ -144,6 +145,7 @@ function previewIcon(kind: string) {
 export function AssetsSyncView({
   scan,
   driveConnected,
+  scanning = false,
   tasks,
   onPickLocalDir,
   onGetMigrationInfo,
@@ -947,8 +949,11 @@ export function AssetsSyncView({
     );
   };
 
+  const isRefreshing = scanning || rescanning;
+
   return (
     <div className="h-full flex flex-col p-5 gap-4 overflow-y-auto text-xs">
+      {isRefreshing && <div className="sf-net-bar shrink-0" />}
       {/* Header + Top Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -970,6 +975,11 @@ export function AssetsSyncView({
               >
                 {scan.driveScanned ? 'Live Local ↔ Drive' : 'Offline Local Scan'}
               </span>
+              {isRefreshing && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 animate-pulse">
+                  Checking Drive...
+                </span>
+              )}
             </div>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
               Nested category tree · drafts/ team gateway · Drive Source of Truth on Pull · universal preview
@@ -980,12 +990,13 @@ export function AssetsSyncView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={busy || rescanning || Boolean(runningAssetsTask)}
+            disabled={busy || isRefreshing || Boolean(runningAssetsTask)}
             onClick={handleRescan}
+            title="Rescan local asset tree and Google Drive folders"
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
           >
-            <RefreshCw size={13} className={rescanning ? 'animate-spin' : ''} /> Rescan
+            <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} /> Rescan
           </button>
 
           {(scan.freeableLocalCount ?? 0) > 0 && (
@@ -993,6 +1004,7 @@ export function AssetsSyncView({
               type="button"
               disabled={busy || !driveConnected || Boolean(runningAssetsTask)}
               onClick={() => promptFreeUpLocal('')}
+              title="Move verified-synced local category copies to Recycle Bin while keeping Google Drive copies"
               className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45 text-sky-300"
               style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
             >
@@ -1005,6 +1017,7 @@ export function AssetsSyncView({
             type="button"
             disabled={busy || !scan.localDir || Boolean(runningAssetsTask)}
             onClick={() => setNewCategoryOpen(true)}
+            title="Create a new category or nested subfolder"
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
           >

@@ -54,6 +54,7 @@ interface OBSSyncViewProps {
   scan: OBSScanState;
   pipeline: PipelineSnapshot;
   driveConnected: boolean;
+  scanning?: boolean;
   tasks: TaskItem[];
   onPickLocalDir: () => Promise<void>;
   onGetMigrationInfo: (oldDriveFolderId: string) => Promise<OBSMigrationInfo>;
@@ -106,6 +107,7 @@ export function OBSSyncView({
   scan,
   pipeline,
   driveConnected,
+  scanning = false,
   tasks,
   onPickLocalDir,
   onGetMigrationInfo,
@@ -591,9 +593,11 @@ export function OBSSyncView({
   };
 
   const openRootCount = scan.openRootCount ?? 0;
+  const isRefreshing = scanning || rescanning;
 
   return (
     <div className="h-full flex flex-col p-5 gap-4 overflow-y-auto text-xs">
+      {isRefreshing && <div className="sf-net-bar shrink-0" />}
       {/* Header + Sync Action */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -615,6 +619,11 @@ export function OBSSyncView({
               >
                 {scan.driveScanned ? 'Live Local ↔ Drive' : 'Offline Local Scan'}
               </span>
+              {isRefreshing && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 animate-pulse">
+                  Checking Drive...
+                </span>
+              )}
             </div>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
               2-way manual Local ↔ Drive diff manager · 4:00 AM stream day rollover · safe active-writer guard
@@ -625,12 +634,13 @@ export function OBSSyncView({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={busy || rescanning || Boolean(runningOBSTask)}
+            disabled={busy || isRefreshing || Boolean(runningOBSTask)}
             onClick={handleRescan}
+            title="Refresh local folder & Google Drive differences"
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
           >
-            <RefreshCw size={13} className={rescanning ? 'animate-spin' : ''} /> Rescan
+            <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} /> Rescan
           </button>
 
           {(scan.freeableLocalCount ?? 0) > 0 && (

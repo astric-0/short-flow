@@ -68,6 +68,8 @@ export function App() {
   const [activityByShort, setActivityByShort] = useState<Record<string, AgentActivityEvent[]>>({});
   const [loadError, setLoadError] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [obsScanning, setObsScanning] = useState(false);
+  const [assetsScanning, setAssetsScanning] = useState(false);
 
   const refreshBootstrap = useCallback(async () => {
     try {
@@ -175,10 +177,18 @@ export function App() {
   const hasBootDrive = Boolean(boot?.oauth.hasClientSecret && boot?.oauth.hasToken);
   useEffect(() => {
     if (section === 'obs' && hasBootDrive) {
-      api.scanOBSWithDrive().catch(() => {});
+      setObsScanning(true);
+      api
+        .scanOBSWithDrive()
+        .catch(() => {})
+        .finally(() => setObsScanning(false));
     }
     if (section === 'assets' && hasBootDrive) {
-      api.scanAssetsWithDrive().catch(() => {});
+      setAssetsScanning(true);
+      api
+        .scanAssetsWithDrive()
+        .catch(() => {})
+        .finally(() => setAssetsScanning(false));
     }
   }, [section, hasBootDrive]);
 
@@ -642,11 +652,13 @@ export function App() {
         />
 
         <main className="flex-1 min-w-0 min-h-0 overflow-y-auto">
+          <div key={section} className="h-full sf-view-enter">
           {section === 'obs' && (
             <OBSSyncView
               scan={boot.obs}
               pipeline={boot.pipeline}
               driveConnected={driveConnected}
+              scanning={obsScanning}
               tasks={boot.tasks}
               onPickLocalDir={handlePickOBSLocalDir}
               onGetMigrationInfo={(oldId) => api.getOBSMigrationInfo(oldId)}
@@ -676,6 +688,7 @@ export function App() {
             <AssetsSyncView
               scan={boot.assets}
               driveConnected={driveConnected}
+              scanning={assetsScanning}
               tasks={boot.tasks}
               onPickLocalDir={handlePickAssetsLocalDir}
               onGetMigrationInfo={(oldId) => api.getAssetsMigrationInfo(oldId)}
@@ -798,6 +811,7 @@ export function App() {
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
             />
           )}
+          </div>
         </main>
       </div>
 

@@ -8,10 +8,10 @@ interface FolderPinPillProps {
   onChange: (nextPin: OBSFolderPin) => void;
 }
 
-const MODES: { id: '' | 'drive_only' | 'local_only'; label: string }[] = [
-  { id: '', label: '2-Way' },
-  { id: 'drive_only', label: 'Drive Only' },
-  { id: 'local_only', label: 'Local Only' },
+const MODES: { id: '' | 'drive_only' | 'local_only'; label: string; tip: string }[] = [
+  { id: '', label: '2-Way', tip: '2-Way Sync: monitor and sync differences across Local & Google Drive' },
+  { id: 'drive_only', label: 'Drive Only', tip: 'Drive Only: silence missing-local warnings and allow freeing local space' },
+  { id: 'local_only', label: 'Local Only', tip: 'Local Only: collapse folder and block uploads to Google Drive' },
 ];
 
 export function FolderPinPill({
@@ -59,6 +59,7 @@ export function FolderPinPill({
               if (!isInherited && normalized === mode.id) return;
               onChange(mode.id);
             }}
+            title={mode.tip}
             className="px-2 py-0.5 font-medium transition-colors disabled:opacity-45"
             style={{ background: bg, color }}
           >
