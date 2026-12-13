@@ -863,7 +863,8 @@ export function OBSSyncView({
                   const fBadge = FOLDER_BADGE[grp.folderStatus] ?? FOLDER_BADGE.synced;
                   const canUploadFolder =
                     grp.pin !== 'local_only' && grp.items.some((it) => it.canUpload);
-                  const canDownloadFolder = grp.items.some((it) => it.canDownload);
+                  const canDownloadFolder =
+                    grp.pin !== 'drive_only' && grp.items.some((it) => it.canDownload);
 
                   return (
                     <div
@@ -979,7 +980,7 @@ export function OBSSyncView({
                             onChange={(nextPin) => handlePinFolderClick(grp, nextPin)}
                           />
 
-                          {grp.driveUrl && (
+                          {grp.pin !== 'local_only' && grp.driveUrl && (
                             <button
                               type="button"
                               onClick={() => onOpenExternalUrl(grp.driveUrl!)}

@@ -239,8 +239,9 @@ export function StagePreviewView({
                     onClick={() => onOpenPath(playback.localPath)}
                     className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-85"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                    title="Show cached file in Explorer"
                   >
-                    <FolderOpen size={13} /> Open Local File
+                    <FolderOpen size={13} /> Show in Explorer
                   </button>
                 )}
                 {activeItem.driveFolderUrl && (

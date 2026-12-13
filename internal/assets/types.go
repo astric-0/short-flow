@@ -96,6 +96,7 @@ type FolderGroup struct {
 	Depth              int          `json:"depth"`
 	IsDrafts           bool         `json:"isDrafts"`
 	IsRoot             bool         `json:"isRoot"`
+	LocalExists        bool         `json:"localExists"`
 	DriveFolderID      string       `json:"driveFolderId,omitempty"`
 	DriveURL           string       `json:"driveUrl,omitempty"`
 	Pin                FolderPin    `json:"pin"`

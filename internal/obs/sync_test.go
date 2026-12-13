@@ -607,6 +607,15 @@ func TestOBSDriveCollisionDownloadRenameTrashPinsAndMigration(t *testing.T) {
 	if err != nil || syncDO.State.DriveOnlyCount == 0 {
 		t.Fatalf("DriveOnly SyncOpenClips failed: %+v err=%v", syncDO, err)
 	}
+	for _, g := range syncDO.State.Sessions {
+		if g.SessionDate == "2026-12-12" {
+			for _, it := range g.Items {
+				if it.CanDownload {
+					t.Fatalf("expected CanDownload=false inside Drive Only pinned folder, got %+v", it)
+				}
+			}
+		}
+	}
 	if _, statErr := os.Stat(unbacked); !os.IsNotExist(statErr) {
 		t.Fatalf("expected DriveOnly loose file moved to Recycle Bin after verified Drive upload")
 	}

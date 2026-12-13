@@ -435,6 +435,7 @@ export interface AssetFolderGroup {
   depth: number;
   isDrafts: boolean;
   isRoot: boolean;
+  localExists?: boolean;
   driveFolderId?: string;
   driveUrl?: string;
   pin: OBSFolderPin;

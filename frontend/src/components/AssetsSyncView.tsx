@@ -676,22 +676,23 @@ export function AssetsSyncView({
               </button>
             )}
 
-            {grp.relPath !== '.' && (
-              <button
-                type="button"
-                onClick={() =>
-                  handleOpenLocalPath(scan.localDir ? `${scan.localDir}\\${grp.relPath.replace(/\//g, '\\')}` : '')
-                }
-                disabled={!scan.localDir}
-                className="p-1 rounded border hover:opacity-85 disabled:opacity-40"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                title="Open Category in Explorer"
-              >
-                <FolderOpen size={12} />
-              </button>
-            )}
+            {grp.relPath !== '.' &&
+              scan.localDir &&
+              (grp.localExists ?? grp.items.some((i) => i.localExists)) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenLocalPath(`${scan.localDir}\\${grp.relPath.replace(/\//g, '\\')}`)
+                  }
+                  className="p-1 rounded border hover:opacity-85"
+                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                  title="Open Category in Explorer"
+                >
+                  <FolderOpen size={12} />
+                </button>
+              )}
 
-            {grp.driveUrl && (
+            {grp.effectivePin !== 'local_only' && grp.driveUrl && (
               <button
                 type="button"
                 onClick={() => onOpenExternalUrl(grp.driveUrl!)}
@@ -703,7 +704,7 @@ export function AssetsSyncView({
               </button>
             )}
 
-            {pullKeys.length > 0 && driveConnected && (
+            {grp.effectivePin !== 'drive_only' && pullKeys.length > 0 && driveConnected && (
               <button
                 type="button"
                 disabled={busy}
@@ -716,19 +717,22 @@ export function AssetsSyncView({
               </button>
             )}
 
-            {pushKeys.length > 0 && driveConnected && scan.driveFolderId && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  handlePush(pushKeys, null, `Pushed ${pushKeys.length} file(s) from "${grp.relPath}".`)
-                }
-                className="flex items-center gap-1 px-2 py-1 rounded text-white text-[10px] font-medium hover:opacity-90"
-                style={{ background: 'var(--accent)' }}
-              >
-                <Upload size={10} /> Push ({pushKeys.length})
-              </button>
-            )}
+            {grp.effectivePin !== 'local_only' &&
+              pushKeys.length > 0 &&
+              driveConnected &&
+              scan.driveFolderId && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    handlePush(pushKeys, null, `Pushed ${pushKeys.length} file(s) from "${grp.relPath}".`)
+                  }
+                  className="flex items-center gap-1 px-2 py-1 rounded text-white text-[10px] font-medium hover:opacity-90"
+                  style={{ background: 'var(--accent)' }}
+                >
+                  <Upload size={10} /> Push ({pushKeys.length})
+                </button>
+              )}
 
             {canPin && grp.effectivePin !== 'local_only' && grp.freeableLocalCount > 0 && driveConnected && (
               <button
@@ -793,9 +797,17 @@ export function AssetsSyncView({
                       {previewIcon(it.previewKind)}
                       <button
                         type="button"
-                        onClick={() => handleOpenPreview(it)}
+                        onClick={() =>
+                          it.isGoogleDoc && it.driveUrl
+                            ? onOpenExternalUrl(it.driveUrl)
+                            : handleOpenPreview(it)
+                        }
                         className="font-medium text-left truncate hover:underline"
-                        title={`Preview ${it.fileName}`}
+                        title={
+                          it.isGoogleDoc
+                            ? `Open Google Doc "${it.fileName}" in browser`
+                            : `Preview ${it.fileName}`
+                        }
                       >
                         {it.fileName}
                       </button>
@@ -839,15 +851,29 @@ export function AssetsSyncView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenPreview(it)}
-                        className="flex items-center gap-1 px-2 py-1 rounded border text-[10px] hover:opacity-85"
-                        style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                        title="Preview Asset"
-                      >
-                        <Eye size={11} /> Preview
-                      </button>
+                      {it.isGoogleDoc ? (
+                        it.driveUrl && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenExternalUrl(it.driveUrl!)}
+                            className="flex items-center gap-1 px-2 py-1 rounded border text-[10px] text-teal-300 hover:opacity-85"
+                            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                            title="Open Google Workspace document in browser"
+                          >
+                            <ExternalLink size={11} /> Open Doc
+                          </button>
+                        )
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPreview(it)}
+                          className="flex items-center gap-1 px-2 py-1 rounded border text-[10px] hover:opacity-85"
+                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          title="Preview Asset"
+                        >
+                          <Eye size={11} /> Preview
+                        </button>
+                      )}
 
                       {it.canCategorize && (
                         <button
@@ -889,7 +915,7 @@ export function AssetsSyncView({
                         </button>
                       )}
 
-                      {it.localPath && (
+                      {it.localExists && it.localPath && (
                         <button
                           type="button"
                           onClick={() => handleOpenLocalPath(it.localPath!)}
@@ -901,17 +927,20 @@ export function AssetsSyncView({
                         </button>
                       )}
 
-                      {it.driveUrl && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenExternalUrl(it.driveUrl!)}
-                          className="p-1 rounded border text-sky-300 hover:opacity-85"
-                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                          title="Open File in Google Drive"
-                        >
-                          <ExternalLink size={11} />
-                        </button>
-                      )}
+                      {!it.isGoogleDoc &&
+                        it.driveExists &&
+                        it.driveUrl &&
+                        grp.effectivePin !== 'local_only' && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenExternalUrl(it.driveUrl!)}
+                            className="p-1 rounded border text-sky-300 hover:opacity-85"
+                            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                            title="Open File in Google Drive"
+                          >
+                            <ExternalLink size={11} />
+                          </button>
+                        )}
 
                       {it.canRename && (
                         <button

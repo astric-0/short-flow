@@ -155,10 +155,11 @@ func (m *Manager) scanInternal(ctx context.Context, cli drive.Client, cfg Config
 	}
 
 	dirDisplay := map[string]string{"drafts": "drafts"}
+	dirHasLocal := map[string]bool{}
 	localFiles := make(map[string]localFileRec)
 
 	if cleanLocal != "" {
-		if err := m.scanLocalTree(cleanLocal, dirDisplay, localFiles); err != nil {
+		if err := m.scanLocalTree(cleanLocal, dirDisplay, dirHasLocal, localFiles); err != nil {
 			state.ScanError = err.Error()
 		}
 	}
@@ -225,6 +226,7 @@ func (m *Manager) scanInternal(ctx context.Context, cli drive.Client, cfg Config
 			Depth:         depth,
 			IsDrafts:      isDrafts,
 			IsRoot:        isRoot,
+			LocalExists:   dirHasLocal[normDir],
 			DriveFolderID: dfID,
 			DriveURL:      dURL,
 			Pin:           pin,
@@ -499,6 +501,7 @@ func (m *Manager) scanInternal(ctx context.Context, cli drive.Client, cfg Config
 func (m *Manager) scanLocalTree(
 	cleanLocal string,
 	dirDisplay map[string]string,
+	dirHasLocal map[string]bool,
 	outFiles map[string]localFileRec,
 ) error {
 	info, err := os.Stat(cleanLocal)
@@ -508,6 +511,7 @@ func (m *Manager) scanLocalTree(
 	if !info.IsDir() {
 		return fmt.Errorf("%s is not a folder", cleanLocal)
 	}
+	dirHasLocal[""] = true
 
 	return filepath.WalkDir(cleanLocal, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -530,6 +534,7 @@ func (m *Manager) scanLocalTree(
 		relSlash := filepath.ToSlash(rel)
 		if d.IsDir() {
 			norm := strings.ToLower(relSlash)
+			dirHasLocal[norm] = true
 			if _, exists := dirDisplay[norm]; !exists {
 				dirDisplay[norm] = relSlash
 			}
@@ -545,6 +550,7 @@ func (m *Manager) scanLocalTree(
 			relDir = ""
 		}
 		normDir := strings.ToLower(relDir)
+		dirHasLocal[normDir] = true
 		if relDir != "" {
 			if _, exists := dirDisplay[normDir]; !exists {
 				dirDisplay[normDir] = relDir
@@ -695,7 +701,7 @@ func applyAssetCapabilities(item *AssetItem, effPin FolderPin, driveScanned bool
 	item.CanCategorize = item.LocalExists || (driveScanned && item.DriveExists)
 	item.CanUpload = item.LocalExists && effPin != PinLocalOnly &&
 		(item.Status == StatusLocalOnly || item.Status == StatusModified || item.Status == StatusConflict)
-	item.CanDownload = driveScanned && item.DriveExists &&
+	item.CanDownload = driveScanned && item.DriveExists && effPin != PinDriveOnly &&
 		(item.Status == StatusDriveOnly || item.Status == StatusModified || item.Status == StatusConflict)
 }
 

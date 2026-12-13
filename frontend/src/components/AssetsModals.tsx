@@ -59,20 +59,28 @@ export function MoveCategoryModal({
   const [syncAfterMove, setSyncAfterMove] = useState(driveConnected);
   const [submitErr, setSubmitErr] = useState('');
 
+  const commonSourceDir = useMemo(() => {
+    if (items.length === 0) return '';
+    const first = (items[0].relDir || '').toLowerCase();
+    return items.every((it) => (it.relDir || '').toLowerCase() === first) ? first : '';
+  }, [items]);
+
   useEffect(() => {
     if (items.length === 0) return;
     setSubmitErr('');
     setSyncAfterMove(driveConnected);
-    const firstNonDraft = categories.find((c) => c.toLowerCase() !== 'drafts');
-    setTargetDir(firstNonDraft || 'General');
-  }, [items, categories, driveConnected]);
+    const firstOther = categories.find(
+      (c) => c.toLowerCase() !== 'drafts' && c.toLowerCase() !== commonSourceDir
+    );
+    setTargetDir(firstOther || 'General');
+  }, [items, categories, driveConnected, commonSourceDir]);
 
   if (items.length === 0) return null;
 
   const check = sanitizeCategoryInput(targetDir);
   const quickChoices = Array.from(
     new Set([...categories.filter((c) => c.toLowerCase() !== 'drafts'), 'drafts'])
-  );
+  ).filter((c) => c.toLowerCase() !== commonSourceDir);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -374,7 +382,7 @@ export function AssetPreviewDrawer({
   if (!item) return null;
 
   const kind = preview?.previewKind || item.previewKind;
-  const localPath = preview?.localPath || item.localPath || '';
+  const localPath = preview?.localPath || (item.localExists ? item.localPath : '') || '';
   const driveUrl = preview?.driveUrl || item.driveUrl || '';
 
   return (

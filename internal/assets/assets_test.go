@@ -359,4 +359,17 @@ func TestAssetsNestedTreeDraftsGatewayCategorizePinsAndPreview(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(localAssets, "drafts", "notes.txt")); err != nil {
 		t.Fatalf("drafts/notes.txt must NOT be removed by global FreeUpSyncedLocal: %v", err)
 	}
+	// Categories auto-pinned DriveOnly must suppress PullDriveCount and CanDownload until marked 2-Way.
+	if freeRes.State.PullDriveCount != 0 {
+		t.Fatalf("expected PullDriveCount=0 for DriveOnly auto-pinned folders, got %d", freeRes.State.PullDriveCount)
+	}
+	for _, g := range freeRes.State.Folders {
+		if g.EffectivePin == PinDriveOnly {
+			for _, it := range g.Items {
+				if it.CanDownload {
+					t.Fatalf("expected CanDownload=false inside DriveOnly folder %q, got %+v", g.RelPath, it)
+				}
+			}
+		}
+	}
 }

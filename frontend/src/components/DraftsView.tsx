@@ -645,7 +645,7 @@ export function DraftsView({
                     onClick={() => onOpenPath(playback.localPath)}
                     className="p-1.5 rounded-lg border hover:opacity-85"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                    title="Reveal cached video file in Explorer"
+                    title="Show cached video file in Explorer"
                   >
                     <FolderOpen size={13} />
                   </button>

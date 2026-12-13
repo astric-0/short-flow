@@ -712,7 +712,7 @@ func applyItemCapabilities(item *ClipItem, pin FolderPin, driveScanned bool) {
 	item.CanRename = item.LocalExists || item.DriveExists
 	item.CanUpload = item.LocalExists && pin != PinLocalOnly &&
 		(item.Status == StatusLocalOnly || item.Status == StatusModified || item.Status == StatusConflict)
-	item.CanDownload = driveScanned && item.DriveExists &&
+	item.CanDownload = driveScanned && item.DriveExists && pin != PinDriveOnly &&
 		(item.Status == StatusDriveOnly || item.Status == StatusModified || item.Status == StatusConflict)
 }
 

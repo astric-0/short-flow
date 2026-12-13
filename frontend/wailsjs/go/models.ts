@@ -133,6 +133,7 @@ export namespace assets {
 	    depth: number;
 	    isDrafts: boolean;
 	    isRoot: boolean;
+	    localExists: boolean;
 	    driveFolderId?: string;
 	    driveUrl?: string;
 	    pin: string;
@@ -164,6 +165,7 @@ export namespace assets {
 	        this.depth = source["depth"];
 	        this.isDrafts = source["isDrafts"];
 	        this.isRoot = source["isRoot"];
+	        this.localExists = source["localExists"];
 	        this.driveFolderId = source["driveFolderId"];
 	        this.driveUrl = source["driveUrl"];
 	        this.pin = source["pin"];
