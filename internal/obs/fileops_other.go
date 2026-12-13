@@ -2,12 +2,12 @@
 
 package obs
 
-import "errors"
+import "short-flow/internal/sync2way"
 
 func isFileWriteLocked(path string) bool {
-	return false
+	return sync2way.IsFileWriteLocked(path)
 }
 
 func moveToRecycleBin(path string) error {
-	return errors.New("moving local files to Recycle Bin is only supported on Windows")
+	return sync2way.MoveToRecycleBin(path)
 }

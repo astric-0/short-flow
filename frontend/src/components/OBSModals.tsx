@@ -11,13 +11,28 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  OBSClipItem,
-  OBSConflictItem,
   OBSConflictResolution,
   OBSFolderPin,
   OBSMigrationInfo,
   OBSTrashTarget,
 } from '../types';
+
+export interface SyncItemLike {
+  key: string;
+  fileName: string;
+  localExists: boolean;
+  driveExists: boolean;
+  sizeBytes: number;
+}
+
+export interface SyncConflictLike {
+  key: string;
+  fileName: string;
+  localSizeBytes: number;
+  driveSizeBytes: number;
+  driveFileId: string;
+  reason: string;
+}
 
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -44,13 +59,20 @@ function validateClientFilename(raw: string, oldName: string): { valid: boolean;
 }
 
 export interface RenameModalProps {
-  item: OBSClipItem | null;
+  item: SyncItemLike | null;
   busy: boolean;
+  titleLabel?: string;
   onClose: () => void;
   onConfirm: (itemKey: string, newName: string) => Promise<void>;
 }
 
-export function OBSRenameModal({ item, busy, onClose, onConfirm }: RenameModalProps) {
+export function OBSRenameModal({
+  item,
+  busy,
+  titleLabel = 'Rename File',
+  onClose,
+  onConfirm,
+}: RenameModalProps) {
   const [draftName, setDraftName] = useState('');
   const [submitErr, setSubmitErr] = useState('');
 
@@ -87,7 +109,7 @@ export function OBSRenameModal({ item, busy, onClose, onConfirm }: RenameModalPr
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border-main)' }}>
           <div className="flex items-center gap-2 font-semibold text-sm">
             <Edit3 size={15} style={{ color: 'var(--accent)' }} />
-            <span>Rename OBS File</span>
+            <span>{titleLabel}</span>
           </div>
           <button type="button" onClick={onClose} className="p-1 rounded hover:opacity-75">
             <X size={15} />
@@ -159,30 +181,51 @@ export function OBSRenameModal({ item, busy, onClose, onConfirm }: RenameModalPr
 }
 
 export interface TrashModalProps {
-  item: OBSClipItem | null;
+  item: SyncItemLike | null;
+  items?: SyncItemLike[];
   busy: boolean;
   onClose: () => void;
   onConfirm: (itemKey: string, target: OBSTrashTarget) => Promise<void>;
+  onConfirmBatch?: (itemKeys: string[], target: OBSTrashTarget) => Promise<void>;
 }
 
-export function OBSTrashModal({ item, busy, onClose, onConfirm }: TrashModalProps) {
+export function OBSTrashModal({
+  item,
+  items,
+  busy,
+  onClose,
+  onConfirm,
+  onConfirmBatch,
+}: TrashModalProps) {
   const [target, setTarget] = useState<OBSTrashTarget>('local');
   const [submitErr, setSubmitErr] = useState('');
 
+  const batchList = items && items.length > 0 ? items : item ? [item] : [];
+  const hasLocal = batchList.some((x) => x.localExists);
+  const hasDrive = batchList.some((x) => x.driveExists);
+  const totalBytes = batchList.reduce((acc, x) => acc + (x.sizeBytes || 0), 0);
+
   useEffect(() => {
-    if (!item) return;
-    if (item.localExists && item.driveExists) setTarget('both');
-    else if (item.localExists) setTarget('local');
+    if (batchList.length === 0) return;
+    if (hasLocal && hasDrive) setTarget('both');
+    else if (hasLocal) setTarget('local');
     else setTarget('drive');
     setSubmitErr('');
-  }, [item]);
+  }, [item, items]);
 
-  if (!item) return null;
+  if (batchList.length === 0) return null;
 
   const handleConfirm = async () => {
     setSubmitErr('');
     try {
-      await onConfirm(item.key, target);
+      if (batchList.length > 1 && onConfirmBatch) {
+        await onConfirmBatch(
+          batchList.map((x) => x.key),
+          target
+        );
+      } else if (batchList[0]) {
+        await onConfirm(batchList[0].key, target);
+      }
       onClose();
     } catch (err: any) {
       setSubmitErr(err?.message || String(err));
@@ -198,7 +241,9 @@ export function OBSTrashModal({ item, busy, onClose, onConfirm }: TrashModalProp
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border-main)' }}>
           <div className="flex items-center gap-2 font-semibold text-sm text-rose-400">
             <Trash2 size={15} />
-            <span>Confirm Move to Trash</span>
+            <span>
+              {batchList.length > 1 ? `Confirm Trash (${batchList.length} Files)` : 'Confirm Move to Trash'}
+            </span>
           </div>
           <button type="button" onClick={onClose} className="p-1 rounded hover:opacity-75">
             <X size={15} />
@@ -215,11 +260,13 @@ export function OBSTrashModal({ item, busy, onClose, onConfirm }: TrashModalProp
             className="rounded-xl border px-3 py-2 font-medium truncate"
             style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
           >
-            {item.fileName} ({formatBytes(item.sizeBytes)})
+            {batchList.length > 1
+              ? `${batchList.length} selected items (${formatBytes(totalBytes)})`
+              : `${batchList[0].fileName} (${formatBytes(batchList[0].sizeBytes)})`}
           </div>
 
           <div className="space-y-1.5">
-            {item.localExists && item.driveExists && (
+            {hasLocal && hasDrive && (
               <label
                 className="flex items-start gap-2 rounded-xl border p-2.5 cursor-pointer"
                 style={{
@@ -243,7 +290,7 @@ export function OBSTrashModal({ item, busy, onClose, onConfirm }: TrashModalProp
               </label>
             )}
 
-            {item.localExists && (
+            {hasLocal && (
               <label
                 className="flex items-start gap-2 rounded-xl border p-2.5 cursor-pointer"
                 style={{
@@ -261,15 +308,15 @@ export function OBSTrashModal({ item, busy, onClose, onConfirm }: TrashModalProp
                 <div>
                   <div className="font-semibold">Local Windows Recycle Bin Only</div>
                   <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    {item.driveExists
-                      ? 'Frees disk space locally while keeping the clip on Google Drive (status becomes Drive Only).'
-                      : 'Moves the local file recoverably to Windows Recycle Bin.'}
+                    {hasDrive
+                      ? 'Frees disk space locally while keeping remote copy on Google Drive.'
+                      : 'Moves local file(s) recoverably to Windows Recycle Bin.'}
                   </div>
                 </div>
               </label>
             )}
 
-            {item.driveExists && (
+            {hasDrive && (
               <label
                 className="flex items-start gap-2 rounded-xl border p-2.5 cursor-pointer"
                 style={{
@@ -287,9 +334,9 @@ export function OBSTrashModal({ item, busy, onClose, onConfirm }: TrashModalProp
                 <div>
                   <div className="font-semibold">Google Drive Trash Only</div>
                   <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    {item.localExists
-                      ? 'Trashes the remote Drive copy while keeping your local file (status becomes Local Only).'
-                      : 'Moves the Drive file to Google Drive Trash.'}
+                    {hasLocal
+                      ? 'Trashes remote Drive copy while keeping local file(s) on your PC.'
+                      : 'Moves remote Drive file(s) to Google Drive Trash.'}
                   </div>
                 </div>
               </label>
@@ -328,10 +375,13 @@ export function OBSTrashModal({ item, busy, onClose, onConfirm }: TrashModalProp
 }
 
 export interface ConflictModalState {
-  sourceAction: 'sync_open' | 'upload_item' | 'upload_folder';
+  sourceAction: 'sync_open' | 'upload_item' | 'upload_folder' | 'push_local' | 'move_category' | string;
   itemKey?: string;
   sessionDate?: string;
-  conflicts: OBSConflictItem[];
+  itemKeys?: string[];
+  targetRelDir?: string;
+  syncAfterMove?: boolean;
+  conflicts: SyncConflictLike[];
 }
 
 export function OBSConflictModal({

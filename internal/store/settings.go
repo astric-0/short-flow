@@ -22,11 +22,14 @@ type Settings struct {
 	AgentEffort         string            `json:"agentEffort"`
 	AgentModels         map[string]string `json:"agentModels"`
 	ExtraContextDirs    []string          `json:"extraContextDirs"`
-	OBSLocalDir         string            `json:"obsLocalDir"`
-	OBSDriveFolderID    string            `json:"obsDriveFolderId"`
-	OBSDriveFolderName  string            `json:"obsDriveFolderName"`
-	OBSOrganizeLocal    bool              `json:"obsOrganizeLocal"`
-	AutoCheckUpdates    bool              `json:"autoCheckUpdates"`
+	OBSLocalDir           string            `json:"obsLocalDir"`
+	OBSDriveFolderID      string            `json:"obsDriveFolderId"`
+	OBSDriveFolderName    string            `json:"obsDriveFolderName"`
+	OBSOrganizeLocal      bool              `json:"obsOrganizeLocal"`
+	AssetsLocalDir        string            `json:"assetsLocalDir"`
+	AssetsDriveFolderID   string            `json:"assetsDriveFolderId"`
+	AssetsDriveFolderName string            `json:"assetsDriveFolderName"`
+	AutoCheckUpdates      bool              `json:"autoCheckUpdates"`
 	SidebarCollapsed    bool              `json:"sidebarCollapsed"`
 }
 
@@ -177,6 +180,9 @@ func normalizeSettings(in Settings, baseDir string) Settings {
 	}
 	if in.OBSLocalDir != "" {
 		in.OBSLocalDir = filepath.Clean(in.OBSLocalDir)
+	}
+	if in.AssetsLocalDir != "" {
+		in.AssetsLocalDir = filepath.Clean(in.AssetsLocalDir)
 	}
 	in.ExtraContextDirs = cleanUniqueDirs(in.ExtraContextDirs)
 	return in

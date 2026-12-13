@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"short-flow/internal/drive"
+	"short-flow/internal/sync2way"
 	"short-flow/internal/tasks"
 	"strings"
 	"time"
@@ -1305,56 +1306,29 @@ func (m *Manager) organizeLocalRootItem(cfg Config, it ClipItem, desiredName str
 
 func (m *Manager) downloadOneItem(ctx context.Context, cli drive.Client, cfg Config, item ClipItem) error {
 	targetDir := filepath.Join(filepath.Clean(cfg.LocalDir), item.SessionDate)
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		return fmt.Errorf("create local folder %s: %w", targetDir, err)
+	written, err := sync2way.DownloadToDirAtomic(
+		ctx,
+		cli,
+		item.DriveFileID,
+		targetDir,
+		item.FileName,
+		item.DriveSizeBytes,
+		item.ModifiedUnix,
+		m.trashFilePath,
+		func() error {
+			if item.LocalExists {
+				return m.recycleItemPaths(item)
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		return err
 	}
 	destPath := filepath.Join(targetDir, item.FileName)
-
-	tmpFile, err := os.CreateTemp(targetDir, ".shortflow-dl-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp download file: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-
-	if dErr := cli.DownloadFile(ctx, item.DriveFileID, tmpFile); dErr != nil {
-		_ = tmpFile.Close()
-		_ = m.trashFilePath(tmpPath)
-		return dErr
-	}
-	stTmp, statErr := tmpFile.Stat()
-	if closeErr := tmpFile.Close(); closeErr != nil {
-		_ = m.trashFilePath(tmpPath)
-		return fmt.Errorf("flush download %s: %w", item.FileName, closeErr)
-	}
-	if statErr != nil {
-		_ = m.trashFilePath(tmpPath)
-		return statErr
-	}
-	if item.DriveSizeBytes > 0 && stTmp.Size() != item.DriveSizeBytes {
-		_ = m.trashFilePath(tmpPath)
-		return fmt.Errorf("downloaded byte size mismatch for %s: got %d, expected %d", item.FileName, stTmp.Size(), item.DriveSizeBytes)
-	}
-
-	// Move old local copy (or root copy if present) to Windows Recycle Bin right before swapping tmp into place.
-	if item.LocalExists {
-		if rErr := m.recycleItemPaths(item); rErr != nil {
-			_ = m.trashFilePath(tmpPath)
-			return rErr
-		}
-	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		_ = m.trashFilePath(tmpPath)
-		return fmt.Errorf("finalize downloaded file %s: %w", destPath, err)
-	}
-
-	// If Drive file had an explicit timestamp, keep sane local modtime older than active window unless today's note.
-	if item.ModifiedUnix > 0 {
-		t := time.Unix(item.ModifiedUnix, 0)
-		_ = os.Chtimes(destPath, t, t)
-	}
 	stFinal, _ := os.Stat(destPath)
 	modUnix := item.ModifiedUnix
-	sizeBytes := stTmp.Size()
+	sizeBytes := written
 	if stFinal != nil {
 		modUnix = stFinal.ModTime().Unix()
 		sizeBytes = stFinal.Size()
@@ -1459,31 +1433,13 @@ func validateSyncConfig(cli drive.Client, cfg Config) error {
 }
 
 func validateOBSNewFilename(oldName, expectedKind, rawNew string) (string, error) {
-	clean := strings.TrimSpace(rawNew)
-	if clean == "" {
-		return "", errors.New("new filename cannot be empty")
-	}
-	if strings.ContainsAny(clean, `<>:"/\|?*`) || strings.Contains(clean, "..") {
-		return "", errors.New(`filename contains invalid characters (< > : " / \ | ? *)`)
-	}
-	if strings.HasSuffix(clean, ".") || strings.HasSuffix(clean, " ") {
-		return "", errors.New("filename cannot end with a space or dot")
-	}
-	oldExt := filepath.Ext(oldName)
-	newExt := filepath.Ext(clean)
-	if newExt == "" && oldExt != "" {
-		clean += oldExt
-	}
-	stem := strings.ToUpper(strings.TrimSuffix(clean, filepath.Ext(clean)))
-	switch stem {
-	case "CON", "PRN", "AUX", "NUL",
-		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
-		return "", fmt.Errorf("%q is a reserved Windows device name", stem)
+	clean, err := sync2way.ValidateFilename(oldName, rawNew, true)
+	if err != nil {
+		return "", err
 	}
 	newKind, ok := classifyOBSFile(clean)
 	if !ok || (expectedKind != "" && newKind != expectedKind) {
-		return "", fmt.Errorf("keep a supported %s file extension (such as %s)", expectedKind, oldExt)
+		return "", fmt.Errorf("keep a supported %s file extension (such as %s)", expectedKind, filepath.Ext(oldName))
 	}
 	return clean, nil
 }

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"short-flow/internal/ai"
+	assetsync "short-flow/internal/assets"
 	"short-flow/internal/cache"
 	"short-flow/internal/drive"
 	"short-flow/internal/logs"
@@ -55,6 +56,7 @@ type BootstrapState struct {
 	Skill          store.SkillStatus   `json:"skill"`
 	BrandBrain     BrandBrainState     `json:"brandBrain"`
 	OBS            obs.ScanState       `json:"obs"`
+	Assets         assetsync.ScanState `json:"assets"`
 	Tasks          []tasks.Task        `json:"tasks"`
 	Pipeline       pipeline.Snapshot   `json:"pipeline"`
 	CacheBytes     int64               `json:"cacheBytes"`
@@ -79,6 +81,7 @@ type App struct {
 	cache       *cache.Manager
 	media       *media.Server
 	obs         *obs.Manager
+	assets      *assetsync.Manager
 	pipeline    *pipeline.Service
 	tasks       *tasks.Tracker
 	logs        *logs.Logger
@@ -203,6 +206,13 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	a.obs = obsMgr
 
+	assetsMgr, err := assetsync.NewManager(d.baseDir, cacheMgr, mediaSrv, a.tasks, logger)
+	if err != nil {
+		_ = mediaSrv.Close()
+		return nil, err
+	}
+	a.assets = assetsMgr
+
 	logger.Info("ShortFlow %s initialized at %s", AppVersion, d.baseDir)
 	return a, nil
 }
@@ -290,6 +300,7 @@ func (a *App) GetBootstrapState() BootstrapState {
 		Skill:          a.skill.Status(),
 		BrandBrain:     bb,
 		OBS:            a.GetOBSScanState(),
+		Assets:         a.GetAssetsScanState(),
 		Tasks:          a.tasks.List(),
 		Pipeline:       a.pipeline.Snapshot(),
 		CacheBytes:     cacheBytes,
@@ -1261,6 +1272,231 @@ func (a *App) ReadOBSNotePreview(filePath string, driveFileID string) (string, e
 		return obs.ReadRemoteNotePreview(a.baseCtx(), cli, driveFileID)
 	}
 	return "", errors.New("no local path or Drive file ID provided")
+}
+
+func (a *App) currentAssetsConfig() assetsync.Config {
+	cfg := a.settings.Get()
+	return assetsync.Config{
+		LocalDir:        cfg.AssetsLocalDir,
+		DriveFolderID:   cfg.AssetsDriveFolderID,
+		DriveFolderName: cfg.AssetsDriveFolderName,
+	}
+}
+
+func (a *App) emitAssetsScan(state assetsync.ScanState) {
+	if state.LocalDir != "" || state.DriveFolderID != "" {
+		a.emit("shortflow:assets", state)
+	}
+}
+
+// GetAssetsScanState quickly scans the configured local Assets folder offline.
+func (a *App) GetAssetsScanState() assetsync.ScanState {
+	if a.assets == nil {
+		return assetsync.ScanState{Categories: []string{}, Drafts: []assetsync.FolderGroup{}, Folders: []assetsync.FolderGroup{}}
+	}
+	return a.assets.Scan(a.currentAssetsConfig())
+}
+
+// ScanAssetsWithDrive queries live Google Drive Assets recursively and merges with Local Assets.
+func (a *App) ScanAssetsWithDrive() assetsync.ScanState {
+	if a.assets == nil {
+		return assetsync.ScanState{Categories: []string{}, Drafts: []assetsync.FolderGroup{}, Folders: []assetsync.FolderGroup{}}
+	}
+	cfg := a.currentAssetsConfig()
+	cli, err := a.driveClient(a.baseCtx())
+	var state assetsync.ScanState
+	if err != nil || cli == nil {
+		state = a.assets.Scan(cfg)
+		if err != nil && cfg.DriveFolderID != "" {
+			state.ScanError = err.Error()
+		}
+	} else {
+		state = a.assets.ScanWithDrive(a.baseCtx(), cli, cfg)
+	}
+	a.emit("shortflow:assets", state)
+	return state
+}
+
+// PickAssetsLocalDir opens the folder picker for Local Assets and refreshes live diff state.
+func (a *App) PickAssetsLocalDir() (assetsync.ScanState, error) {
+	if a.pickDir == nil {
+		return assetsync.ScanState{}, errors.New("directory picker unavailable")
+	}
+	chosen, err := a.pickDir("Select Local Assets Folder", a.settings.Get().AssetsLocalDir)
+	if err != nil {
+		return assetsync.ScanState{}, err
+	}
+	if chosen == "" {
+		return a.GetAssetsScanState(), nil
+	}
+	cfg := a.settings.Get()
+	cfg.AssetsLocalDir = chosen
+	if _, err := a.settings.Save(cfg); err != nil {
+		return assetsync.ScanState{}, err
+	}
+	return a.ScanAssetsWithDrive(), nil
+}
+
+// GetAssetsMigrationInfo reports stored ledger records and folder pins for oldDriveFolderID.
+func (a *App) GetAssetsMigrationInfo(oldDriveFolderID string) assetsync.MigrationInfo {
+	if a.assets == nil {
+		return assetsync.MigrationInfo{}
+	}
+	return a.assets.GetMigrationInfo(oldDriveFolderID)
+}
+
+// SaveAssetsConfig updates the local <-> Drive Assets folder mapping, optionally migrating pins.
+func (a *App) SaveAssetsConfig(localDir, driveFolderID, driveFolderName string, migratePins bool) (assetsync.ScanState, error) {
+	cfg := a.settings.Get()
+	oldDriveID := cfg.AssetsDriveFolderID
+	if migratePins && a.assets != nil && strings.TrimSpace(oldDriveID) != "" && strings.TrimSpace(driveFolderID) != "" && oldDriveID != driveFolderID {
+		if err := a.assets.MigrateDriveRoot(oldDriveID, driveFolderID, true); err != nil {
+			return assetsync.ScanState{}, err
+		}
+	}
+	cfg.AssetsLocalDir = localDir
+	cfg.AssetsDriveFolderID = driveFolderID
+	cfg.AssetsDriveFolderName = driveFolderName
+	if _, err := a.settings.Save(cfg); err != nil {
+		return assetsync.ScanState{}, err
+	}
+	return a.ScanAssetsWithDrive(), nil
+}
+
+// PushAssetsLocal uploads eligible local assets (selected keys or all pending) to Google Drive.
+func (a *App) PushAssetsLocal(itemKeys []string, resolutions map[string]assetsync.ConflictResolution) (assetsync.ActionResult, error) {
+	if a.assets == nil {
+		return assetsync.ActionResult{}, errors.New("Assets manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return assetsync.ActionResult{}, err
+	}
+	res, err := a.assets.PushLocal(a.baseCtx(), cli, a.currentAssetsConfig(), itemKeys, resolutions, func(s assetsync.ScanState) {
+		a.emit("shortflow:assets", s)
+	})
+	a.emitAssetsScan(res.State)
+	return res, err
+}
+
+// PullAssetsDrive downloads Drive assets (selected keys or all new/changed Drive items) to Local Assets.
+func (a *App) PullAssetsDrive(confirmOverwrite bool, itemKeys []string) (assetsync.ActionResult, error) {
+	if a.assets == nil {
+		return assetsync.ActionResult{}, errors.New("Assets manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return assetsync.ActionResult{}, err
+	}
+	res, err := a.assets.PullDrive(a.baseCtx(), cli, a.currentAssetsConfig(), confirmOverwrite, itemKeys, func(s assetsync.ScanState) {
+		a.emit("shortflow:assets", s)
+	})
+	a.emitAssetsScan(res.State)
+	return res, err
+}
+
+// CreateAssetsCategory creates a nested category folder locally and on Google Drive when connected.
+func (a *App) CreateAssetsCategory(relPath string) (assetsync.ScanState, error) {
+	if a.assets == nil {
+		return assetsync.ScanState{}, errors.New("Assets manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	state, err := a.assets.CreateCategoryFolder(a.baseCtx(), cli, a.currentAssetsConfig(), relPath)
+	a.emitAssetsScan(state)
+	return state, err
+}
+
+// MoveAssetsToCategory categorizes one or more assets from Drafts/Root/any folder into targetRelDir.
+func (a *App) MoveAssetsToCategory(itemKeys []string, targetRelDir string, conflictMode assetsync.ConflictResolution, syncAfterMove bool) (assetsync.ActionResult, error) {
+	if a.assets == nil {
+		return assetsync.ActionResult{}, errors.New("Assets manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	res, err := a.assets.MoveItemsToCategory(a.baseCtx(), cli, a.currentAssetsConfig(), itemKeys, targetRelDir, conflictMode, syncAfterMove, func(s assetsync.ScanState) {
+		a.emit("shortflow:assets", s)
+	})
+	a.emitAssetsScan(res.State)
+	return res, err
+}
+
+// RenameAssetItem renames an asset across Local & Drive with collision checks and rollback.
+func (a *App) RenameAssetItem(itemKey string, newName string) (assetsync.ActionResult, error) {
+	if a.assets == nil {
+		return assetsync.ActionResult{}, errors.New("Assets manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	res, err := a.assets.RenameItem(a.baseCtx(), cli, a.currentAssetsConfig(), itemKey, newName, func(s assetsync.ScanState) {
+		a.emit("shortflow:assets", s)
+	})
+	a.emitAssetsScan(res.State)
+	return res, err
+}
+
+// TrashAssetItems moves selected asset(s) to Recycle Bin and/or Google Drive Trash recoverably.
+func (a *App) TrashAssetItems(itemKeys []string, target assetsync.TrashTarget) (assetsync.ActionResult, error) {
+	if a.assets == nil {
+		return assetsync.ActionResult{}, errors.New("Assets manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	res, err := a.assets.TrashItems(a.baseCtx(), cli, a.currentAssetsConfig(), itemKeys, target, func(s assetsync.ScanState) {
+		a.emit("shortflow:assets", s)
+	})
+	a.emitAssetsScan(res.State)
+	return res, err
+}
+
+// SetAssetsFolderPin pins a category folder ("", "drive_only", "local_only") cascading to nested children.
+func (a *App) SetAssetsFolderPin(relPath string, pin assetsync.FolderPin, confirm bool) (assetsync.ActionResult, error) {
+	if a.assets == nil {
+		return assetsync.ActionResult{}, errors.New("Assets manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	res, err := a.assets.SetFolderPin(a.baseCtx(), cli, a.currentAssetsConfig(), relPath, pin, confirm, func(s assetsync.ScanState) {
+		a.emit("shortflow:assets", s)
+	})
+	a.emitAssetsScan(res.State)
+	return res, err
+}
+
+// FreeUpAssetsSyncedLocal moves verified-synced local asset copies to Windows Recycle Bin while preserving Drive.
+func (a *App) FreeUpAssetsSyncedLocal(relPath string, autoPinDriveOnly bool) (assetsync.FreeUpResult, error) {
+	if a.assets == nil {
+		return assetsync.FreeUpResult{}, errors.New("Assets manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return assetsync.FreeUpResult{}, err
+	}
+	res, err := a.assets.FreeUpSyncedLocal(a.baseCtx(), cli, a.currentAssetsConfig(), relPath, autoPinDriveOnly, func(s assetsync.ScanState) {
+		a.emit("shortflow:assets", s)
+	})
+	a.emitAssetsScan(res.State)
+	return res, err
+}
+
+// TrashAssetsSyncedDrive moves verified-synced Drive asset copies in one category to Drive Trash while keeping Local.
+func (a *App) TrashAssetsSyncedDrive(relPath string, autoPinLocalOnly bool) (assetsync.FreeUpResult, error) {
+	if a.assets == nil {
+		return assetsync.FreeUpResult{}, errors.New("Assets manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return assetsync.FreeUpResult{}, err
+	}
+	res, err := a.assets.TrashSyncedDrive(a.baseCtx(), cli, a.currentAssetsConfig(), relPath, autoPinLocalOnly, func(s assetsync.ScanState) {
+		a.emit("shortflow:assets", s)
+	})
+	a.emitAssetsScan(res.State)
+	return res, err
+}
+
+// PrepareAssetPreview loads inline preview text/zip entries or caches remote media into loopback HTTP serving.
+func (a *App) PrepareAssetPreview(itemKey string) (assetsync.PreviewData, error) {
+	if a.assets == nil {
+		return assetsync.PreviewData{}, errors.New("Assets manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	return a.assets.PreparePreview(a.baseCtx(), cli, a.currentAssetsConfig(), itemKey)
 }
 
 // OpenAgentsFile opens agents.json in Windows Explorer.

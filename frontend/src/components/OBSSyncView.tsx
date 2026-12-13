@@ -23,7 +23,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { DriveFolderBrowser, type DriveBreadcrumb } from './DriveFolderBrowser';
+import { FolderMappingCard } from './FolderMappingCard';
 import {
   formatBytes,
   OBSConfirmPromptModal,
@@ -132,14 +132,7 @@ export function OBSSyncView({
   const [filter, setFilter] = useState<FilterTab>('all');
   const [search, setSearch] = useState('');
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
-  const [mappingOpenOverride, setMappingOpenOverride] = useState<boolean | null>(null);
   const [rescanning, setRescanning] = useState(false);
-
-  const [drivePickerOpen, setDrivePickerOpen] = useState(false);
-  const [breadcrumbs, setBreadcrumbs] = useState<DriveBreadcrumb[]>([
-    { id: 'root', name: 'My Drive' },
-  ]);
-  const [pickerErr, setPickerErr] = useState('');
 
   const [previewItem, setPreviewItem] = useState<OBSClipItem | null>(null);
   const [previewText, setPreviewText] = useState('');
@@ -214,7 +207,6 @@ export function OBSSyncView({
       if (scan.driveFolderId && scan.driveFolderId !== folderId) {
         const info = await onGetMigrationInfo(scan.driveFolderId);
         if (info.hasData && info.pinCount > 0) {
-          setDrivePickerOpen(false);
           setMigrationModal({ newFolderId: folderId, newFolderName: folderLabel, info });
           return;
         }
@@ -226,7 +218,6 @@ export function OBSSyncView({
         scan.organizeLocal ?? true,
         false
       );
-      setDrivePickerOpen(false);
       setExpandedOverrides({});
       setNotice(`Mapped Drive destination to "${folderLabel}".`);
     } catch (e: any) {
@@ -600,8 +591,6 @@ export function OBSSyncView({
   };
 
   const openRootCount = scan.openRootCount ?? 0;
-  const isMapped = Boolean(scan.localDir && scan.driveFolderId);
-  const mappingExpanded = mappingOpenOverride ?? !isMapped;
 
   return (
     <div className="h-full flex flex-col p-5 gap-4 overflow-y-auto text-xs">
@@ -683,193 +672,45 @@ export function OBSSyncView({
       </div>
 
       {/* Collapsible Folder <-> Drive Mapping Setup Card */}
-      <div
-        className="rounded-2xl border overflow-hidden"
-        style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-      >
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => setMappingOpenOverride(!mappingExpanded)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setMappingOpenOverride(!mappingExpanded);
-            }
-          }}
-          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95"
-          style={{
-            background: mappingExpanded ? 'var(--bg-sidebar)' : 'transparent',
-            borderBottom: mappingExpanded ? '1px solid var(--border-main)' : 'none',
-          }}
-        >
-          <div className="flex items-center gap-2 min-w-0 flex-1 text-[11px]">
-            {mappingExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            <span className="font-semibold shrink-0">Folder ↔ Drive Mapping</span>
-            {isMapped ? (
-              <span className="truncate flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
-                <span className="truncate max-w-[220px]" title={scan.localDir}>
-                  {scan.localDir}
-                </span>
-                <span>↔</span>
-                <span className="truncate max-w-[220px]" title={scan.driveFolderName || scan.driveFolderId}>
-                  {scan.driveFolderName || scan.driveFolderId}
-                </span>
+      <FolderMappingCard
+        title="Folder ↔ Drive Mapping"
+        localLabel="Local OBS Clips Folder"
+        localPlaceholder="Choose local OBS replay/clips folder (e.g. C:\\obs-clips)..."
+        localDir={scan.localDir || ''}
+        driveFolderId={scan.driveFolderId || ''}
+        driveFolderName={scan.driveFolderName || ''}
+        driveConnected={driveConnected}
+        quickPickId={pipeline?.layout?.dumpId}
+        quickPickLabel={
+          pipeline?.layout?.dumpId
+            ? `${pipeline.layout.rootName || 'ShortFlow'} / dump`
+            : undefined
+        }
+        onPickLocalDir={onPickLocalDir}
+        onSelectDriveFolder={handleSelectDriveFolder}
+        onBrowseFolders={onBrowseFolders}
+        onCreateFolder={onCreateFolder}
+        onOpenLocalPath={handleOpenLocalPath}
+        onOpenExternalUrl={onOpenExternalUrl}
+        onJumpToSetup={onJumpToSetup}
+        extraExpandedContent={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={scan.organizeLocal ?? true}
+                onChange={(e) => handleToggleOrganize(e.target.checked)}
+              />
+              <span>
+                Organize open files into <code>&lt;YYYY-MM-DD&gt;/</code> folders
               </span>
-            ) : (
-              <span className="text-amber-400">Setup needed — choose local & Drive folders</span>
-            )}
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                (Moves settled clips; copies today&apos;s live <code>.txt</code> safely so OBS continues writing)
+              </span>
+            </label>
           </div>
-
-          <div
-            className="flex items-center gap-1.5 shrink-0 text-[11px]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {scan.localDir && (
-              <button
-                type="button"
-                onClick={() => handleOpenLocalPath(scan.localDir)}
-                className="p-1 rounded border hover:opacity-85"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                title="Open Local OBS Folder"
-              >
-                <FolderOpen size={12} />
-              </button>
-            )}
-            {scan.driveFolderId && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenExternalUrl(`https://drive.google.com/drive/folders/${scan.driveFolderId}`)
-                }
-                className="p-1 rounded border hover:opacity-85"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                title="Open Mapped Folder in Google Drive"
-              >
-                <ExternalLink size={12} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setMappingOpenOverride(!mappingExpanded)}
-              className="px-2 py-0.5 rounded border hover:opacity-85 text-[10px]"
-              style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
-            >
-              {mappingExpanded ? 'Collapse' : 'Edit Mapping'}
-            </button>
-          </div>
-        </div>
-
-        {mappingExpanded && (
-          <div className="p-4 space-y-3">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="font-medium block">Local OBS Clips Folder</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={scan.localDir || ''}
-                    placeholder="Choose local OBS replay/clips folder (e.g. C:\obs-clips)..."
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border outline-none text-[11px]"
-                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                  />
-                  <button
-                    type="button"
-                    onClick={onPickLocalDir}
-                    className="px-3 py-1.5 rounded-lg border hover:opacity-85 shrink-0"
-                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                  >
-                    Choose...
-                  </button>
-                  {scan.localDir && (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenLocalPath(scan.localDir)}
-                      className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
-                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                      title="Open Local Folder"
-                    >
-                      <FolderOpen size={13} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="font-medium block">Destination Google Drive Folder</label>
-                <div className="flex items-center gap-2">
-                  <div
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border flex items-center gap-2 text-[11px] truncate"
-                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                  >
-                    <Cloud size={13} style={{ color: 'var(--accent)' }} className="shrink-0" />
-                    <span className="truncate">
-                      {scan.driveFolderName || (scan.driveFolderId ? scan.driveFolderId : 'Select a Google Drive folder...')}
-                    </span>
-                  </div>
-                  {!driveConnected ? (
-                    <button
-                      type="button"
-                      onClick={onJumpToSetup}
-                      className="px-3 py-1.5 rounded-lg border font-medium hover:opacity-85 shrink-0"
-                      style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
-                    >
-                      Connect Drive
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPickerErr('');
-                          setDrivePickerOpen(true);
-                        }}
-                        className="px-3 py-1.5 rounded-lg border hover:opacity-85 shrink-0"
-                        style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                      >
-                        Map Drive Folder...
-                      </button>
-                      {scan.driveFolderId && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenExternalUrl(`https://drive.google.com/drive/folders/${scan.driveFolderId}`)
-                          }
-                          className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
-                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                          title="Open Mapped Folder in Google Drive"
-                        >
-                          <ExternalLink size={13} />
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div
-              className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-3"
-              style={{ borderColor: 'var(--border-main)' }}
-            >
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={scan.organizeLocal ?? true}
-                  onChange={(e) => handleToggleOrganize(e.target.checked)}
-                />
-                <span>
-                  Organize open files into <code>&lt;YYYY-MM-DD&gt;/</code> folders
-                </span>
-                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  (Moves settled clips; copies today&apos;s live <code>.txt</code> safely so OBS continues writing)
-                </span>
-              </label>
-            </div>
-          </div>
-        )}
-      </div>
+        }
+      />
 
       {/* Live Status Summary Strip */}
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -1357,101 +1198,6 @@ export function OBSSyncView({
               </pre>
             </div>
           )}
-        </div>
-      )}
-
-      {/* Remote Drive Folder Browser Modal */}
-      {drivePickerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div
-            className="w-full max-w-xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          >
-            <div
-              className="flex items-center justify-between px-4 py-3 border-b"
-              style={{ borderColor: 'var(--border-main)' }}
-            >
-              <span className="text-sm font-semibold">Select Google Drive Destination Folder</span>
-              <button
-                type="button"
-                onClick={() => setDrivePickerOpen(false)}
-                className="p-1 rounded hover:opacity-75"
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-3 text-xs">
-              {pipeline?.layout?.dumpId && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSelectDriveFolder(
-                      pipeline.layout.dumpId,
-                      `${pipeline.layout.rootName || 'ShortFlow'} / dump`
-                    )
-                  }
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl border hover:opacity-85"
-                  style={{
-                    background: 'var(--accent-soft)',
-                    borderColor: 'var(--accent)',
-                    color: 'var(--accent)',
-                  }}
-                >
-                  <span className="font-semibold">
-                    Quick Pick: {pipeline.layout.rootName || 'ShortFlow'} / dump/
-                  </span>
-                  <HardDrive size={13} />
-                </button>
-              )}
-
-              {pickerErr && (
-                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2 text-[11px] text-rose-300">
-                  {pickerErr}
-                </div>
-              )}
-
-              <DriveFolderBrowser
-                breadcrumbs={breadcrumbs}
-                onBreadcrumbsChange={setBreadcrumbs}
-                onBrowseFolders={onBrowseFolders}
-                onCreateFolder={onCreateFolder}
-                active={drivePickerOpen}
-                onError={setPickerErr}
-              />
-            </div>
-
-            <div
-              className="flex items-center justify-between px-4 py-3 border-t text-xs"
-              style={{ borderColor: 'var(--border-main)' }}
-            >
-              <span className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-                Target: {breadcrumbs.map((b) => b.name).join(' / ')}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDrivePickerOpen(false)}
-                  className="px-3 py-1.5 rounded-lg border hover:opacity-85"
-                  style={{ borderColor: 'var(--border-main)' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const cur = breadcrumbs[breadcrumbs.length - 1];
-                    const fullLabel = breadcrumbs.map((b) => b.name).join(' / ');
-                    handleSelectDriveFolder(cur.id, fullLabel);
-                  }}
-                  className="px-3.5 py-1.5 rounded-lg text-white font-semibold hover:opacity-90"
-                  style={{ background: 'var(--accent)' }}
-                >
-                  Use This Folder
-                </button>
-              </div>
-            </div>
-          </div>
         </div>
       )}
 

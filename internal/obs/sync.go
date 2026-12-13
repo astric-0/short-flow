@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"mime"
 	"os"
 	"path/filepath"
 	"regexp"
 	"short-flow/internal/drive"
 	"short-flow/internal/logs"
 	"short-flow/internal/store"
+	"short-flow/internal/sync2way"
 	"short-flow/internal/tasks"
 	"sort"
 	"strings"
@@ -741,37 +740,12 @@ func isOpenRootEligible(it ClipItem, rec *localRecord, pin FolderPin, organizeLo
 
 // ReadNotePreview reads up to 64 KB of a local time-range .txt file for inline preview in the UI.
 func ReadNotePreview(path string) (string, error) {
-	if strings.TrimSpace(path) == "" {
-		return "", errors.New("path is empty")
-	}
-	f, err := os.Open(filepath.Clean(path))
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	buf, err := io.ReadAll(io.LimitReader(f, 64*1024))
-	if err != nil {
-		return "", err
-	}
-	return string(buf), nil
+	return sync2way.ReadLocalTextPreview(path, 64*1024)
 }
 
 // ReadRemoteNotePreview reads up to 64 KB of a Drive-only time-range .txt file for inline preview.
 func ReadRemoteNotePreview(ctx context.Context, cli drive.Client, driveFileID string) (string, error) {
-	if cli == nil {
-		return "", errors.New("Google Drive client is not connected")
-	}
-	if strings.TrimSpace(driveFileID) == "" {
-		return "", errors.New("Drive file ID is empty")
-	}
-	raw, err := cli.ReadFile(ctx, driveFileID)
-	if err != nil {
-		return "", err
-	}
-	if len(raw) > 64*1024 {
-		raw = raw[:64*1024]
-	}
-	return string(raw), nil
+	return sync2way.ReadRemoteTextPreview(ctx, cli, driveFileID, 64*1024)
 }
 
 func (m *Manager) saveLedgerLocked() error {
@@ -798,7 +772,7 @@ func cloneLedger(in ledgerDoc) ledgerDoc {
 }
 
 func pinKey(driveRootID, sessionDate string) string {
-	return strings.TrimSpace(driveRootID) + "::" + strings.TrimSpace(sessionDate)
+	return sync2way.PinKey(driveRootID, sessionDate)
 }
 
 func classifyOBSFile(name string) (string, bool) {
@@ -813,123 +787,14 @@ func classifyOBSFile(name string) (string, bool) {
 	}
 }
 
-func detectMimeType(name string) string {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".mkv":
-		return "video/x-matroska"
-	case ".mp4", ".m4v":
-		return "video/mp4"
-	case ".mov":
-		return "video/quicktime"
-	case ".webm":
-		return "video/webm"
-	case ".txt", ".srt":
-		return "text/plain"
-	case ".md":
-		return "text/markdown"
-	case ".csv":
-		return "text/csv"
-	default:
-		if mt := mime.TypeByExtension(filepath.Ext(name)); mt != "" {
-			return mt
-		}
-		return "application/octet-stream"
-	}
-}
-
-func nextAvailablePath(dir, name string) (string, bool) {
-	candidate := filepath.Join(dir, name)
-	if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
-		return candidate, false
-	}
-	ext := filepath.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
-	for i := 2; ; i++ {
-		alt := filepath.Join(dir, fmt.Sprintf("%s_%d%s", stem, i, ext))
-		if _, err := os.Stat(alt); errors.Is(err, os.ErrNotExist) {
-			return alt, true
-		}
-	}
-}
-
+func detectMimeType(name string) string                { return sync2way.DetectMimeType(name) }
+func nextAvailablePath(dir, name string) (string, bool) { return sync2way.NextAvailablePath(dir, name) }
 func nextAvailableNameBoth(localDir string, driveChildren []drive.Item, name string) string {
-	used := make(map[string]bool, len(driveChildren))
-	for _, c := range driveChildren {
-		used[strings.ToLower(c.Name)] = true
-	}
-	ext := filepath.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
-	for i := 2; ; i++ {
-		alt := fmt.Sprintf("%s_%d%s", stem, i, ext)
-		if used[strings.ToLower(alt)] {
-			continue
-		}
-		if localDir != "" {
-			if _, err := os.Stat(filepath.Join(localDir, alt)); err == nil {
-				continue
-			}
-		}
-		return alt
-	}
+	return sync2way.NextAvailableNameBoth(localDir, driveChildren, name)
 }
-
-func copyFileAtomic(src, dst string) error {
-	st, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	if err := store.WriteAtomic(dst, data); err != nil {
-		return err
-	}
-	_ = os.Chtimes(dst, st.ModTime(), st.ModTime())
-	return nil
-}
-
-func parseDriveTimeUnix(raw string) int64 {
-	if raw == "" {
-		return 0
-	}
-	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		return t.Unix()
-	}
-	if t, err := time.Parse(time.RFC3339, raw); err == nil {
-		return t.Unix()
-	}
-	return 0
-}
-
-func formatBytesShort(b int64) string {
-	if b >= 1024*1024 {
-		return fmt.Sprintf("%.1f MB", float64(b)/(1024*1024))
-	}
-	if b >= 1024 {
-		return fmt.Sprintf("%.1f KB", float64(b)/1024)
-	}
-	return fmt.Sprintf("%d B", b)
-}
-
-func absInt64(v int64) int64 {
-	if v < 0 {
-		return -v
-	}
-	return v
-}
-
-func calcPct(done, total int64) int {
-	if total <= 0 {
-		return -1
-	}
-	pct := int((done * 100) / total)
-	if pct > 100 {
-		return 100
-	}
-	return pct
-}
-
-func toMB(b int64) float64 {
-	return float64(b) / (1024.0 * 1024.0)
-}
+func copyFileAtomic(src, dst string) error     { return sync2way.CopyFileAtomic(src, dst) }
+func parseDriveTimeUnix(raw string) int64      { return sync2way.ParseDriveTimeUnix(raw) }
+func formatBytesShort(b int64) string          { return sync2way.FormatBytesShort(b) }
+func absInt64(v int64) int64                   { return sync2way.AbsInt64(v) }
+func calcPct(done, total int64) int            { return sync2way.CalcPct(done, total) }
+func toMB(b int64) float64                     { return sync2way.ToMB(b) }

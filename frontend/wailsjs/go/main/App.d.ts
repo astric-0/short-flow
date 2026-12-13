@@ -3,6 +3,7 @@
 import {pipeline} from '../models';
 import {drive} from '../models';
 import {main} from '../models';
+import {assets} from '../models';
 import {obs} from '../models';
 import {store} from '../models';
 import {tasks} from '../models';
@@ -22,6 +23,8 @@ export function ConfirmSingleShort(arg1:string):Promise<pipeline.Snapshot>;
 
 export function ConnectGoogleDrive():Promise<main.BootstrapState>;
 
+export function CreateAssetsCategory(arg1:string):Promise<assets.ScanState>;
+
 export function CreateDriveFolder(arg1:string,arg2:string):Promise<drive.Item>;
 
 export function DetectExternalMeta(arg1:string):Promise<pipeline.Snapshot>;
@@ -32,7 +35,13 @@ export function DownloadOBSItem(arg1:string,arg2:boolean):Promise<obs.ActionResu
 
 export function EnsureVideoPlayable(arg1:string,arg2:string,arg3:number):Promise<pipeline.PlaybackResult>;
 
+export function FreeUpAssetsSyncedLocal(arg1:string,arg2:boolean):Promise<assets.FreeUpResult>;
+
 export function FreeUpOBSSyncedLocal(arg1:string,arg2:boolean):Promise<obs.FreeUpResult>;
+
+export function GetAssetsMigrationInfo(arg1:string):Promise<assets.MigrationInfo>;
+
+export function GetAssetsScanState():Promise<assets.ScanState>;
 
 export function GetBootstrapState():Promise<main.BootstrapState>;
 
@@ -56,6 +65,8 @@ export function MarkAsUploaded(arg1:string,arg2:string):Promise<pipeline.Snapsho
 
 export function MinimizeWindow():Promise<void>;
 
+export function MoveAssetsToCategory(arg1:Array<string>,arg2:string,arg3:assets.ConflictResolution,arg4:boolean):Promise<assets.ActionResult>;
+
 export function OpenAgentsFile():Promise<void>;
 
 export function OpenCacheDir():Promise<void>;
@@ -68,6 +79,8 @@ export function OpenPath(arg1:string):Promise<void>;
 
 export function OpenSkillDir():Promise<void>;
 
+export function PickAssetsLocalDir():Promise<assets.ScanState>;
+
 export function PickCacheDir():Promise<store.Settings>;
 
 export function PickExtraContextDir():Promise<store.Settings>;
@@ -78,6 +91,12 @@ export function PickOBSLocalDir():Promise<obs.ScanState>;
 
 export function PrepareAgentPrompt(arg1:string,arg2:string):Promise<pipeline.AgentPromptInfo>;
 
+export function PrepareAssetPreview(arg1:string):Promise<assets.PreviewData>;
+
+export function PullAssetsDrive(arg1:boolean,arg2:Array<string>):Promise<assets.ActionResult>;
+
+export function PushAssetsLocal(arg1:Array<string>,arg2:Record<string, assets.ConflictResolution>):Promise<assets.ActionResult>;
+
 export function ReadBrandBrain():Promise<main.BrandBrainState>;
 
 export function ReadChannelProfile():Promise<string>;
@@ -85,6 +104,8 @@ export function ReadChannelProfile():Promise<string>;
 export function ReadOBSNotePreview(arg1:string,arg2:string):Promise<string>;
 
 export function ReloadAgents():Promise<Array<store.AgentStatus>>;
+
+export function RenameAssetItem(arg1:string,arg2:string):Promise<assets.ActionResult>;
 
 export function RenameOBSItem(arg1:string,arg2:string):Promise<obs.ActionResult>;
 
@@ -100,6 +121,8 @@ export function RunAgentPackaging(arg1:string,arg2:string,arg3:pipeline.AIBrief,
 
 export function RunChannelAudit(arg1:string,arg2:string):Promise<main.BrandBrainState>;
 
+export function SaveAssetsConfig(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<assets.ScanState>;
+
 export function SaveBrandProfile(arg1:store.BrandProfile,arg2:string):Promise<main.BrandBrainState>;
 
 export function SaveChannelProfile(arg1:string):Promise<void>;
@@ -114,9 +137,13 @@ export function SaveShortMetadata(arg1:string,arg2:ai.MetaData,arg3:boolean,arg4
 
 export function SaveStylePresets(arg1:Array<store.StylePreset>):Promise<main.BrandBrainState>;
 
+export function ScanAssetsWithDrive():Promise<assets.ScanState>;
+
 export function ScanOBSWithDrive():Promise<obs.ScanState>;
 
 export function SelectDriveRoot(arg1:string,arg2:string):Promise<main.BootstrapState>;
+
+export function SetAssetsFolderPin(arg1:string,arg2:assets.FolderPin,arg3:boolean):Promise<assets.ActionResult>;
 
 export function SetOBSFolderPin(arg1:string,arg2:obs.FolderPin,arg3:boolean):Promise<obs.ActionResult>;
 
@@ -133,6 +160,10 @@ export function SyncDrive():Promise<pipeline.Snapshot>;
 export function SyncOBSClips(arg1:Record<string, obs.ConflictResolution>):Promise<obs.ActionResult>;
 
 export function ToggleMaximizeWindow():Promise<void>;
+
+export function TrashAssetItems(arg1:Array<string>,arg2:assets.TrashTarget):Promise<assets.ActionResult>;
+
+export function TrashAssetsSyncedDrive(arg1:string,arg2:boolean):Promise<assets.FreeUpResult>;
 
 export function TrashOBSItem(arg1:string,arg2:obs.TrashTarget):Promise<obs.ActionResult>;
 

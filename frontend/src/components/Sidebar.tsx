@@ -3,6 +3,7 @@ import {
   Archive,
   CheckCircle2,
   Film,
+  Layers,
   PanelLeftClose,
   PanelLeftOpen,
   SlidersHorizontal,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   AgentStatus,
+  AssetsScanState,
   NavSection,
   OAuthStatus,
   OBSScanState,
@@ -30,6 +32,7 @@ interface SidebarProps {
   activeAgent?: AgentStatus;
   pipeline: PipelineSnapshot;
   obs?: OBSScanState;
+  assets?: AssetsScanState;
 }
 
 interface SidebarNavItem {
@@ -51,8 +54,10 @@ export function Sidebar({
   activeAgent,
   pipeline,
   obs,
+  assets,
 }: SidebarProps) {
   const obsPending = obs?.outOfSyncCount ?? 0;
+  const assetsPending = assets?.outOfSyncCount ?? 0;
   const draftsCount = (pipeline?.drafts?.length ?? 0) + (pipeline?.looseDrafts?.length ?? 0);
   const toBeUploadedCount = pipeline?.toBeUploaded?.length ?? 0;
   const uploadedCount = pipeline?.uploaded?.length ?? 0;
@@ -64,6 +69,13 @@ export function Sidebar({
       badge: obsPending,
       hasAlert: obsPending > 0,
       icon: <Video size={16} />,
+    },
+    {
+      id: 'assets',
+      label: 'Assets',
+      badge: assetsPending,
+      hasAlert: assetsPending > 0,
+      icon: <Layers size={16} />,
     },
     {
       id: 'drafts',

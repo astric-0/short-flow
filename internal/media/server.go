@@ -110,8 +110,26 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 
 	if ct := mime.TypeByExtension(filepath.Ext(path)); ct != "" {
 		w.Header().Set("Content-Type", ct)
-	} else if strings.EqualFold(filepath.Ext(path), ".mp4") {
+	} else if ext := strings.ToLower(filepath.Ext(path)); ext == ".mp4" || ext == ".m4v" {
 		w.Header().Set("Content-Type", "video/mp4")
+	} else if ext == ".svg" {
+		w.Header().Set("Content-Type", "image/svg+xml")
+	} else if ext == ".webp" {
+		w.Header().Set("Content-Type", "image/webp")
+	} else if ext == ".ttf" {
+		w.Header().Set("Content-Type", "font/ttf")
+	} else if ext == ".otf" {
+		w.Header().Set("Content-Type", "font/otf")
+	} else if ext == ".woff2" {
+		w.Header().Set("Content-Type", "font/woff2")
+	} else if ext == ".mp3" {
+		w.Header().Set("Content-Type", "audio/mpeg")
+	} else if ext == ".wav" {
+		w.Header().Set("Content-Type", "audio/wav")
+	} else if ext == ".ogg" {
+		w.Header().Set("Content-Type", "audio/ogg")
+	} else if ext == ".pdf" {
+		w.Header().Set("Content-Type", "application/pdf")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, filepath.Base(path), info.ModTime(), f)

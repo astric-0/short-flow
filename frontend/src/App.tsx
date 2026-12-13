@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, onWailsEvent } from './api';
+import { AssetsSyncView } from './components/AssetsSyncView';
 import { DraftsView } from './components/DraftsView';
 import { OBSSyncView } from './components/OBSSyncView';
 import { OnboardingView } from './components/OnboardingView';
@@ -11,6 +12,7 @@ import { ToBeUploadedView } from './components/ToBeUploadedView';
 import { UploadModal } from './components/UploadModal';
 import type {
   AgentActivityEvent,
+  AssetsScanState,
   BootstrapState,
   BrandBrainState,
   BrandProfile,
@@ -120,6 +122,22 @@ export function App() {
           : prev
       );
     });
+    const unsubAssets = onWailsEvent<AssetsScanState>('shortflow:assets', (assets) => {
+      setBoot((prev) =>
+        prev
+          ? {
+              ...prev,
+              assets,
+              settings: {
+                ...prev.settings,
+                assetsLocalDir: assets.localDir,
+                assetsDriveFolderId: assets.driveFolderId,
+                assetsDriveFolderName: assets.driveFolderName,
+              },
+            }
+          : prev
+      );
+    });
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
@@ -127,6 +145,7 @@ export function App() {
       if (typeof unsubBrand === 'function') unsubBrand();
       if (typeof unsubActivity === 'function') unsubActivity();
       if (typeof unsubOBS === 'function') unsubOBS();
+      if (typeof unsubAssets === 'function') unsubAssets();
     };
   }, [refreshBootstrap]);
 
@@ -143,6 +162,9 @@ export function App() {
   useEffect(() => {
     if (section === 'obs' && hasBootDrive) {
       api.scanOBSWithDrive().catch(() => {});
+    }
+    if (section === 'assets' && hasBootDrive) {
+      api.scanAssetsWithDrive().catch(() => {});
     }
   }, [section, hasBootDrive]);
 
@@ -488,6 +510,49 @@ export function App() {
   const handleTrashOBSSyncedDrive = async (sessionDate: string, autoPinLocalOnly: boolean) =>
     applyOBSActionResult(await api.trashOBSSyncedDrive(sessionDate, autoPinLocalOnly));
 
+  const applyAssetsScan = (assets: AssetsScanState) => {
+    setBoot((prev) =>
+      prev
+        ? {
+            ...prev,
+            assets,
+            settings: {
+              ...prev.settings,
+              assetsLocalDir: assets.localDir,
+              assetsDriveFolderId: assets.driveFolderId,
+              assetsDriveFolderName: assets.driveFolderName,
+            },
+          }
+        : prev
+    );
+  };
+
+  const applyAssetsActionResult = <T extends { state?: AssetsScanState }>(res: T): T => {
+    if (res?.state) applyAssetsScan(res.state);
+    return res;
+  };
+
+  const handlePickAssetsLocalDir = async () => {
+    applyAssetsScan(await api.pickAssetsLocalDir());
+  };
+
+  const handleSaveAssetsConfig = async (
+    localDir: string,
+    driveFolderId: string,
+    driveFolderName: string,
+    migratePins: boolean
+  ) => {
+    applyAssetsScan(await api.saveAssetsConfig(localDir, driveFolderId, driveFolderName, migratePins));
+  };
+
+  const handleRefreshAssetsScan = async () => {
+    applyAssetsScan(await api.scanAssetsWithDrive());
+  };
+
+  const handleCreateAssetsCategory = async (relPath: string) => {
+    applyAssetsScan(await api.createAssetsCategory(relPath));
+  };
+
   return (
     <div
       className="flex flex-col h-screen overflow-hidden border"
@@ -529,6 +594,7 @@ export function App() {
           activeAgent={activeAgent}
           pipeline={boot.pipeline}
           obs={boot.obs}
+          assets={boot.assets}
         />
 
         <main className="flex-1 min-w-0 min-h-0 overflow-y-auto">
@@ -556,6 +622,52 @@ export function App() {
               onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
               onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
               onReadNotePreview={(filePath, driveFileId) => api.readOBSNotePreview(filePath, driveFileId)}
+              onOpenPath={(p) => api.openPath(p)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+              onJumpToSetup={() => setSection('setup')}
+            />
+          )}
+
+          {section === 'assets' && (
+            <AssetsSyncView
+              scan={boot.assets}
+              driveConnected={driveConnected}
+              tasks={boot.tasks}
+              onPickLocalDir={handlePickAssetsLocalDir}
+              onGetMigrationInfo={(oldId) => api.getAssetsMigrationInfo(oldId)}
+              onSaveConfig={handleSaveAssetsConfig}
+              onRefreshScan={handleRefreshAssetsScan}
+              onPushLocal={async (keys, res) =>
+                applyAssetsActionResult(await api.pushAssetsLocal(keys, res))
+              }
+              onPullDrive={async (confirm, keys) =>
+                applyAssetsActionResult(await api.pullAssetsDrive(confirm, keys))
+              }
+              onCreateCategory={handleCreateAssetsCategory}
+              onMoveToCategory={async (keys, targetDir, conflictMode, syncAfterMove) =>
+                applyAssetsActionResult(
+                  await api.moveAssetsToCategory(keys, targetDir, conflictMode, syncAfterMove)
+                )
+              }
+              onRenameItem={async (key, newName) =>
+                applyAssetsActionResult(await api.renameAssetItem(key, newName))
+              }
+              onTrashItems={async (keys, target) =>
+                applyAssetsActionResult(await api.trashAssetItems(keys, target))
+              }
+              onSetFolderPin={async (relPath, pin, confirm) =>
+                applyAssetsActionResult(await api.setAssetsFolderPin(relPath, pin, confirm))
+              }
+              onFreeUpSyncedLocal={async (relPath, autoPin) =>
+                applyAssetsActionResult(await api.freeUpAssetsSyncedLocal(relPath, autoPin))
+              }
+              onTrashSyncedDrive={async (relPath, autoPin) =>
+                applyAssetsActionResult(await api.trashAssetsSyncedDrive(relPath, autoPin))
+              }
+              onPreparePreview={(key) => api.prepareAssetPreview(key)}
+              onCancelTask={(id) => api.cancelTask(id)}
+              onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
+              onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
               onJumpToSetup={() => setSection('setup')}

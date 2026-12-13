@@ -2,6 +2,10 @@ import type {
   AgentPromptInfo,
   AgentStatus,
   AIBrief,
+  AssetPreviewData,
+  AssetsActionResult,
+  AssetsFreeUpResult,
+  AssetsScanState,
   BootstrapState,
   BrandBrainState,
   BrandProfile,
@@ -192,6 +196,48 @@ export const api = {
     getApp().TrashOBSSyncedDrive(sessionDate, autoPinLocalOnly),
   readOBSNotePreview: (filePath: string, driveFileId: string): Promise<string> =>
     getApp().ReadOBSNotePreview(filePath, driveFileId),
+  getAssetsScanState: (): Promise<AssetsScanState> => getApp().GetAssetsScanState(),
+  scanAssetsWithDrive: (): Promise<AssetsScanState> => getApp().ScanAssetsWithDrive(),
+  pickAssetsLocalDir: (): Promise<AssetsScanState> => getApp().PickAssetsLocalDir(),
+  getAssetsMigrationInfo: (oldDriveFolderId: string): Promise<OBSMigrationInfo> =>
+    getApp().GetAssetsMigrationInfo(oldDriveFolderId),
+  saveAssetsConfig: (
+    localDir: string,
+    driveFolderId: string,
+    driveFolderName: string,
+    migratePins: boolean
+  ): Promise<AssetsScanState> =>
+    getApp().SaveAssetsConfig(localDir, driveFolderId, driveFolderName, migratePins),
+  pushAssetsLocal: (
+    itemKeys: string[],
+    resolutions: Record<string, OBSConflictResolution> | null
+  ): Promise<AssetsActionResult> => getApp().PushAssetsLocal(itemKeys, resolutions),
+  pullAssetsDrive: (confirmOverwrite: boolean, itemKeys: string[]): Promise<AssetsActionResult> =>
+    getApp().PullAssetsDrive(confirmOverwrite, itemKeys),
+  createAssetsCategory: (relPath: string): Promise<AssetsScanState> =>
+    getApp().CreateAssetsCategory(relPath),
+  moveAssetsToCategory: (
+    itemKeys: string[],
+    targetRelDir: string,
+    conflictMode: OBSConflictResolution,
+    syncAfterMove: boolean
+  ): Promise<AssetsActionResult> =>
+    getApp().MoveAssetsToCategory(itemKeys, targetRelDir, conflictMode, syncAfterMove),
+  renameAssetItem: (itemKey: string, newName: string): Promise<AssetsActionResult> =>
+    getApp().RenameAssetItem(itemKey, newName),
+  trashAssetItems: (itemKeys: string[], target: OBSTrashTarget): Promise<AssetsActionResult> =>
+    getApp().TrashAssetItems(itemKeys, target),
+  setAssetsFolderPin: (
+    relPath: string,
+    pin: OBSFolderPin,
+    confirm: boolean
+  ): Promise<AssetsActionResult> => getApp().SetAssetsFolderPin(relPath, pin, confirm),
+  freeUpAssetsSyncedLocal: (relPath: string, autoPinDriveOnly: boolean): Promise<AssetsFreeUpResult> =>
+    getApp().FreeUpAssetsSyncedLocal(relPath, autoPinDriveOnly),
+  trashAssetsSyncedDrive: (relPath: string, autoPinLocalOnly: boolean): Promise<AssetsFreeUpResult> =>
+    getApp().TrashAssetsSyncedDrive(relPath, autoPinLocalOnly),
+  prepareAssetPreview: (itemKey: string): Promise<AssetPreviewData> =>
+    getApp().PrepareAssetPreview(itemKey),
   openExternalUrl: (url: string): Promise<void> => getApp().OpenExternalURL(url),
   listTasks: (): Promise<TaskItem[]> => getApp().ListTasks(),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),

@@ -39,6 +39,374 @@ export namespace ai {
 
 }
 
+export namespace assets {
+	
+	export class ConflictItem {
+	    key: string;
+	    relDir: string;
+	    fileName: string;
+	    localSizeBytes: number;
+	    driveSizeBytes: number;
+	    driveFileId: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConflictItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.relDir = source["relDir"];
+	        this.fileName = source["fileName"];
+	        this.localSizeBytes = source["localSizeBytes"];
+	        this.driveSizeBytes = source["driveSizeBytes"];
+	        this.driveFileId = source["driveFileId"];
+	        this.reason = source["reason"];
+	    }
+	}
+	export class AssetItem {
+	    key: string;
+	    relDir: string;
+	    fileName: string;
+	    previewKind: string;
+	    mimeType: string;
+	    localPath?: string;
+	    localExists: boolean;
+	    driveExists: boolean;
+	    isGoogleDoc?: boolean;
+	    isActiveWriter: boolean;
+	    localSizeBytes: number;
+	    driveSizeBytes: number;
+	    sizeBytes: number;
+	    modifiedAt: string;
+	    modifiedUnix: number;
+	    status: string;
+	    driveFolderId?: string;
+	    driveFileId?: string;
+	    driveUrl?: string;
+	    syncedAt?: string;
+	    noteError?: string;
+	    canUpload: boolean;
+	    canDownload: boolean;
+	    canRename: boolean;
+	    canTrash: boolean;
+	    canCategorize: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AssetItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.relDir = source["relDir"];
+	        this.fileName = source["fileName"];
+	        this.previewKind = source["previewKind"];
+	        this.mimeType = source["mimeType"];
+	        this.localPath = source["localPath"];
+	        this.localExists = source["localExists"];
+	        this.driveExists = source["driveExists"];
+	        this.isGoogleDoc = source["isGoogleDoc"];
+	        this.isActiveWriter = source["isActiveWriter"];
+	        this.localSizeBytes = source["localSizeBytes"];
+	        this.driveSizeBytes = source["driveSizeBytes"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.modifiedAt = source["modifiedAt"];
+	        this.modifiedUnix = source["modifiedUnix"];
+	        this.status = source["status"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveFileId = source["driveFileId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.syncedAt = source["syncedAt"];
+	        this.noteError = source["noteError"];
+	        this.canUpload = source["canUpload"];
+	        this.canDownload = source["canDownload"];
+	        this.canRename = source["canRename"];
+	        this.canTrash = source["canTrash"];
+	        this.canCategorize = source["canCategorize"];
+	    }
+	}
+	export class FolderGroup {
+	    relPath: string;
+	    displayName: string;
+	    depth: number;
+	    isDrafts: boolean;
+	    isRoot: boolean;
+	    driveFolderId?: string;
+	    driveUrl?: string;
+	    pin: string;
+	    effectivePin: string;
+	    inheritedFrom?: string;
+	    folderStatus: string;
+	    autoExpanded: boolean;
+	    outOfSyncCount: number;
+	    localOnlyCount: number;
+	    driveOnlyCount: number;
+	    modifiedCount: number;
+	    conflictCount: number;
+	    activeCount: number;
+	    syncedCount: number;
+	    freeableLocalCount: number;
+	    freeableLocalBytes: number;
+	    freeableDriveCount: number;
+	    freeableDriveBytes: number;
+	    items: AssetItem[];
+	
+	    static createFrom(source: any = {}) {
+	        return new FolderGroup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.relPath = source["relPath"];
+	        this.displayName = source["displayName"];
+	        this.depth = source["depth"];
+	        this.isDrafts = source["isDrafts"];
+	        this.isRoot = source["isRoot"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.pin = source["pin"];
+	        this.effectivePin = source["effectivePin"];
+	        this.inheritedFrom = source["inheritedFrom"];
+	        this.folderStatus = source["folderStatus"];
+	        this.autoExpanded = source["autoExpanded"];
+	        this.outOfSyncCount = source["outOfSyncCount"];
+	        this.localOnlyCount = source["localOnlyCount"];
+	        this.driveOnlyCount = source["driveOnlyCount"];
+	        this.modifiedCount = source["modifiedCount"];
+	        this.conflictCount = source["conflictCount"];
+	        this.activeCount = source["activeCount"];
+	        this.syncedCount = source["syncedCount"];
+	        this.freeableLocalCount = source["freeableLocalCount"];
+	        this.freeableLocalBytes = source["freeableLocalBytes"];
+	        this.freeableDriveCount = source["freeableDriveCount"];
+	        this.freeableDriveBytes = source["freeableDriveBytes"];
+	        this.items = this.convertValues(source["items"], AssetItem);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ScanState {
+	    localDir: string;
+	    driveFolderId: string;
+	    driveFolderName: string;
+	    driveScanned: boolean;
+	    lastSyncedAt?: string;
+	    pushLocalCount: number;
+	    pullDriveCount: number;
+	    outOfSyncCount: number;
+	    localOnlyCount: number;
+	    driveOnlyCount: number;
+	    modifiedCount: number;
+	    conflictCount: number;
+	    activeCount: number;
+	    syncedCount: number;
+	    draftsCount: number;
+	    draftsNewDriveCount: number;
+	    freeableLocalCount: number;
+	    freeableLocalBytes: number;
+	    categories: string[];
+	    scanError?: string;
+	    drafts: FolderGroup[];
+	    folders: FolderGroup[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ScanState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.localDir = source["localDir"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveFolderName = source["driveFolderName"];
+	        this.driveScanned = source["driveScanned"];
+	        this.lastSyncedAt = source["lastSyncedAt"];
+	        this.pushLocalCount = source["pushLocalCount"];
+	        this.pullDriveCount = source["pullDriveCount"];
+	        this.outOfSyncCount = source["outOfSyncCount"];
+	        this.localOnlyCount = source["localOnlyCount"];
+	        this.driveOnlyCount = source["driveOnlyCount"];
+	        this.modifiedCount = source["modifiedCount"];
+	        this.conflictCount = source["conflictCount"];
+	        this.activeCount = source["activeCount"];
+	        this.syncedCount = source["syncedCount"];
+	        this.draftsCount = source["draftsCount"];
+	        this.draftsNewDriveCount = source["draftsNewDriveCount"];
+	        this.freeableLocalCount = source["freeableLocalCount"];
+	        this.freeableLocalBytes = source["freeableLocalBytes"];
+	        this.categories = source["categories"];
+	        this.scanError = source["scanError"];
+	        this.drafts = this.convertValues(source["drafts"], FolderGroup);
+	        this.folders = this.convertValues(source["folders"], FolderGroup);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ActionResult {
+	    state: ScanState;
+	    needsConfirm?: boolean;
+	    confirmReason?: string;
+	    message?: string;
+	    conflicts?: ConflictItem[];
+	    warnings?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ActionResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = this.convertValues(source["state"], ScanState);
+	        this.needsConfirm = source["needsConfirm"];
+	        this.confirmReason = source["confirmReason"];
+	        this.message = source["message"];
+	        this.conflicts = this.convertValues(source["conflicts"], ConflictItem);
+	        this.warnings = source["warnings"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	
+	export class FreeUpResult {
+	    state: ScanState;
+	    freedCount: number;
+	    freedBytes: number;
+	    pinnedPaths?: string[];
+	    warnings?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new FreeUpResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = this.convertValues(source["state"], ScanState);
+	        this.freedCount = source["freedCount"];
+	        this.freedBytes = source["freedBytes"];
+	        this.pinnedPaths = source["pinnedPaths"];
+	        this.warnings = source["warnings"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MigrationInfo {
+	    oldDriveFolderId: string;
+	    entryCount: number;
+	    pinCount: number;
+	    hasData: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.oldDriveFolderId = source["oldDriveFolderId"];
+	        this.entryCount = source["entryCount"];
+	        this.pinCount = source["pinCount"];
+	        this.hasData = source["hasData"];
+	    }
+	}
+	export class PreviewData {
+	    key: string;
+	    fileName: string;
+	    previewKind: string;
+	    mimeType: string;
+	    url?: string;
+	    text?: string;
+	    zipEntries?: string[];
+	    localPath?: string;
+	    driveUrl?: string;
+	    sizeBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewData(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.fileName = source["fileName"];
+	        this.previewKind = source["previewKind"];
+	        this.mimeType = source["mimeType"];
+	        this.url = source["url"];
+	        this.text = source["text"];
+	        this.zipEntries = source["zipEntries"];
+	        this.localPath = source["localPath"];
+	        this.driveUrl = source["driveUrl"];
+	        this.sizeBytes = source["sizeBytes"];
+	    }
+	}
+
+}
+
 export namespace drive {
 	
 	export class Item {
@@ -148,6 +516,7 @@ export namespace main {
 	    skill: store.SkillStatus;
 	    brandBrain: BrandBrainState;
 	    obs: obs.ScanState;
+	    assets: assets.ScanState;
 	    tasks: tasks.Task[];
 	    pipeline: pipeline.Snapshot;
 	    cacheBytes: number;
@@ -168,6 +537,7 @@ export namespace main {
 	        this.skill = this.convertValues(source["skill"], store.SkillStatus);
 	        this.brandBrain = this.convertValues(source["brandBrain"], BrandBrainState);
 	        this.obs = this.convertValues(source["obs"], obs.ScanState);
+	        this.assets = this.convertValues(source["assets"], assets.ScanState);
 	        this.tasks = this.convertValues(source["tasks"], tasks.Task);
 	        this.pipeline = this.convertValues(source["pipeline"], pipeline.Snapshot);
 	        this.cacheBytes = source["cacheBytes"];
@@ -990,6 +1360,9 @@ export namespace store {
 	    obsDriveFolderId: string;
 	    obsDriveFolderName: string;
 	    obsOrganizeLocal: boolean;
+	    assetsLocalDir: string;
+	    assetsDriveFolderId: string;
+	    assetsDriveFolderName: string;
 	    autoCheckUpdates: boolean;
 	    sidebarCollapsed: boolean;
 	
@@ -1013,6 +1386,9 @@ export namespace store {
 	        this.obsDriveFolderId = source["obsDriveFolderId"];
 	        this.obsDriveFolderName = source["obsDriveFolderName"];
 	        this.obsOrganizeLocal = source["obsOrganizeLocal"];
+	        this.assetsLocalDir = source["assetsLocalDir"];
+	        this.assetsDriveFolderId = source["assetsDriveFolderId"];
+	        this.assetsDriveFolderName = source["assetsDriveFolderName"];
 	        this.autoCheckUpdates = source["autoCheckUpdates"];
 	        this.sidebarCollapsed = source["sidebarCollapsed"];
 	    }

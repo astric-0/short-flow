@@ -1,0 +1,1408 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Cloud,
+  CloudOff,
+  Download,
+  Edit3,
+  ExternalLink,
+  Eye,
+  FileCode2,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  HardDrive,
+  Image as ImageIcon,
+  Layers,
+  Music,
+  Pin,
+  RefreshCw,
+  Search,
+  Square,
+  Trash2,
+  Type as TypeIcon,
+  Upload,
+  Video,
+} from 'lucide-react';
+import {
+  AssetPreviewDrawer,
+  MoveCategoryModal,
+  NewCategoryModal,
+} from './AssetsModals';
+import { FolderMappingCard } from './FolderMappingCard';
+import {
+  formatBytes,
+  OBSConfirmPromptModal,
+  OBSConflictModal,
+  OBSMigrationModal,
+  OBSRenameModal,
+  OBSTrashModal,
+  type ConfirmPromptState,
+  type ConflictModalState,
+  type MigrationModalState,
+} from './OBSModals';
+import type {
+  AssetFolderGroup,
+  AssetItem,
+  AssetPreviewData,
+  AssetsActionResult,
+  AssetsFreeUpResult,
+  AssetsScanState,
+  DriveItem,
+  OBSConflictResolution,
+  OBSFolderPin,
+  OBSMigrationInfo,
+  OBSTrashTarget,
+  TaskItem,
+} from '../types';
+
+interface AssetsSyncViewProps {
+  scan: AssetsScanState;
+  driveConnected: boolean;
+  tasks: TaskItem[];
+  onPickLocalDir: () => Promise<void>;
+  onGetMigrationInfo: (oldDriveFolderId: string) => Promise<OBSMigrationInfo>;
+  onSaveConfig: (
+    localDir: string,
+    driveFolderId: string,
+    driveFolderName: string,
+    migratePins: boolean
+  ) => Promise<void>;
+  onRefreshScan: () => Promise<void>;
+  onPushLocal: (
+    itemKeys: string[],
+    resolutions: Record<string, OBSConflictResolution> | null
+  ) => Promise<AssetsActionResult>;
+  onPullDrive: (confirmOverwrite: boolean, itemKeys: string[]) => Promise<AssetsActionResult>;
+  onCreateCategory: (relPath: string) => Promise<void>;
+  onMoveToCategory: (
+    itemKeys: string[],
+    targetRelDir: string,
+    conflictMode: OBSConflictResolution,
+    syncAfterMove: boolean
+  ) => Promise<AssetsActionResult>;
+  onRenameItem: (itemKey: string, newName: string) => Promise<AssetsActionResult>;
+  onTrashItems: (itemKeys: string[], target: OBSTrashTarget) => Promise<AssetsActionResult>;
+  onSetFolderPin: (
+    relPath: string,
+    pin: OBSFolderPin,
+    confirm: boolean
+  ) => Promise<AssetsActionResult>;
+  onFreeUpSyncedLocal: (relPath: string, autoPinDriveOnly: boolean) => Promise<AssetsFreeUpResult>;
+  onTrashSyncedDrive: (relPath: string, autoPinLocalOnly: boolean) => Promise<AssetsFreeUpResult>;
+  onPreparePreview: (itemKey: string) => Promise<AssetPreviewData>;
+  onCancelTask: (taskId: string) => void;
+  onBrowseFolders: (parentId: string) => Promise<DriveItem[]>;
+  onCreateFolder: (parentId: string, name: string) => Promise<DriveItem>;
+  onOpenPath: (path: string) => Promise<void>;
+  onOpenExternalUrl: (url: string) => Promise<void>;
+  onJumpToSetup: () => void;
+}
+
+const ITEM_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
+  synced: { label: 'Synced', cls: 'bg-emerald-500/15 text-emerald-400' },
+  local_only: { label: 'Local Only', cls: 'bg-amber-500/15 text-amber-400' },
+  drive_only: { label: 'Drive Only', cls: 'bg-sky-500/15 text-sky-400' },
+  modified: { label: 'Modified', cls: 'bg-indigo-500/15 text-indigo-300' },
+  conflict: { label: 'Conflict', cls: 'bg-rose-500/15 text-rose-400' },
+  active: { label: 'Writing...', cls: 'bg-orange-500/20 text-orange-300 animate-pulse' },
+  google_doc: { label: 'Google Doc', cls: 'bg-teal-500/15 text-teal-300' },
+};
+
+const FOLDER_BADGE: Record<string, { label: string; cls: string }> = {
+  out_of_sync: { label: 'Out of Sync', cls: 'bg-amber-500/15 text-amber-400' },
+  drive_only: { label: 'Pinned: Drive Only', cls: 'bg-sky-500/15 text-sky-400' },
+  local_only: { label: 'Pinned: Local Only', cls: 'bg-purple-500/15 text-purple-300' },
+  synced: { label: 'Synced', cls: 'bg-emerald-500/15 text-emerald-400' },
+};
+
+type AssetsFilterTab =
+  | 'all'
+  | 'out_of_sync'
+  | 'drive_only'
+  | 'local_only'
+  | 'drafts_new'
+  | 'synced';
+
+function previewIcon(kind: string) {
+  if (kind === 'image') return <ImageIcon size={13} className="text-pink-400 shrink-0" />;
+  if (kind === 'video') return <Video size={13} className="text-indigo-400 shrink-0" />;
+  if (kind === 'audio') return <Music size={13} className="text-emerald-400 shrink-0" />;
+  if (kind === 'font') return <TypeIcon size={13} className="text-amber-300 shrink-0" />;
+  if (kind === 'text' || kind === 'pdf' || kind === 'zip') {
+    return <FileCode2 size={13} className="text-sky-300 shrink-0" />;
+  }
+  return <Layers size={13} style={{ color: 'var(--text-muted)' }} className="shrink-0" />;
+}
+
+export function AssetsSyncView({
+  scan,
+  driveConnected,
+  tasks,
+  onPickLocalDir,
+  onGetMigrationInfo,
+  onSaveConfig,
+  onRefreshScan,
+  onPushLocal,
+  onPullDrive,
+  onCreateCategory,
+  onMoveToCategory,
+  onRenameItem,
+  onTrashItems,
+  onSetFolderPin,
+  onFreeUpSyncedLocal,
+  onTrashSyncedDrive,
+  onPreparePreview,
+  onCancelTask,
+  onBrowseFolders,
+  onCreateFolder,
+  onOpenPath,
+  onOpenExternalUrl,
+  onJumpToSetup,
+}: AssetsSyncViewProps) {
+  const [filter, setFilter] = useState<AssetsFilterTab>('all');
+  const [search, setSearch] = useState('');
+  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
+  const [selectedMap, setSelectedMap] = useState<Record<string, boolean>>({});
+  const [rescanning, setRescanning] = useState(false);
+
+  const [previewItem, setPreviewItem] = useState<AssetItem | null>(null);
+  const [previewData, setPreviewData] = useState<AssetPreviewData | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+
+  const [moveTargets, setMoveTargets] = useState<AssetItem[]>([]);
+  const [newCategoryOpen, setNewCategoryOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<AssetItem | null>(null);
+  const [trashSingle, setTrashSingle] = useState<AssetItem | null>(null);
+  const [trashBatch, setTrashBatch] = useState<AssetItem[] | null>(null);
+  const [conflictModal, setConflictModal] = useState<ConflictModalState | null>(null);
+  const [confirmPrompt, setConfirmPrompt] = useState<ConfirmPromptState | null>(null);
+  const [migrationModal, setMigrationModal] = useState<MigrationModalState | null>(null);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const runningAssetsTask = useMemo(
+    () => (tasks ?? []).find((t) => t.status === 'running' && t.stage === 'assets'),
+    [tasks]
+  );
+
+  const allItemsByKey = useMemo(() => {
+    const m: Record<string, AssetItem> = {};
+    for (const grp of [...(scan?.drafts ?? []), ...(scan?.folders ?? [])]) {
+      for (const it of grp.items ?? []) {
+        m[it.key] = it;
+      }
+    }
+    return m;
+  }, [scan?.drafts, scan?.folders]);
+
+  const selectedItems = useMemo(
+    () =>
+      Object.entries(selectedMap)
+        .filter(([, checked]) => checked)
+        .map(([k]) => allItemsByKey[k])
+        .filter(Boolean),
+    [selectedMap, allItemsByKey]
+  );
+
+  const filterGroups = (groups: AssetFolderGroup[]) => {
+    const q = search.trim().toLowerCase();
+    return (groups ?? [])
+      .map((grp) => {
+        if (filter === 'out_of_sync' && grp.folderStatus !== 'out_of_sync') {
+          return { ...grp, items: [] };
+        }
+        if (filter === 'drafts_new' && !grp.isDrafts && !grp.isRoot) {
+          return { ...grp, items: [] };
+        }
+        const matchedFolder = !q || grp.relPath.toLowerCase().includes(q) || grp.displayName.toLowerCase().includes(q);
+        const items = (grp.items ?? []).filter((it) => {
+          if (filter === 'out_of_sync' && it.status === 'synced') return false;
+          if (filter === 'local_only' && it.status !== 'local_only') return false;
+          if (filter === 'drive_only' && it.status !== 'drive_only') return false;
+          if (filter === 'drafts_new' && it.status !== 'drive_only' && !grp.isRoot) return false;
+          if (filter === 'synced' && it.status !== 'synced') return false;
+          if (!q) return true;
+          return matchedFolder || it.fileName.toLowerCase().includes(q) || it.relDir.toLowerCase().includes(q);
+        });
+        const keepEmptyFolder =
+          items.length === 0 &&
+          (filter === 'all' || filter === 'synced') &&
+          !grp.isRoot &&
+          matchedFolder &&
+          (grp.items?.length ?? 0) === 0;
+        return { ...grp, items, _keepEmpty: keepEmptyFolder };
+      })
+      .filter((grp) => grp.items.length > 0 || (grp as any)._keepEmpty);
+  };
+
+  const filteredDrafts = useMemo(
+    () => filterGroups(scan?.drafts ?? []),
+    [scan?.drafts, filter, search]
+  );
+  const filteredFolders = useMemo(
+    () => filterGroups(scan?.folders ?? []),
+    [scan?.folders, filter, search]
+  );
+
+  const applyActionFeedback = (res: AssetsActionResult, defaultNotice: string) => {
+    if (res.warnings && res.warnings.length > 0) {
+      setNotice(res.warnings.join(' · '));
+    } else if (defaultNotice && !res.needsConfirm) {
+      setNotice(defaultNotice);
+    }
+  };
+
+  const handleOpenLocalPath = async (targetPath: string) => {
+    setError('');
+    try {
+      await onOpenPath(targetPath);
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    }
+  };
+
+  const handleSelectDriveFolder = async (folderId: string, folderLabel: string) => {
+    setError('');
+    setNotice('');
+    try {
+      if (scan.driveFolderId && scan.driveFolderId !== folderId) {
+        const info = await onGetMigrationInfo(scan.driveFolderId);
+        if (info.hasData && info.pinCount > 0) {
+          setMigrationModal({ newFolderId: folderId, newFolderName: folderLabel, info });
+          return;
+        }
+      }
+      await onSaveConfig(scan.localDir || '', folderId, folderLabel, false);
+      setExpandedOverrides({});
+      setSelectedMap({});
+      setNotice(`Mapped Assets Drive destination to "${folderLabel}".`);
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    }
+  };
+
+  const handleRescan = async () => {
+    setError('');
+    setNotice('');
+    setRescanning(true);
+    try {
+      await onRefreshScan();
+      setNotice('Live Local + Google Drive assets rescan complete.');
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setRescanning(false);
+    }
+  };
+
+  const handlePush = async (
+    itemKeys: string[],
+    resolutions: Record<string, OBSConflictResolution> | null = null,
+    label = ''
+  ) => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await onPushLocal(itemKeys, resolutions);
+      if (res.needsConfirm && res.confirmReason === 'drive_collision' && res.conflicts?.length) {
+        setConflictModal({
+          sourceAction: 'push_local',
+          itemKeys,
+          conflicts: res.conflicts,
+        });
+        return;
+      }
+      applyActionFeedback(res, label || 'Pushed local asset changes to Google Drive.');
+      setSelectedMap({});
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePull = async (itemKeys: string[], confirmOverwrite = false, label = '') => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await onPullDrive(confirmOverwrite, itemKeys);
+      if (res.needsConfirm) {
+        setConfirmPrompt({
+          title: 'Pull from Google Drive (Overwrite Newer/Modified Local Files?)',
+          message:
+            res.message ||
+            'Google Drive is treated as the Source of Truth. Confirming overwrites local modified or conflicted copies cleanly via atomic download.',
+          confirmLabel: 'Overwrite & Pull from Drive',
+          danger: true,
+          onConfirm: async () => {
+            setConfirmPrompt(null);
+            await handlePull(itemKeys, true, label);
+          },
+        });
+        return;
+      }
+      applyActionFeedback(res, label || 'Pulled remote assets from Google Drive.');
+      setSelectedMap({});
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenPreview = async (it: AssetItem) => {
+    setPreviewItem(it);
+    setPreviewData(null);
+    setPreviewError('');
+    setPreviewLoading(true);
+    try {
+      const data = await onPreparePreview(it.key);
+      setPreviewData(data);
+    } catch (e: any) {
+      setPreviewError(e?.message || String(e));
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleChangePin = async (grp: AssetFolderGroup, nextPin: OBSFolderPin, confirm = false) => {
+    if (nextPin === grp.pin && !confirm) return;
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await onSetFolderPin(grp.relPath, nextPin, confirm);
+      if (res.needsConfirm) {
+        setConfirmPrompt({
+          title:
+            nextPin === ''
+              ? 'Switch Category Back to 2-Way Sync?'
+              : nextPin === 'drive_only'
+              ? 'Mark Category Drive Only?'
+              : 'Mark Category Local Only?',
+          message:
+            res.message ||
+            'Files differ between Local and Google Drive inside this category (and subfolders).',
+          confirmLabel:
+            nextPin === ''
+              ? 'Switch to 2-Way Sync'
+              : nextPin === 'drive_only'
+              ? 'Mark Drive Only'
+              : 'Mark Local Only',
+          danger: nextPin !== '',
+          onConfirm: async () => {
+            setConfirmPrompt(null);
+            await handleChangePin(grp, nextPin, true);
+          },
+        });
+        return;
+      }
+      applyActionFeedback(
+        res,
+        nextPin === ''
+          ? `Category "${grp.relPath}" set to 2-Way Sync.`
+          : `Category "${grp.relPath}" set to ${nextPin === 'drive_only' ? 'Drive Only' : 'Local Only'}.`
+      );
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const promptFreeUpLocal = (relPath = '') => {
+    const scopeLabel = relPath ? `category "${relPath}"` : 'ALL eligible synced categories';
+    setConfirmPrompt({
+      title: 'Free Up Local Disk Space?',
+      message: `Verified-synced local files in ${scopeLabel} will be moved to your Windows Recycle Bin while keeping their Google Drive copies intact. Items inside Local Only folders are never removed.`,
+      confirmLabel: 'Move Verified Local Copies to Recycle Bin',
+      checkboxLabel: 'Also pin emptied category folders to Drive Only (stops future Missing Local warnings)',
+      checkboxDefault: true,
+      onConfirm: async (autoPin) => {
+        setConfirmPrompt(null);
+        setBusy(true);
+        setError('');
+        try {
+          const res = await onFreeUpSyncedLocal(relPath, autoPin);
+          const base =
+            res.freedCount > 0
+              ? `Freed ${formatBytes(res.freedBytes)} across ${res.freedCount} verified synced file(s).`
+              : 'No eligible synced local files needed cleanup.';
+          setNotice(res.warnings?.length ? `${base} ${res.warnings.join(' · ')}` : base);
+        } catch (e: any) {
+          setError(e?.message || String(e));
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  };
+
+  const promptTrashSyncedDrive = (relPath: string) => {
+    setConfirmPrompt({
+      title: `Delete Drive Copies in "${relPath}"?`,
+      message: `Every verified-synced file inside "${relPath}" (and its subfolders) will be moved to Google Drive Trash while keeping your local copies intact.`,
+      confirmLabel: 'Trash Verified Drive Copies',
+      danger: true,
+      checkboxLabel: 'Also pin this category to Local Only (keeps local copies quiet without re-uploading)',
+      checkboxDefault: true,
+      onConfirm: async (autoPin) => {
+        setConfirmPrompt(null);
+        setBusy(true);
+        setError('');
+        try {
+          const res = await onTrashSyncedDrive(relPath, autoPin);
+          const base =
+            res.freedCount > 0
+              ? `Moved ${res.freedCount} Google Drive copy(s) (${formatBytes(res.freedBytes)}) to Trash.`
+              : 'No eligible Drive copies needed removal.';
+          setNotice(res.warnings?.length ? `${base} ${res.warnings.join(' · ')}` : base);
+        } catch (e: any) {
+          setError(e?.message || String(e));
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  };
+
+  const toggleGroupExpand = (grp: AssetFolderGroup) => {
+    const cur = expandedOverrides[grp.relPath] ?? grp.autoExpanded;
+    setExpandedOverrides((prev) => ({ ...prev, [grp.relPath]: !cur }));
+  };
+
+  const toggleSelectKey = (key: string) => {
+    setSelectedMap((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const renderGroup = (grp: AssetFolderGroup, isGatewaySection: boolean) => {
+    const isExpanded = expandedOverrides[grp.relPath] ?? grp.autoExpanded;
+    const fBadge = FOLDER_BADGE[grp.folderStatus] || FOLDER_BADGE.synced;
+    const canPin = !grp.isDrafts && !grp.isRoot;
+    const pushKeys = grp.items.filter((i) => i.canUpload).map((i) => i.key);
+    const pullKeys = grp.items.filter((i) => i.canDownload).map((i) => i.key);
+    const groupItemKeys = grp.items.filter((i) => !i.isActiveWriter).map((i) => i.key);
+    const allGroupSelected =
+      groupItemKeys.length > 0 && groupItemKeys.every((k) => Boolean(selectedMap[k]));
+
+    return (
+      <div
+        key={grp.relPath}
+        className="rounded-2xl border overflow-hidden"
+        style={{
+          background: 'var(--bg-card)',
+          borderColor:
+            grp.isDrafts && (grp.driveOnlyCount > 0 || grp.outOfSyncCount > 0)
+              ? 'var(--accent)'
+              : 'var(--border-main)',
+          marginLeft: !isGatewaySection && grp.depth > 0 ? `${Math.min(grp.depth, 4) * 18}px` : '0px',
+        }}
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => toggleGroupExpand(grp)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleGroupExpand(grp);
+            }
+          }}
+          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95"
+          style={{
+            background: 'var(--bg-sidebar)',
+            borderBottom: isExpanded ? '1px solid var(--border-main)' : 'none',
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            <Folder
+              size={14}
+              style={{
+                color: grp.isDrafts
+                  ? '#f59e0b'
+                  : grp.isRoot
+                  ? '#ec4899'
+                  : 'var(--accent)',
+              }}
+              className="shrink-0"
+            />
+            <span className="font-semibold text-[13px] truncate" title={grp.relPath}>
+              {grp.isDrafts
+                ? 'drafts/ · Shared Review Inbox'
+                : grp.isRoot
+                ? 'Unsorted Root Drops'
+                : grp.relPath}
+            </span>
+            <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${fBadge.cls}`}>
+              {fBadge.label}
+            </span>
+            {grp.inheritedFrom && grp.pin === '' && (
+              <span
+                className="text-[10px] px-2 py-0.5 rounded-full border"
+                style={{ borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+              >
+                <Pin size={9} className="inline mr-1" />
+                Inherited ({grp.effectivePin === 'drive_only' ? 'Drive Only' : 'Local Only'}) from {grp.inheritedFrom}
+              </span>
+            )}
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {grp.items.length} file{grp.items.length === 1 ? '' : 's'}
+            </span>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {groupItemKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedMap((prev) => {
+                    const next = { ...prev };
+                    for (const k of groupItemKeys) next[k] = !allGroupSelected;
+                    return next;
+                  });
+                }}
+                className="px-2 py-1 rounded border text-[10px] hover:opacity-85"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+              >
+                {allGroupSelected ? 'Unselect All' : 'Select All'}
+              </button>
+            )}
+
+            {grp.relPath !== '.' && (
+              <button
+                type="button"
+                onClick={() =>
+                  handleOpenLocalPath(scan.localDir ? `${scan.localDir}\\${grp.relPath.replace(/\//g, '\\')}` : '')
+                }
+                disabled={!scan.localDir}
+                className="p-1 rounded border hover:opacity-85 disabled:opacity-40"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                title="Open Category in Explorer"
+              >
+                <FolderOpen size={12} />
+              </button>
+            )}
+
+            {grp.driveUrl && (
+              <button
+                type="button"
+                onClick={() => onOpenExternalUrl(grp.driveUrl!)}
+                className="p-1 rounded border hover:opacity-85"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                title="Open Folder in Google Drive"
+              >
+                <ExternalLink size={12} />
+              </button>
+            )}
+
+            {pullKeys.length > 0 && driveConnected && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  handlePull(pullKeys, false, `Pulled ${pullKeys.length} file(s) from "${grp.relPath}".`)
+                }
+                className="flex items-center gap-1 px-2 py-1 rounded border border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px] hover:opacity-90"
+              >
+                <Download size={10} /> Pull ({pullKeys.length})
+              </button>
+            )}
+
+            {pushKeys.length > 0 && driveConnected && scan.driveFolderId && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  handlePush(pushKeys, null, `Pushed ${pushKeys.length} file(s) from "${grp.relPath}".`)
+                }
+                className="flex items-center gap-1 px-2 py-1 rounded text-white text-[10px] font-medium hover:opacity-90"
+                style={{ background: 'var(--accent)' }}
+              >
+                <Upload size={10} /> Push ({pushKeys.length})
+              </button>
+            )}
+
+            {canPin && grp.freeableLocalCount > 0 && driveConnected && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => promptFreeUpLocal(grp.relPath)}
+                className="px-2 py-1 rounded border text-[10px] text-sky-300 hover:opacity-85"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                title="Remove verified-synced local copies to free disk space"
+              >
+                Free Local ({formatBytes(grp.freeableLocalBytes)})
+              </button>
+            )}
+
+            {canPin && grp.freeableDriveCount > 0 && driveConnected && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => promptTrashSyncedDrive(grp.relPath)}
+                className="px-2 py-1 rounded border text-[10px] text-rose-300 hover:opacity-85"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                title="Trash synced Google Drive copies while keeping local files"
+              >
+                Trash Drive ({grp.freeableDriveCount})
+              </button>
+            )}
+
+            {canPin && (
+              <div
+                className="inline-flex rounded-lg border overflow-hidden text-[10px]"
+                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                title="Set folder mode (cascades to child categories unless overridden)"
+              >
+                {(
+                  [
+                    { id: '', label: '2-Way' },
+                    { id: 'drive_only', label: 'Drive Only' },
+                    { id: 'local_only', label: 'Local Only' },
+                  ] as { id: OBSFolderPin; label: string }[]
+                ).map((mode) => {
+                  const active = grp.pin === mode.id;
+                  return (
+                    <button
+                      key={mode.label}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleChangePin(grp, mode.id, false)}
+                      className="px-2 py-1 font-medium transition-colors"
+                      style={{
+                        background: active ? 'var(--accent-soft)' : 'transparent',
+                        color: active ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {mode.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {isExpanded && (
+          <div className="divide-y" style={{ borderColor: 'var(--border-main)' }}>
+            {grp.items.length === 0 ? (
+              <div className="px-4 py-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Empty category folder — move or drop assets here anytime.
+              </div>
+            ) : (
+              grp.items.map((it) => {
+                const badge = ITEM_STATUS_BADGE[it.status] || ITEM_STATUS_BADGE.synced;
+                const checked = Boolean(selectedMap[it.key]);
+                return (
+                  <div
+                    key={it.key}
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 hover:bg-white/[0.02]"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={it.isActiveWriter}
+                        onChange={() => toggleSelectKey(it.key)}
+                        className="shrink-0 cursor-pointer"
+                      />
+                      {previewIcon(it.previewKind)}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPreview(it)}
+                        className="font-medium text-left truncate hover:underline"
+                        title={`Preview ${it.fileName}`}
+                      >
+                        {it.fileName}
+                      </button>
+
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0 ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+
+                      <span className="inline-flex items-center gap-1 text-[10px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+                        {it.localExists ? (
+                          <span className="text-emerald-400" title="Present on Local">
+                            <HardDrive size={11} />
+                          </span>
+                        ) : (
+                          <span className="opacity-35" title="Not on Local">
+                            <HardDrive size={11} />
+                          </span>
+                        )}
+                        {it.driveExists ? (
+                          <span className="text-sky-400" title="Present on Google Drive">
+                            <Cloud size={11} />
+                          </span>
+                        ) : (
+                          <span className="opacity-35" title="Not on Google Drive">
+                            <CloudOff size={11} />
+                          </span>
+                        )}
+                      </span>
+
+                      {it.sizeBytes > 0 && (
+                        <span className="text-[10px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+                          {formatBytes(it.sizeBytes)}
+                        </span>
+                      )}
+
+                      {it.modifiedAt && (
+                        <span className="text-[10px] hidden xl:inline shrink-0" style={{ color: 'var(--text-muted)' }}>
+                          {new Date(it.modifiedAt).toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPreview(it)}
+                        className="flex items-center gap-1 px-2 py-1 rounded border text-[10px] hover:opacity-85"
+                        style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                        title="Preview Asset"
+                      >
+                        <Eye size={11} /> Preview
+                      </button>
+
+                      {it.canCategorize && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setMoveTargets([it])}
+                          className="flex items-center gap-1 px-2 py-1 rounded border text-[10px] hover:opacity-85"
+                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          title="Move to Category"
+                        >
+                          <FolderInput size={11} /> Categorize
+                        </button>
+                      )}
+
+                      {it.canDownload && driveConnected && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            handlePull([it.key], false, `Pulled "${it.fileName}" from Google Drive.`)
+                          }
+                          className="flex items-center gap-1 px-2 py-1 rounded border border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px] hover:opacity-90"
+                        >
+                          <Download size={10} /> Pull
+                        </button>
+                      )}
+
+                      {it.canUpload && driveConnected && scan.driveFolderId && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            handlePush([it.key], null, `Pushed "${it.fileName}" to Google Drive.`)
+                          }
+                          className="flex items-center gap-1 px-2 py-1 rounded text-white text-[10px] hover:opacity-90"
+                          style={{ background: 'var(--accent)' }}
+                        >
+                          <Upload size={10} /> Push
+                        </button>
+                      )}
+
+                      {it.localPath && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenLocalPath(it.localPath!)}
+                          className="p-1 rounded border hover:opacity-85"
+                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          title="Open File with Default App"
+                        >
+                          <FolderOpen size={11} />
+                        </button>
+                      )}
+
+                      {it.driveUrl && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenExternalUrl(it.driveUrl!)}
+                          className="p-1 rounded border text-sky-300 hover:opacity-85"
+                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          title="Open File in Google Drive"
+                        >
+                          <ExternalLink size={11} />
+                        </button>
+                      )}
+
+                      {it.canRename && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setRenameTarget(it)}
+                          className="p-1 rounded border hover:opacity-85"
+                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          title="Rename File (2-Way Atomic)"
+                        >
+                          <Edit3 size={11} />
+                        </button>
+                      )}
+
+                      {it.canTrash && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setTrashSingle(it)}
+                          className="p-1 rounded border text-rose-400 hover:opacity-85"
+                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          title="Move to Recycle Bin / Drive Trash"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="h-full flex flex-col p-5 gap-4 overflow-y-auto text-xs">
+      {/* Header + Top Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div
+            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <Layers size={18} />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-semibold">Assets Library Sync</h1>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                  scan.driveScanned
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : 'bg-amber-500/15 text-amber-400'
+                }`}
+              >
+                {scan.driveScanned ? 'Live Local ↔ Drive' : 'Offline Local Scan'}
+              </span>
+            </div>
+            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Nested category tree · drafts/ team gateway · Drive Source of Truth on Pull · universal preview
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy || rescanning || Boolean(runningAssetsTask)}
+            onClick={handleRescan}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+          >
+            <RefreshCw size={13} className={rescanning ? 'animate-spin' : ''} /> Rescan
+          </button>
+
+          {(scan.freeableLocalCount ?? 0) > 0 && (
+            <button
+              type="button"
+              disabled={busy || !driveConnected || Boolean(runningAssetsTask)}
+              onClick={() => promptFreeUpLocal('')}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45 text-sky-300"
+              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            >
+              <Trash2 size={13} />
+              Free Up Local ({formatBytes(scan.freeableLocalBytes ?? 0)})
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={busy || !scan.localDir || Boolean(runningAssetsTask)}
+            onClick={() => setNewCategoryOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+          >
+            <FolderPlus size={13} /> New Category
+          </button>
+
+          {!runningAssetsTask ? (
+            <>
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  !driveConnected ||
+                  !scan.localDir ||
+                  !scan.driveFolderId ||
+                  (scan.pullDriveCount ?? 0) === 0
+                }
+                onClick={() =>
+                  handlePull([], false, 'Pulled Drive changes cleanly (Google Drive Source of Truth).')
+                }
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 font-semibold hover:opacity-90 disabled:opacity-45"
+              >
+                <Download size={13} />
+                ↓ Pull Drive ({scan.pullDriveCount ?? 0})
+              </button>
+
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  !driveConnected ||
+                  !scan.localDir ||
+                  !scan.driveFolderId ||
+                  (scan.pushLocalCount ?? 0) === 0
+                }
+                onClick={() => handlePush([], null, 'Pushed local assets to Google Drive.')}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-white font-semibold hover:opacity-90 disabled:opacity-45"
+                style={{ background: 'var(--accent)' }}
+              >
+                <Upload size={13} />
+                ↑ Push Local ({scan.pushLocalCount ?? 0})
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onCancelTask(runningAssetsTask.id)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:opacity-90"
+            >
+              <Square size={12} /> Stop ({runningAssetsTask.progress >= 0 ? `${runningAssetsTask.progress}%` : '...'})
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Collapsible Folder <-> Drive Mapping Setup Card */}
+      <FolderMappingCard
+        title="Assets Folder ↔ Drive Mapping"
+        localLabel="Local Assets Root Folder"
+        localPlaceholder="Choose your local Assets root folder (contains drafts/ + categories)..."
+        localDir={scan.localDir || ''}
+        driveFolderId={scan.driveFolderId || ''}
+        driveFolderName={scan.driveFolderName || ''}
+        driveConnected={driveConnected}
+        onPickLocalDir={onPickLocalDir}
+        onSelectDriveFolder={handleSelectDriveFolder}
+        onBrowseFolders={onBrowseFolders}
+        onCreateFolder={onCreateFolder}
+        onOpenLocalPath={handleOpenLocalPath}
+        onOpenExternalUrl={onOpenExternalUrl}
+        onJumpToSetup={onJumpToSetup}
+      />
+
+      {/* Filter Pills + Search */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          {(
+            [
+              { id: 'all', label: 'All Folders' },
+              { id: 'out_of_sync', label: `Out of Sync (${scan.outOfSyncCount ?? 0})` },
+              { id: 'drive_only', label: `Drive Only (${scan.driveOnlyCount ?? 0})` },
+              { id: 'local_only', label: `Local Only (${scan.localOnlyCount ?? 0})` },
+              { id: 'drafts_new', label: `New in Drafts (${scan.draftsNewDriveCount ?? 0})` },
+              { id: 'synced', label: `Synced (${scan.syncedCount ?? 0})` },
+            ] as { id: AssetsFilterTab; label: string }[]
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              className="px-2.5 py-1 rounded-full border transition-colors"
+              style={{
+                background: filter === tab.id ? 'var(--accent-soft)' : 'var(--bg-card)',
+                borderColor: filter === tab.id ? 'var(--accent)' : 'var(--border-main)',
+                color: filter === tab.id ? 'var(--accent)' : 'var(--text-main)',
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative w-full sm:w-64">
+          <Search
+            size={12}
+            className="absolute left-2.5 top-1/2 -translate-y-1/2"
+            style={{ color: 'var(--text-muted)' }}
+          />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter by file or category..."
+            className="w-full pl-7 pr-3 py-1.5 rounded-lg border outline-none text-[11px]"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+          />
+        </div>
+      </div>
+
+      {/* Multi-Select Batch Toolbar */}
+      {selectedItems.length > 0 && (
+        <div
+          className="rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2"
+          style={{ background: 'var(--accent-soft)', borderColor: 'var(--accent)' }}
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <CheckCircle2 size={14} style={{ color: 'var(--accent)' }} />
+            <span>{selectedItems.length} asset(s) selected</span>
+            <button
+              type="button"
+              onClick={() => setSelectedMap({})}
+              className="text-[11px] underline font-normal opacity-80 hover:opacity-100"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {selectedItems.some((i) => i.canCategorize) && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setMoveTargets(selectedItems.filter((i) => i.canCategorize))}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] hover:opacity-90"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+              >
+                <FolderInput size={11} /> Move to Category
+              </button>
+            )}
+            {selectedItems.some((i) => i.canDownload) && driveConnected && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  handlePull(
+                    selectedItems.filter((i) => i.canDownload).map((i) => i.key),
+                    false,
+                    'Pulled selected assets from Google Drive.'
+                  )
+                }
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-500/40 bg-sky-500/15 text-sky-300 text-[11px]"
+              >
+                <Download size={11} /> Pull Selected
+              </button>
+            )}
+            {selectedItems.some((i) => i.canUpload) && driveConnected && scan.driveFolderId && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  handlePush(
+                    selectedItems.filter((i) => i.canUpload).map((i) => i.key),
+                    null,
+                    'Pushed selected assets to Google Drive.'
+                  )
+                }
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-white text-[11px]"
+                style={{ background: 'var(--accent)' }}
+              >
+                <Upload size={11} /> Push Selected
+              </button>
+            )}
+            {selectedItems.some((i) => i.canTrash) && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setTrashBatch(selectedItems.filter((i) => i.canTrash))}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-500/40 bg-rose-500/15 text-rose-300 text-[11px]"
+              >
+                <Trash2 size={11} /> Trash Selected
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Alerts / Notices / Running Task */}
+      {runningAssetsTask && (
+        <div
+          className="rounded-xl border px-3 py-2 flex items-center gap-2 text-[11px]"
+          style={{ background: 'var(--bg-card)', borderColor: 'var(--accent)' }}
+        >
+          <Clock size={13} className="animate-spin shrink-0" style={{ color: 'var(--accent)' }} />
+          <span className="truncate font-medium">{runningAssetsTask.title}</span>
+          {runningAssetsTask.detail && (
+            <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+              — {runningAssetsTask.detail}
+            </span>
+          )}
+        </div>
+      )}
+
+      {scan.scanError && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300 flex items-center gap-2">
+          <AlertTriangle size={14} className="shrink-0" />
+          <span>Drive scan warning: {scan.scanError}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+          {error}
+        </div>
+      )}
+
+      {notice && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-300">
+          {notice}
+        </div>
+      )}
+
+      {/* Empty Setup State */}
+      {!scan.localDir ? (
+        <div
+          className="rounded-2xl border p-8 text-center space-y-3"
+          style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        >
+          <Layers size={28} className="mx-auto opacity-70" style={{ color: 'var(--accent)' }} />
+          <div className="font-semibold text-sm">Configure Your Assets Library Folder</div>
+          <p className="text-[11px] max-w-md mx-auto" style={{ color: 'var(--text-muted)' }}>
+            Choose a local folder for your brand assets (SFX, Avatars, Overlays, Fonts, LUTs) and map it
+            to a Google Drive folder. A shared <code>drafts/</code> gateway folder lets editors drop
+            new assets directly for your preview and categorization.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {/* Pinned Gateway Section */}
+          {filteredDrafts.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <h2 className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                  Drafts Gateway &amp; Unsorted Root
+                </h2>
+                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Synced items inside drafts/ stay quiet until categorized
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                {filteredDrafts.map((grp) => renderGroup(grp, true))}
+              </div>
+            </div>
+          )}
+
+          {/* Nested Categories Tree */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                Asset Categories ({filteredFolders.length})
+              </h2>
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Nested folder structure mirrors between Local &amp; Google Drive
+              </span>
+            </div>
+
+            {filteredFolders.length === 0 ? (
+              <div
+                className="rounded-2xl border p-6 text-center text-[11px]"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+              >
+                No category folders match this filter yet. Click <strong>New Category</strong> or move items from Drafts.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredFolders.map((grp) => renderGroup(grp, false))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Preview Drawer & Modals */}
+      <AssetPreviewDrawer
+        item={previewItem}
+        preview={previewData}
+        loading={previewLoading}
+        error={previewError}
+        busy={busy}
+        onClose={() => {
+          setPreviewItem(null);
+          setPreviewData(null);
+          setPreviewError('');
+        }}
+        onOpenLocal={handleOpenLocalPath}
+        onOpenDrive={(url) => onOpenExternalUrl(url)}
+        onCategorize={(it) => setMoveTargets([it])}
+        onPull={(it) => handlePull([it.key], false, `Pulled "${it.fileName}" from Google Drive.`)}
+        onPush={(it) => handlePush([it.key], null, `Pushed "${it.fileName}" to Google Drive.`)}
+      />
+
+      <MoveCategoryModal
+        items={moveTargets}
+        categories={scan.categories ?? []}
+        busy={busy}
+        driveConnected={driveConnected && Boolean(scan.driveFolderId)}
+        onClose={() => setMoveTargets([])}
+        onConfirm={async (targetRelDir, syncAfterMove) => {
+          const itemKeys = moveTargets.map((i) => i.key);
+          setBusy(true);
+          try {
+            const res = await onMoveToCategory(itemKeys, targetRelDir, '', syncAfterMove);
+            if (res.needsConfirm && res.confirmReason === 'drive_collision' && res.conflicts?.length) {
+              setConflictModal({
+                sourceAction: 'move_category',
+                itemKeys,
+                targetRelDir,
+                syncAfterMove,
+                conflicts: res.conflicts,
+              });
+              return;
+            }
+            applyActionFeedback(res, `Moved ${itemKeys.length} asset(s) to "${targetRelDir}".`);
+            setSelectedMap({});
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+
+      <NewCategoryModal
+        open={newCategoryOpen}
+        busy={busy}
+        onClose={() => setNewCategoryOpen(false)}
+        onConfirm={async (relPath) => {
+          setBusy(true);
+          try {
+            await onCreateCategory(relPath);
+            setNotice(`Created category folder "${relPath}".`);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+
+      <OBSRenameModal
+        item={renameTarget}
+        busy={busy}
+        titleLabel="Rename Asset"
+        onClose={() => setRenameTarget(null)}
+        onConfirm={async (key, newName) => {
+          setBusy(true);
+          try {
+            const res = await onRenameItem(key, newName);
+            applyActionFeedback(res, `Renamed asset to "${newName}" cleanly.`);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+
+      <OBSTrashModal
+        item={trashSingle}
+        items={trashBatch || undefined}
+        busy={busy}
+        onClose={() => {
+          setTrashSingle(null);
+          setTrashBatch(null);
+        }}
+        onConfirm={async (key, target) => {
+          setBusy(true);
+          try {
+            const res = await onTrashItems([key], target);
+            applyActionFeedback(res, 'Moved asset to Trash recoverably.');
+            setSelectedMap({});
+          } finally {
+            setBusy(false);
+          }
+        }}
+        onConfirmBatch={async (keys, target) => {
+          setBusy(true);
+          try {
+            const res = await onTrashItems(keys, target);
+            applyActionFeedback(res, `Moved ${keys.length} asset(s) to Trash recoverably.`);
+            setSelectedMap({});
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+
+      <OBSConflictModal
+        modal={conflictModal}
+        busy={busy}
+        onClose={() => setConflictModal(null)}
+        onResolve={async (choices) => {
+          const cur = conflictModal;
+          setConflictModal(null);
+          if (!cur) return;
+          if (cur.sourceAction === 'push_local') {
+            await handlePush(cur.itemKeys ?? [], choices);
+          } else if (cur.sourceAction === 'move_category' && cur.targetRelDir) {
+            setBusy(true);
+            try {
+              const firstMode =
+                Object.values(choices).find((v) => v && v !== 'skip') || 'skip';
+              if (firstMode !== 'skip') {
+                const res = await onMoveToCategory(
+                  cur.itemKeys ?? [],
+                  cur.targetRelDir,
+                  firstMode,
+                  Boolean(cur.syncAfterMove)
+                );
+                applyActionFeedback(
+                  res,
+                  `Moved asset(s) to "${cur.targetRelDir}" with ${firstMode}.`
+                );
+              }
+              setSelectedMap({});
+            } finally {
+              setBusy(false);
+            }
+          }
+        }}
+      />
+
+      <OBSConfirmPromptModal
+        prompt={confirmPrompt}
+        busy={busy}
+        onClose={() => setConfirmPrompt(null)}
+      />
+
+      <OBSMigrationModal
+        modal={migrationModal}
+        busy={busy}
+        onClose={() => setMigrationModal(null)}
+        onChoose={async (migratePins) => {
+          const cur = migrationModal;
+          setMigrationModal(null);
+          if (!cur) return;
+          setBusy(true);
+          try {
+            await onSaveConfig(scan.localDir || '', cur.newFolderId, cur.newFolderName, migratePins);
+            setExpandedOverrides({});
+            setSelectedMap({});
+            setNotice(
+              migratePins
+                ? `Switched Assets Drive folder to "${cur.newFolderName}" and migrated folder pins.`
+                : `Switched Assets Drive folder to "${cur.newFolderName}" with fresh pins.`
+            );
+          } catch (e: any) {
+            setError(e?.message || String(e));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    </div>
+  );
+}

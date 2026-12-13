@@ -116,6 +116,7 @@ export function TitleBar({
 
   const mapTaskStage = (stage?: string): NavSection => {
     if (stage === 'obs') return 'obs';
+    if (stage === 'assets') return 'assets';
     if (stage === 'to_be_uploaded') return 'to_be_uploaded';
     if (stage === 'uploaded') return 'uploaded';
     return 'drafts';

@@ -1,6 +1,6 @@
 export type ThemeMode = 'light' | 'dark' | 'black' | 'purple';
 
-export type NavSection = 'obs' | 'setup' | 'drafts' | 'to_be_uploaded' | 'uploaded';
+export type NavSection = 'obs' | 'assets' | 'setup' | 'drafts' | 'to_be_uploaded' | 'uploaded';
 
 export type ShortStage =
   | 'draft_needs_review'
@@ -25,6 +25,9 @@ export interface Settings {
   obsDriveFolderId?: string;
   obsDriveFolderName?: string;
   obsOrganizeLocal?: boolean;
+  assetsLocalDir?: string;
+  assetsDriveFolderId?: string;
+  assetsDriveFolderName?: string;
   autoCheckUpdates: boolean;
   sidebarCollapsed: boolean;
 }
@@ -397,6 +400,127 @@ export interface OBSFreeUpResult {
   warnings?: string[];
 }
 
+export interface AssetItem {
+  key: string;
+  relDir: string;
+  fileName: string;
+  previewKind: 'image' | 'video' | 'audio' | 'font' | 'text' | 'pdf' | 'zip' | 'binary' | 'google_doc' | string;
+  mimeType: string;
+  localPath?: string;
+  localExists: boolean;
+  driveExists: boolean;
+  isGoogleDoc?: boolean;
+  isActiveWriter: boolean;
+  localSizeBytes: number;
+  driveSizeBytes: number;
+  sizeBytes: number;
+  modifiedAt: string;
+  modifiedUnix: number;
+  status: 'synced' | 'local_only' | 'drive_only' | 'modified' | 'conflict' | 'active' | 'google_doc' | string;
+  driveFolderId?: string;
+  driveFileId?: string;
+  driveUrl?: string;
+  syncedAt?: string;
+  noteError?: string;
+  canUpload: boolean;
+  canDownload: boolean;
+  canRename: boolean;
+  canTrash: boolean;
+  canCategorize: boolean;
+}
+
+export interface AssetFolderGroup {
+  relPath: string;
+  displayName: string;
+  depth: number;
+  isDrafts: boolean;
+  isRoot: boolean;
+  driveFolderId?: string;
+  driveUrl?: string;
+  pin: OBSFolderPin;
+  effectivePin: OBSFolderPin;
+  inheritedFrom?: string;
+  folderStatus: OBSFolderStatus;
+  autoExpanded: boolean;
+  outOfSyncCount: number;
+  localOnlyCount: number;
+  driveOnlyCount: number;
+  modifiedCount: number;
+  conflictCount: number;
+  activeCount: number;
+  syncedCount: number;
+  freeableLocalCount: number;
+  freeableLocalBytes: number;
+  freeableDriveCount: number;
+  freeableDriveBytes: number;
+  items: AssetItem[];
+}
+
+export interface AssetsScanState {
+  localDir: string;
+  driveFolderId: string;
+  driveFolderName: string;
+  driveScanned: boolean;
+  lastSyncedAt?: string;
+  pushLocalCount: number;
+  pullDriveCount: number;
+  outOfSyncCount: number;
+  localOnlyCount: number;
+  driveOnlyCount: number;
+  modifiedCount: number;
+  conflictCount: number;
+  activeCount: number;
+  syncedCount: number;
+  draftsCount: number;
+  draftsNewDriveCount: number;
+  freeableLocalCount: number;
+  freeableLocalBytes: number;
+  categories: string[];
+  scanError?: string;
+  drafts: AssetFolderGroup[];
+  folders: AssetFolderGroup[];
+}
+
+export interface AssetConflictItem {
+  key: string;
+  relDir: string;
+  fileName: string;
+  localSizeBytes: number;
+  driveSizeBytes: number;
+  driveFileId: string;
+  reason: string;
+}
+
+export interface AssetsActionResult {
+  state: AssetsScanState;
+  needsConfirm?: boolean;
+  confirmReason?: string;
+  message?: string;
+  conflicts?: AssetConflictItem[];
+  warnings?: string[];
+}
+
+export interface AssetsFreeUpResult {
+  state: AssetsScanState;
+  freedCount: number;
+  freedBytes: number;
+  pinnedPaths?: string[];
+  warnings?: string[];
+}
+
+export interface AssetPreviewData {
+  key: string;
+  fileName: string;
+  previewKind: string;
+  mimeType: string;
+  url?: string;
+  text?: string;
+  zipEntries?: string[];
+  localPath?: string;
+  driveUrl?: string;
+  sizeBytes: number;
+}
+
 export interface BootstrapState {
   version: string;
   baseDir: string;
@@ -407,6 +531,7 @@ export interface BootstrapState {
   skill: SkillStatus;
   brandBrain: BrandBrainState;
   obs: OBSScanState;
+  assets: AssetsScanState;
   tasks: TaskItem[];
   pipeline: PipelineSnapshot;
   cacheBytes: number;

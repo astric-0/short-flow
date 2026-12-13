@@ -30,6 +30,10 @@ export function ConnectGoogleDrive() {
   return window['go']['main']['App']['ConnectGoogleDrive']();
 }
 
+export function CreateAssetsCategory(arg1) {
+  return window['go']['main']['App']['CreateAssetsCategory'](arg1);
+}
+
 export function CreateDriveFolder(arg1, arg2) {
   return window['go']['main']['App']['CreateDriveFolder'](arg1, arg2);
 }
@@ -50,8 +54,20 @@ export function EnsureVideoPlayable(arg1, arg2, arg3) {
   return window['go']['main']['App']['EnsureVideoPlayable'](arg1, arg2, arg3);
 }
 
+export function FreeUpAssetsSyncedLocal(arg1, arg2) {
+  return window['go']['main']['App']['FreeUpAssetsSyncedLocal'](arg1, arg2);
+}
+
 export function FreeUpOBSSyncedLocal(arg1, arg2) {
   return window['go']['main']['App']['FreeUpOBSSyncedLocal'](arg1, arg2);
+}
+
+export function GetAssetsMigrationInfo(arg1) {
+  return window['go']['main']['App']['GetAssetsMigrationInfo'](arg1);
+}
+
+export function GetAssetsScanState() {
+  return window['go']['main']['App']['GetAssetsScanState']();
 }
 
 export function GetBootstrapState() {
@@ -98,6 +114,10 @@ export function MinimizeWindow() {
   return window['go']['main']['App']['MinimizeWindow']();
 }
 
+export function MoveAssetsToCategory(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['MoveAssetsToCategory'](arg1, arg2, arg3, arg4);
+}
+
 export function OpenAgentsFile() {
   return window['go']['main']['App']['OpenAgentsFile']();
 }
@@ -122,6 +142,10 @@ export function OpenSkillDir() {
   return window['go']['main']['App']['OpenSkillDir']();
 }
 
+export function PickAssetsLocalDir() {
+  return window['go']['main']['App']['PickAssetsLocalDir']();
+}
+
 export function PickCacheDir() {
   return window['go']['main']['App']['PickCacheDir']();
 }
@@ -142,6 +166,18 @@ export function PrepareAgentPrompt(arg1, arg2) {
   return window['go']['main']['App']['PrepareAgentPrompt'](arg1, arg2);
 }
 
+export function PrepareAssetPreview(arg1) {
+  return window['go']['main']['App']['PrepareAssetPreview'](arg1);
+}
+
+export function PullAssetsDrive(arg1, arg2) {
+  return window['go']['main']['App']['PullAssetsDrive'](arg1, arg2);
+}
+
+export function PushAssetsLocal(arg1, arg2) {
+  return window['go']['main']['App']['PushAssetsLocal'](arg1, arg2);
+}
+
 export function ReadBrandBrain() {
   return window['go']['main']['App']['ReadBrandBrain']();
 }
@@ -156,6 +192,10 @@ export function ReadOBSNotePreview(arg1, arg2) {
 
 export function ReloadAgents() {
   return window['go']['main']['App']['ReloadAgents']();
+}
+
+export function RenameAssetItem(arg1, arg2) {
+  return window['go']['main']['App']['RenameAssetItem'](arg1, arg2);
 }
 
 export function RenameOBSItem(arg1, arg2) {
@@ -186,6 +226,10 @@ export function RunChannelAudit(arg1, arg2) {
   return window['go']['main']['App']['RunChannelAudit'](arg1, arg2);
 }
 
+export function SaveAssetsConfig(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SaveAssetsConfig'](arg1, arg2, arg3, arg4);
+}
+
 export function SaveBrandProfile(arg1, arg2) {
   return window['go']['main']['App']['SaveBrandProfile'](arg1, arg2);
 }
@@ -214,12 +258,20 @@ export function SaveStylePresets(arg1) {
   return window['go']['main']['App']['SaveStylePresets'](arg1);
 }
 
+export function ScanAssetsWithDrive() {
+  return window['go']['main']['App']['ScanAssetsWithDrive']();
+}
+
 export function ScanOBSWithDrive() {
   return window['go']['main']['App']['ScanOBSWithDrive']();
 }
 
 export function SelectDriveRoot(arg1, arg2) {
   return window['go']['main']['App']['SelectDriveRoot'](arg1, arg2);
+}
+
+export function SetAssetsFolderPin(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetAssetsFolderPin'](arg1, arg2, arg3);
 }
 
 export function SetOBSFolderPin(arg1, arg2, arg3) {
@@ -252,6 +304,14 @@ export function SyncOBSClips(arg1) {
 
 export function ToggleMaximizeWindow() {
   return window['go']['main']['App']['ToggleMaximizeWindow']();
+}
+
+export function TrashAssetItems(arg1, arg2) {
+  return window['go']['main']['App']['TrashAssetItems'](arg1, arg2);
+}
+
+export function TrashAssetsSyncedDrive(arg1, arg2) {
+  return window['go']['main']['App']['TrashAssetsSyncedDrive'](arg1, arg2);
 }
 
 export function TrashOBSItem(arg1, arg2) {

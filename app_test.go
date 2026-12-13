@@ -458,6 +458,34 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 		t.Fatalf("TrashOBSSyncedDrive failed: %+v err=%v", tdRes, err)
 	}
 
+	// Verify Assets sync, drafts gateway, preview, categorize, rename, and Drive trash cleanup.
+	assetsLocal := t.TempDir()
+	assetsRoot, _ := fd.EnsureFolder(context.Background(), "root", "Assets Root")
+	draftsFolder, _ := fd.EnsureFolder(context.Background(), assetsRoot.ID, "drafts")
+	fd.addFile(draftsFolder.ID, "avatar-v1.png", []byte("AVATAR_PNG_DATA"))
+	_ = os.WriteFile(filepath.Join(assetsLocal, "whoosh.wav"), []byte("WAV_DATA"), 0o644)
+
+	asScan, err := app.SaveAssetsConfig(assetsLocal, assetsRoot.ID, assetsRoot.Name, false)
+	if err != nil || asScan.DraftsNewDriveCount != 1 || asScan.PushLocalCount != 1 {
+		t.Fatalf("SaveAssetsConfig failed: %+v err=%v", asScan, err)
+	}
+	prevData, err := app.PrepareAssetPreview("drafts/avatar-v1.png")
+	if err != nil || prevData.PreviewKind != "image" || prevData.URL == "" {
+		t.Fatalf("PrepareAssetPreview failed: %+v err=%v", prevData, err)
+	}
+	if _, err := app.MoveAssetsToCategory([]string{"drafts/avatar-v1.png"}, "Avatars", "", true); err != nil {
+		t.Fatalf("MoveAssetsToCategory failed: %v", err)
+	}
+	if _, err := app.PushAssetsLocal(nil, nil); err != nil {
+		t.Fatalf("PushAssetsLocal failed: %v", err)
+	}
+	if _, err := app.RenameAssetItem("whoosh.wav", "Whoosh Big"); err != nil {
+		t.Fatalf("RenameAssetItem failed: %v", err)
+	}
+	if trAs, err := app.TrashAssetsSyncedDrive("Avatars", true); err != nil || trAs.FreedCount != 1 {
+		t.Fatalf("TrashAssetsSyncedDrive failed: %+v err=%v", trAs, err)
+	}
+
 	// Verify task emissions still work cleanly.
 	id, _ := app.tasks.Start(nil, tasks.KindCache, "Caching test", "0%", "clip", "drafts", 0, true)
 	if !app.CancelTask(id) {
