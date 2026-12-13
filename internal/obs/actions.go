@@ -60,9 +60,9 @@ func (m *Manager) SyncOpenClips(
 			}
 			// Skip already-synced open root today notes unless pin/organize requires work.
 			if it.Status == StatusSynced {
-				if grp.Pin == PinLocalOnly && cfg.OrganizeLocal && (it.Kind == "video" || it.SessionDate < scan.CurrentSessionDate) {
+				if grp.Pin == PinDriveOnly && (it.Kind == "video" || it.SessionDate < scan.CurrentSessionDate) {
 					queue = append(queue, queuedItem{item: it, pin: grp.Pin})
-				} else if grp.Pin == PinDriveOnly && (it.Kind == "video" || it.SessionDate < scan.CurrentSessionDate) {
+				} else if grp.Pin != PinDriveOnly && cfg.OrganizeLocal && (it.Kind == "video" || it.SessionDate < scan.CurrentSessionDate) {
 					queue = append(queue, queuedItem{item: it, pin: grp.Pin})
 				}
 				continue
@@ -541,8 +541,10 @@ func (m *Manager) RenameItem(
 				return ActionResult{State: live}, fmt.Errorf("%s is currently being written by OBS", item.FileName)
 			}
 			dst := filepath.Join(filepath.Dir(p), finalName)
-			if _, existsErr := os.Stat(dst); existsErr == nil {
-				return ActionResult{State: live}, fmt.Errorf("local file %q already exists in %s", finalName, filepath.Dir(p))
+			if !strings.EqualFold(filepath.Base(p), finalName) {
+				if _, existsErr := os.Stat(dst); existsErr == nil {
+					return ActionResult{State: live}, fmt.Errorf("local file %q already exists in %s", finalName, filepath.Dir(p))
+				}
 			}
 			pairs = append(pairs, pathPair{oldPath: p, newPath: dst})
 		}
@@ -555,7 +557,7 @@ func (m *Manager) RenameItem(
 			return ActionResult{State: live}, fmt.Errorf("verify Drive folder before rename: %w", lErr)
 		}
 		for _, c := range children {
-			if c.MimeType != drive.FolderMimeType && strings.EqualFold(c.Name, finalName) {
+			if c.MimeType != drive.FolderMimeType && c.ID != item.DriveFileID && strings.EqualFold(c.Name, finalName) {
 				return ActionResult{State: live}, fmt.Errorf("Google Drive already has a file named %q in %s", finalName, item.SessionDate)
 			}
 		}
@@ -1268,10 +1270,28 @@ func (m *Manager) organizeLocalRootItem(cfg Config, it ClipItem, desiredName str
 		return destPath, desiredName, nil
 	}
 
-	if _, err := os.Stat(destPath); err == nil {
+	if stDest, err := os.Stat(destPath); err == nil {
 		if replaceExisting {
 			if tErr := m.trashFilePath(destPath); tErr != nil {
 				return "", "", fmt.Errorf("recycle existing %s failed: %w", destPath, tErr)
+			}
+		} else if it.Kind == "notes" && it.AtRoot && destPath != it.SourcePath {
+			// Settling yesterday's root .txt after 4 AM rollover: replace yesterday's mirror copy if root matches or is newer.
+			stSrc, sErr := os.Stat(it.SourcePath)
+			sameOrNewerRoot := sErr == nil && !stSrc.ModTime().Before(stDest.ModTime().Add(-2*time.Second))
+			if !sameOrNewerRoot {
+				if srcB, e1 := os.ReadFile(it.SourcePath); e1 == nil {
+					if dstB, e2 := os.ReadFile(destPath); e2 == nil && bytes.Equal(srcB, dstB) {
+						sameOrNewerRoot = true
+					}
+				}
+			}
+			if sameOrNewerRoot {
+				if tErr := m.trashFilePath(destPath); tErr != nil {
+					return "", "", fmt.Errorf("recycle previous note mirror %s failed: %w", destPath, tErr)
+				}
+			} else {
+				destPath, _ = nextAvailablePath(targetDir, desiredName)
 			}
 		} else if destPath != it.SourcePath {
 			destPath, _ = nextAvailablePath(targetDir, desiredName)

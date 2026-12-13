@@ -21,6 +21,7 @@ type fakeOBSDrive struct {
 	uploadCount int
 	upsertCount int
 	moveErr     error
+	truncateDL  bool
 	nodes       map[string]struct {
 		item drive.Item
 		data []byte
@@ -102,6 +103,12 @@ func (f *fakeOBSDrive) DownloadFile(ctx context.Context, fileID string, w io.Wri
 	raw, err := f.ReadFile(ctx, fileID)
 	if err != nil {
 		return err
+	}
+	f.mu.Lock()
+	trunc := f.truncateDL
+	f.mu.Unlock()
+	if trunc && len(raw) > 2 {
+		raw = raw[:len(raw)-2]
 	}
 	_, err = w.Write(raw)
 	return err
@@ -771,6 +778,156 @@ func TestOBSFreeUpLocalSpaceAndTrashSyncedDrive(t *testing.T) {
 	for _, g := range trRes.State.Sessions {
 		if g.SessionDate == "2026-12-11" && (g.LocalOnlyCount != 1 || g.SyncedCount != 0) {
 			t.Fatalf("expected 2026-12-11 file to show LocalOnly after Drive trash, got %+v", g)
+		}
+	}
+}
+
+func TestOBSEdgeCasesMultiStreamCaseRenameTruncatedDLAndRootCollision(t *testing.T) {
+	loc := time.FixedZone("IST", 5*3600+1800)
+	day1Afternoon := time.Date(2026, 12, 13, 15, 0, 0, 0, loc)
+	day1LateNight := time.Date(2026, 12, 14, 2, 30, 0, 0, loc) // before 4:00 AM -> still 2026-12-13!
+	day2Morning := time.Date(2026, 12, 14, 9, 0, 0, 0, loc)    // after 4:00 AM -> 2026-12-14!
+
+	mgr, obsDir, _, recycled := newTestOBSManager(t, day1Afternoon)
+	fd := newFakeOBSDrive()
+	dest, _ := fd.EnsureFolder(context.Background(), "root", "OBS-Scenarios")
+	cfg := Config{LocalDir: obsDir, DriveFolderID: dest.ID, DriveFolderName: "OBS-Scenarios", OrganizeLocal: true}
+
+	// 1. Two separate streams in one session day (stream1 at 15:00 + stream2 at 02:30 AM before 4 AM).
+	s1Txt := filepath.Join(obsDir, "stream1.txt")
+	_ = os.WriteFile(s1Txt, []byte("[00:10] stream 1"), 0o644)
+	_ = os.Chtimes(s1Txt, day1Afternoon.Add(-2*time.Minute), day1Afternoon.Add(-2*time.Minute))
+	res1, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil)
+	if err != nil || res1.State.SyncedCount != 1 {
+		t.Fatalf("stream1 sync failed: %+v err=%v", res1, err)
+	}
+
+	mgr.now = func() time.Time { return day1LateNight }
+	s2Txt := filepath.Join(obsDir, "stream2.txt")
+	_ = os.WriteFile(s2Txt, []byte("[01:05] stream 2"), 0o644)
+	_ = os.Chtimes(s2Txt, day1LateNight.Add(-2*time.Minute), day1LateNight.Add(-2*time.Minute))
+	res2, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil)
+	if err != nil || res2.State.SyncedCount != 2 || len(res2.State.Sessions) != 1 || res2.State.Sessions[0].SessionDate != "2026-12-13" {
+		t.Fatalf("expected both stream logs in single 2026-12-13 session, got %+v err=%v", res2, err)
+	}
+
+	// Case 1b: Renaming today's copied .txt (present at both root AND 2026-12-13/) renames BOTH + Drive, and rolls back BOTH on Drive error!
+	fd.moveErr = fmt.Errorf("simulated Drive error")
+	if _, err := mgr.RenameItem(context.Background(), fd, cfg, "2026-12-13/stream1.txt", "renamed1", nil); err == nil {
+		t.Fatal("expected rollback error on Drive rename failure")
+	}
+	fd.moveErr = nil
+	if _, err := os.Stat(filepath.Join(obsDir, "stream1.txt")); err != nil {
+		t.Fatalf("expected root stream1.txt rolled back: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-13", "stream1.txt")); err != nil {
+		t.Fatalf("expected daily stream1.txt rolled back: %v", err)
+	}
+	if _, err := mgr.RenameItem(context.Background(), fd, cfg, "2026-12-13/stream1.txt", "stream1_clean", nil); err != nil {
+		t.Fatalf("rename copied today txt failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "stream1_clean.txt")); err != nil {
+		t.Fatalf("expected root stream1_clean.txt: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-13", "stream1_clean.txt")); err != nil {
+		t.Fatalf("expected daily stream1_clean.txt: %v", err)
+	}
+
+	// After 04:00 AM rollover, SyncOpenClips moves BOTH stream logs completely off root!
+	mgr.now = func() time.Time { return day2Morning }
+	resRoll, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil)
+	if err != nil {
+		t.Fatalf("post-rollover sync failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "stream1_clean.txt")); !os.IsNotExist(err) {
+		t.Fatal("expected stream1_clean.txt moved off root after 4 AM rollover")
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "stream2.txt")); !os.IsNotExist(err) {
+		t.Fatal("expected stream2.txt moved off root after 4 AM rollover")
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-13", "stream1_clean_2.txt")); !os.IsNotExist(err) {
+		t.Fatal("unexpected duplicate stream1_clean_2.txt created after rollover")
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-13", "stream1_clean.txt")); err != nil {
+		t.Fatalf("expected settled stream1_clean.txt in 2026-12-13/: %v", err)
+	}
+	_ = resRoll
+
+	// 2. Root clip colliding with already-organized+synced clip (@root key): rename/trash/replace isolation!
+	clipName := "replay.mkv"
+	orgPath := filepath.Join(obsDir, "2026-12-14", clipName)
+	rootClip := filepath.Join(obsDir, clipName)
+	if err := os.MkdirAll(filepath.Dir(orgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(rootClip, []byte("ORG_10BYTE"), 0o644)
+	_ = os.Chtimes(rootClip, day2Morning.Add(-3*time.Minute), day2Morning.Add(-3*time.Minute))
+	if _, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Case-only rename: replay.mkv -> Replay.mkv works cleanly on Windows + Drive!
+	if _, err := mgr.RenameItem(context.Background(), fd, cfg, "2026-12-14/replay.mkv", "Replay.mkv", nil); err != nil {
+		t.Fatalf("case-only rename failed: %v", err)
+	}
+	// Seed a new root colliding Replay.mkv (14 bytes) alongside existing Replay.mkv (10 bytes)!
+	_ = os.WriteFile(filepath.Join(obsDir, "Replay.mkv"), []byte("NEW_ROOT_14BYT"), 0o644)
+	_ = os.Chtimes(filepath.Join(obsDir, "Replay.mkv"), day2Morning.Add(-2*time.Minute), day2Morning.Add(-2*time.Minute))
+
+	scanCol := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	var foundRootCol, foundOrg bool
+	for _, g := range scanCol.Sessions {
+		for _, it := range g.Items {
+			if it.Key == "2026-12-14/Replay.mkv@root" && it.Status == StatusConflict && !it.CanDownload && it.CanUpload && it.CanRename {
+				foundRootCol = true
+			}
+			if it.Key == "2026-12-14/Replay.mkv" && it.Status == StatusSynced {
+				foundOrg = true
+			}
+		}
+	}
+	if !foundRootCol || !foundOrg {
+		t.Fatalf("expected both @root conflict row and synced organized row, got %+v", scanCol.Sessions)
+	}
+
+	// Replace via UploadItem("@root", ConflictReplace) recycles old 10-byte copy, moves root into 2026-12-14/, and replaces Drive!
+	prevRec := len(*recycled)
+	repOut, err := mgr.UploadItem(context.Background(), fd, cfg, "2026-12-14/Replay.mkv@root", ConflictReplace, nil)
+	if err != nil || repOut.NeedsConfirm || len(*recycled) != prevRec+1 || repOut.State.ConflictCount != 0 {
+		t.Fatalf("@root ConflictReplace failed: %+v err=%v recycled=%d->%d", repOut, err, prevRec, len(*recycled))
+	}
+
+	// 3. Corrupted/truncated DownloadFile must fail byte check and preserve existing local file intact!
+	fd.truncateDL = true
+	// Modify organized Replay.mkv locally so overwrite is attempted, then verify truncated DL aborts safely!
+	orgReplay := filepath.Join(obsDir, "2026-12-14", "Replay.mkv")
+	_ = os.WriteFile(orgReplay, []byte("LOCAL_MOD_16BYTE"), 0o644)
+	_ = os.Chtimes(orgReplay, day2Morning.Add(-1*time.Minute), day2Morning.Add(-1*time.Minute))
+	prevRec2 := len(*recycled)
+	if _, dlErr := mgr.DownloadItem(context.Background(), fd, cfg, "2026-12-14/Replay.mkv", true, nil); dlErr == nil {
+		t.Fatal("expected byte-size mismatch error on truncated download")
+	}
+	fd.truncateDL = false
+	// Temporary partial download file was discarded cleanly while orgReplay stays untouched.
+	if len(*recycled) != prevRec2+1 {
+		t.Fatalf("expected only tmp download recycled (count=%d->%d), recycled=%v", prevRec2, len(*recycled), *recycled)
+	}
+	gotKeep, err := os.ReadFile(orgReplay)
+	if err != nil || string(gotKeep) != "LOCAL_MOD_16BYTE" {
+		t.Fatalf("expected existing local file preserved when download is truncated: %q err=%v", gotKeep, err)
+	}
+
+	// 4. External Drive deletion of an entire date folder flips files immediately to LocalOnly on ScanWithDrive!
+	for _, grp := range mgr.ScanWithDrive(context.Background(), fd, cfg).Sessions {
+		if grp.SessionDate == "2026-12-13" && grp.DriveFolderID != "" {
+			if err := fd.TrashFile(context.Background(), grp.DriveFolderID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	afterDriveFolderDeleted := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	for _, g := range afterDriveFolderDeleted.Sessions {
+		if g.SessionDate == "2026-12-13" && (g.LocalOnlyCount != 2 || g.SyncedCount != 0) {
+			t.Fatalf("expected 2026-12-13 files to show LocalOnly after Drive folder deleted externally, got %+v", g)
 		}
 	}
 }
