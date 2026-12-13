@@ -448,7 +448,9 @@ export interface ConfirmPromptState {
   message: string;
   confirmLabel: string;
   danger?: boolean;
-  onConfirm: () => Promise<void>;
+  checkboxLabel?: string;
+  checkboxDefault?: boolean;
+  onConfirm: (checked: boolean) => Promise<void>;
 }
 
 export function OBSConfirmPromptModal({
@@ -460,6 +462,12 @@ export function OBSConfirmPromptModal({
   busy: boolean;
   onClose: () => void;
 }) {
+  const [checked, setChecked] = useState(Boolean(prompt?.checkboxDefault));
+
+  useEffect(() => {
+    setChecked(Boolean(prompt?.checkboxDefault));
+  }, [prompt]);
+
   if (!prompt) return null;
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -468,7 +476,7 @@ export function OBSConfirmPromptModal({
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border-main)' }}>
-          <div className="flex items-center gap-2 font-semibold text-sm text-amber-400">
+          <div className={`flex items-center gap-2 font-semibold text-sm ${prompt.danger ? 'text-rose-400' : 'text-amber-400'}`}>
             <ArrowDownToLine size={15} />
             <span>{prompt.title}</span>
           </div>
@@ -477,8 +485,27 @@ export function OBSConfirmPromptModal({
           </button>
         </div>
 
-        <div className="p-4 text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-          {prompt.message}
+        <div className="p-4 space-y-3">
+          <div className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            {prompt.message}
+          </div>
+          {prompt.checkboxLabel && (
+            <label
+              className="flex items-start gap-2 rounded-xl border p-2.5 cursor-pointer text-[11px]"
+              style={{
+                borderColor: checked ? 'var(--accent)' : 'var(--border-main)',
+                background: checked ? 'var(--accent-soft)' : 'var(--bg-app)',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={(e) => setChecked(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>{prompt.checkboxLabel}</span>
+            </label>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t" style={{ borderColor: 'var(--border-main)' }}>
@@ -494,7 +521,7 @@ export function OBSConfirmPromptModal({
           <button
             type="button"
             disabled={busy}
-            onClick={prompt.onConfirm}
+            onClick={() => prompt.onConfirm(checked)}
             className="px-3.5 py-1.5 rounded-lg text-white font-semibold hover:opacity-90 disabled:opacity-45"
             style={{ background: prompt.danger ? '#e11d48' : 'var(--accent)' }}
           >

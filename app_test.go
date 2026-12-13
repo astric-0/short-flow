@@ -453,6 +453,10 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	if mig := app.GetOBSMigrationInfo(obsFolder.ID); !mig.HasData {
 		t.Fatalf("expected migration info to report pins/entries: %+v", mig)
 	}
+	tdRes, err := app.TrashOBSSyncedDrive(syncRes.State.CurrentSessionDate, true)
+	if err != nil || tdRes.FreedCount != 2 {
+		t.Fatalf("TrashOBSSyncedDrive failed: %+v err=%v", tdRes, err)
+	}
 
 	// Verify task emissions still work cleanly.
 	id, _ := app.tasks.Start(nil, tasks.KindCache, "Caching test", "0%", "clip", "drafts", 0, true)

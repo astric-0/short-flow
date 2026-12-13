@@ -334,6 +334,10 @@ export interface OBSSessionGroup {
   activeCount: number;
   syncedCount: number;
   openRootCount: number;
+  freeableLocalCount: number;
+  freeableLocalBytes: number;
+  freeableDriveCount: number;
+  freeableDriveBytes: number;
   items: OBSClipItem[];
 }
 
@@ -353,6 +357,8 @@ export interface OBSScanState {
   conflictCount: number;
   activeCount: number;
   syncedCount: number;
+  freeableLocalCount: number;
+  freeableLocalBytes: number;
   scanError?: string;
   sessions: OBSSessionGroup[];
 }
@@ -381,6 +387,14 @@ export interface OBSMigrationInfo {
   entryCount: number;
   pinCount: number;
   hasData: boolean;
+}
+
+export interface OBSFreeUpResult {
+  state: OBSScanState;
+  freedCount: number;
+  freedBytes: number;
+  pinnedDates?: string[];
+  warnings?: string[];
 }
 
 export interface BootstrapState {

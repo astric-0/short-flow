@@ -94,9 +94,13 @@ type SessionGroup struct {
 	ModifiedCount  int          `json:"modifiedCount"`
 	ConflictCount  int          `json:"conflictCount"`
 	ActiveCount    int          `json:"activeCount"`
-	SyncedCount    int          `json:"syncedCount"`
-	OpenRootCount  int          `json:"openRootCount"`
-	Items          []ClipItem   `json:"items"`
+	SyncedCount        int          `json:"syncedCount"`
+	OpenRootCount      int          `json:"openRootCount"`
+	FreeableLocalCount int          `json:"freeableLocalCount"`
+	FreeableLocalBytes int64        `json:"freeableLocalBytes"`
+	FreeableDriveCount int          `json:"freeableDriveCount"`
+	FreeableDriveBytes int64        `json:"freeableDriveBytes"`
+	Items              []ClipItem   `json:"items"`
 }
 
 // ScanState is the live merged view across the local OBS folder, Google Drive, and local ledger.
@@ -116,6 +120,8 @@ type ScanState struct {
 	ConflictCount      int            `json:"conflictCount"`
 	ActiveCount        int            `json:"activeCount"`
 	SyncedCount        int            `json:"syncedCount"`
+	FreeableLocalCount int            `json:"freeableLocalCount"`
+	FreeableLocalBytes int64          `json:"freeableLocalBytes"`
 	ScanError          string         `json:"scanError,omitempty"`
 	Sessions           []SessionGroup `json:"sessions"`
 }
@@ -169,4 +175,13 @@ type MigrationInfo struct {
 	EntryCount       int    `json:"entryCount"`
 	PinCount         int    `json:"pinCount"`
 	HasData          bool   `json:"hasData"`
+}
+
+// FreeUpResult reports how many verified-synced copies were moved to Windows Recycle Bin or Drive Trash.
+type FreeUpResult struct {
+	State       ScanState `json:"state"`
+	FreedCount  int       `json:"freedCount"`
+	FreedBytes  int64     `json:"freedBytes"`
+	PinnedDates []string  `json:"pinnedDates,omitempty"`
+	Warnings    []string  `json:"warnings,omitempty"`
 }

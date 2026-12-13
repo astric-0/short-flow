@@ -1,6 +1,7 @@
 package obs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -812,6 +813,243 @@ func (m *Manager) MigrateDriveRoot(oldDriveFolderID, newDriveFolderID string, co
 		m.ledger.FolderPins[k] = pin
 	}
 	return m.saveLedgerLocked()
+}
+
+// FreeUpSyncedLocal moves verified-synced local copies to Windows Recycle Bin while keeping Google Drive copies.
+// When sessionDate == "" (global Free Up Local Space), Local Only pinned folders and today's live notes are excluded.
+func (m *Manager) FreeUpSyncedLocal(
+	ctx context.Context,
+	cli drive.Client,
+	cfg Config,
+	sessionDate string,
+	autoPinDriveOnly bool,
+	onState func(ScanState),
+) (FreeUpResult, error) {
+	if err := validateSyncConfig(cli, cfg); err != nil {
+		return FreeUpResult{}, err
+	}
+	if sessionDate != "" && !dateFolderRegex.MatchString(sessionDate) {
+		return FreeUpResult{}, fmt.Errorf("invalid session date %q", sessionDate)
+	}
+
+	live := m.ScanWithDrive(ctx, cli, cfg)
+	if !live.DriveScanned {
+		msg := live.ScanError
+		if msg == "" {
+			msg = "live Google Drive verification is required before freeing local copies"
+		}
+		return FreeUpResult{State: live}, errors.New(msg)
+	}
+
+	var targets []ClipItem
+	groupPins := make(map[string]FolderPin)
+	for _, grp := range live.Sessions {
+		if sessionDate != "" && grp.SessionDate != sessionDate {
+			continue
+		}
+		if grp.Pin == PinLocalOnly {
+			if sessionDate != "" {
+				return FreeUpResult{State: live}, fmt.Errorf("folder %s is pinned Local Only — mark for syncing first", sessionDate)
+			}
+			continue
+		}
+		groupPins[grp.SessionDate] = grp.Pin
+		for _, it := range grp.Items {
+			if it.Status != StatusSynced || !it.LocalExists || !it.DriveExists || it.IsActiveWriter {
+				continue
+			}
+			if it.Kind == "notes" && it.SessionDate >= live.CurrentSessionDate {
+				continue
+			}
+			targets = append(targets, it)
+		}
+	}
+
+	var res FreeUpResult
+	if len(targets) == 0 {
+		res.State = live
+		return res, nil
+	}
+
+	taskID, taskCtx := m.startTask(ctx, tasks.KindCache, fmt.Sprintf("Freeing local space (%d synced files)", len(targets)))
+	freedDates := make(map[string]bool)
+
+	for idx, it := range targets {
+		if taskCtx.Err() != nil {
+			m.failTask(taskID, taskCtx.Err())
+			res.State = m.ScanWithDrive(ctx, cli, cfg)
+			return res, taskCtx.Err()
+		}
+		if m.tracker != nil && taskID != "" {
+			m.tracker.UpdateProgress(taskID, calcPct(int64(idx), int64(len(targets))), fmt.Sprintf("[%d/%d] Recycling %s", idx+1, len(targets), it.FileName))
+		}
+		if reason, ok := m.verifySyncedPairMatch(taskCtx, cli, it); !ok {
+			res.Warnings = append(res.Warnings, reason)
+			continue
+		}
+		if err := m.recycleItemPaths(it); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: %v", it.FileName, err))
+			continue
+		}
+		m.mu.Lock()
+		delete(m.ledger.Entries, it.Key)
+		_ = m.saveLedgerLocked()
+		m.mu.Unlock()
+
+		res.FreedCount++
+		res.FreedBytes += it.LocalSizeBytes
+		freedDates[it.SessionDate] = true
+	}
+
+	if autoPinDriveOnly && len(freedDates) > 0 {
+		m.mu.Lock()
+		if m.ledger.FolderPins == nil {
+			m.ledger.FolderPins = map[string]FolderPin{}
+		}
+		for date := range freedDates {
+			if groupPins[date] == PinNone {
+				m.ledger.FolderPins[pinKey(cfg.DriveFolderID, date)] = PinDriveOnly
+				res.PinnedDates = append(res.PinnedDates, date)
+			}
+		}
+		_ = m.saveLedgerLocked()
+		m.mu.Unlock()
+	}
+
+	finalState := m.ScanWithDrive(ctx, cli, cfg)
+	if m.tracker != nil && taskID != "" {
+		m.tracker.Complete(taskID, fmt.Sprintf("Freed %s (%d file(s)) to Recycle Bin", formatBytesShort(res.FreedBytes), res.FreedCount))
+	}
+	res.State = finalState
+	if onState != nil {
+		onState(finalState)
+	}
+	return res, nil
+}
+
+// TrashSyncedDrive moves verified-synced Drive copies inside one date folder to Google Drive Trash while keeping local copies.
+func (m *Manager) TrashSyncedDrive(
+	ctx context.Context,
+	cli drive.Client,
+	cfg Config,
+	sessionDate string,
+	autoPinLocalOnly bool,
+	onState func(ScanState),
+) (FreeUpResult, error) {
+	if err := validateSyncConfig(cli, cfg); err != nil {
+		return FreeUpResult{}, err
+	}
+	if !dateFolderRegex.MatchString(sessionDate) {
+		return FreeUpResult{}, fmt.Errorf("invalid session date %q", sessionDate)
+	}
+
+	live := m.ScanWithDrive(ctx, cli, cfg)
+	if !live.DriveScanned {
+		msg := live.ScanError
+		if msg == "" {
+			msg = "live Google Drive verification is required before trashing Drive copies"
+		}
+		return FreeUpResult{State: live}, errors.New(msg)
+	}
+
+	grp, ok := findGroupInState(live, sessionDate)
+	if !ok {
+		return FreeUpResult{State: live}, fmt.Errorf("folder %s not found", sessionDate)
+	}
+	if grp.Pin == PinDriveOnly {
+		return FreeUpResult{State: live}, fmt.Errorf("folder %s is pinned Drive Only — mark for syncing first", sessionDate)
+	}
+
+	var targets []ClipItem
+	for _, it := range grp.Items {
+		if it.Status == StatusSynced && it.LocalExists && it.DriveExists && !it.IsActiveWriter {
+			targets = append(targets, it)
+		}
+	}
+
+	var res FreeUpResult
+	if len(targets) == 0 {
+		res.State = live
+		return res, nil
+	}
+
+	taskID, taskCtx := m.startTask(ctx, tasks.KindCache, fmt.Sprintf("Trashing Drive copies in %s (%d files)", sessionDate, len(targets)))
+	for idx, it := range targets {
+		if taskCtx.Err() != nil {
+			m.failTask(taskID, taskCtx.Err())
+			res.State = m.ScanWithDrive(ctx, cli, cfg)
+			return res, taskCtx.Err()
+		}
+		if m.tracker != nil && taskID != "" {
+			m.tracker.UpdateProgress(taskID, calcPct(int64(idx), int64(len(targets))), fmt.Sprintf("[%d/%d] Trashing %s on Drive", idx+1, len(targets), it.FileName))
+		}
+		if reason, ok := m.verifySyncedPairMatch(taskCtx, cli, it); !ok {
+			res.Warnings = append(res.Warnings, reason)
+			continue
+		}
+		if err := cli.TrashFile(taskCtx, it.DriveFileID); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: %v", it.FileName, err))
+			continue
+		}
+		m.mu.Lock()
+		delete(m.ledger.Entries, it.Key)
+		_ = m.saveLedgerLocked()
+		m.mu.Unlock()
+
+		res.FreedCount++
+		res.FreedBytes += it.DriveSizeBytes
+	}
+
+	if autoPinLocalOnly && res.FreedCount > 0 && grp.Pin == PinNone {
+		m.mu.Lock()
+		if m.ledger.FolderPins == nil {
+			m.ledger.FolderPins = map[string]FolderPin{}
+		}
+		m.ledger.FolderPins[pinKey(cfg.DriveFolderID, sessionDate)] = PinLocalOnly
+		_ = m.saveLedgerLocked()
+		m.mu.Unlock()
+		res.PinnedDates = []string{sessionDate}
+	}
+
+	finalState := m.ScanWithDrive(ctx, cli, cfg)
+	if m.tracker != nil && taskID != "" {
+		m.tracker.Complete(taskID, fmt.Sprintf("Trashed %d Drive copy(ies) (%s) — kept locally", res.FreedCount, formatBytesShort(res.FreedBytes)))
+	}
+	res.State = finalState
+	if onState != nil {
+		onState(finalState)
+	}
+	return res, nil
+}
+
+func (m *Manager) verifySyncedPairMatch(ctx context.Context, cli drive.Client, it ClipItem) (string, bool) {
+	if it.DriveFileID == "" || !it.LocalExists || !it.DriveExists {
+		return fmt.Sprintf("%s skipped: missing on local or Drive", it.FileName), false
+	}
+	st, err := os.Stat(it.SourcePath)
+	if err != nil {
+		return fmt.Sprintf("%s skipped: %v", it.FileName, err), false
+	}
+	if m.isPathBusy(it.SourcePath, st, m.now()) {
+		return fmt.Sprintf("%s skipped: actively written by OBS", it.FileName), false
+	}
+	if st.Size() != it.DriveSizeBytes {
+		return fmt.Sprintf("%s skipped: local size (%d) differs from Drive (%d)", it.FileName, st.Size(), it.DriveSizeBytes), false
+	}
+	if it.Kind == "notes" {
+		localRaw, rErr := os.ReadFile(it.SourcePath)
+		if rErr != nil {
+			return fmt.Sprintf("%s skipped: read local failed: %v", it.FileName, rErr), false
+		}
+		remoteRaw, dErr := cli.ReadFile(ctx, it.DriveFileID)
+		if dErr != nil {
+			return fmt.Sprintf("%s skipped: verify Drive content failed: %v", it.FileName, dErr), false
+		}
+		if !bytes.Equal(localRaw, remoteRaw) {
+			return fmt.Sprintf("%s skipped: text contents differ between local and Drive", it.FileName), false
+		}
+	}
+	return "", true
 }
 
 func (m *Manager) uploadOneItem(

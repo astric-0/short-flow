@@ -684,6 +684,94 @@ func TestOBSDriveCollisionDownloadRenameTrashPinsAndMigration(t *testing.T) {
 	}
 }
 
+func TestOBSFreeUpLocalSpaceAndTrashSyncedDrive(t *testing.T) {
+	now := time.Date(2026, 12, 13, 17, 0, 0, 0, time.FixedZone("IST", 5*3600+1800))
+	mgr, obsDir, _, recycled := newTestOBSManager(t, now)
+	fd := newFakeOBSDrive()
+	dest, _ := fd.EnsureFolder(context.Background(), "root", "OBS-Cleanup")
+	cfg := Config{LocalDir: obsDir, DriveFolderID: dest.ID, DriveFolderName: "OBS-Cleanup", OrganizeLocal: true}
+
+	// Seed clips across 3 days:
+	// - 2026-12-11 (will pin LocalOnly -> MUST be skipped by global FreeUpSyncedLocal)
+	// - 2026-12-12 (normal video + same-byte-length edited .txt trap!)
+	// - 2026-12-13 (today video + today live .txt -> video freed, today .txt MUST remain untouched)
+	d11 := time.Date(2026, 12, 11, 15, 0, 0, 0, mgr.loc)
+	d12 := time.Date(2026, 12, 12, 15, 0, 0, 0, mgr.loc)
+	d13 := now.Add(-2 * time.Minute)
+
+	writeAt := func(name string, body string, ts time.Time) {
+		p := filepath.Join(obsDir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(p, ts, ts)
+	}
+	writeAt("keep-local.mkv", "LOCAL_ONLY_VIDEO", d11)
+	writeAt("free-me.mkv", "FREE_ME_15BYTES", d12)
+	writeAt("past-notes.txt", "[00:05] v1", d12) // 10 bytes
+	writeAt("today-clip.mkv", "TODAY_VIDEO_18BYTE", d13)
+	writeAt("today-notes.txt", "[01:00] ok", d13)
+
+	if _, err := mgr.SyncOpenClips(context.Background(), fd, cfg, nil, nil); err != nil {
+		t.Fatalf("initial sync failed: %v", err)
+	}
+	// Pin 2026-12-11 as Local Only BEFORE global FreeUpSyncedLocal.
+	if _, err := mgr.SetFolderPin(context.Background(), fd, cfg, "2026-12-11", PinLocalOnly, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Overwrite past-notes.txt locally with SAME byte count (10 B) to ensure content-verification blocks cleanup!
+	if err := os.WriteFile(filepath.Join(obsDir, "2026-12-12", "past-notes.txt"), []byte("[00:09] v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(filepath.Join(obsDir, "2026-12-12", "past-notes.txt"), d12, d12)
+
+	scan := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	// FreeableLocalCount globally excludes 2026-12-11 (LocalOnly) & 2026-12-13/today-notes.txt (today live note):
+	// so candidates reported = 2026-12-12/free-me.mkv, 2026-12-12/past-notes.txt, 2026-12-13/today-clip.mkv = 3.
+	if scan.FreeableLocalCount != 3 {
+		t.Fatalf("expected 3 global freeable candidates before byte check, got %d (%+v)", scan.FreeableLocalCount, scan)
+	}
+
+	res, err := mgr.FreeUpSyncedLocal(context.Background(), fd, cfg, "", true, nil)
+	if err != nil {
+		t.Fatalf("FreeUpSyncedLocal failed: %v", err)
+	}
+	// Should recycle ONLY free-me.mkv + today-clip.mkv (2), warn & skip past-notes.txt due to byte mismatch!
+	if res.FreedCount != 2 || len(res.Warnings) != 1 || len(*recycled) != 2 {
+		t.Fatalf("expected 2 freed and 1 text-diff warning, got res=%+v recycled=%v", res, *recycled)
+	}
+	// LocalOnly folder video MUST still exist!
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-11", "keep-local.mkv")); err != nil {
+		t.Fatalf("LocalOnly folder video was touched: %v", err)
+	}
+	// Today live notes MUST still exist at root & daily folder!
+	if _, err := os.Stat(filepath.Join(obsDir, "today-notes.txt")); err != nil {
+		t.Fatalf("today root notes should not be touched: %v", err)
+	}
+	// 2026-12-12 and 2026-12-13 should now be auto-pinned DriveOnly!
+	pinnedMap := map[string]FolderPin{}
+	for _, g := range res.State.Sessions {
+		pinnedMap[g.SessionDate] = g.Pin
+	}
+	if pinnedMap["2026-12-12"] != PinDriveOnly || pinnedMap["2026-12-13"] != PinDriveOnly {
+		t.Fatalf("expected cleaned folders auto-pinned DriveOnly, got %+v", pinnedMap)
+	}
+
+	// Now test TrashSyncedDrive on LocalOnly folder 2026-12-11 -> trashes Drive copy while keeping local file intact!
+	trRes, err := mgr.TrashSyncedDrive(context.Background(), fd, cfg, "2026-12-11", true, nil)
+	if err != nil || trRes.FreedCount != 1 {
+		t.Fatalf("TrashSyncedDrive failed: %+v err=%v", trRes, err)
+	}
+	if _, err := os.Stat(filepath.Join(obsDir, "2026-12-11", "keep-local.mkv")); err != nil {
+		t.Fatalf("expected local copy kept intact after TrashSyncedDrive: %v", err)
+	}
+	for _, g := range trRes.State.Sessions {
+		if g.SessionDate == "2026-12-11" && (g.LocalOnlyCount != 1 || g.SyncedCount != 0) {
+			t.Fatalf("expected 2026-12-11 file to show LocalOnly after Drive trash, got %+v", g)
+		}
+	}
+}
+
 func bytesReader(s string) io.Reader {
 	return strings.NewReader(s)
 }

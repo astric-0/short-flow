@@ -14,6 +14,7 @@ import type {
   OBSActionResult,
   OBSConflictResolution,
   OBSFolderPin,
+  OBSFreeUpResult,
   OBSMigrationInfo,
   OBSScanState,
   OBSTrashTarget,
@@ -185,6 +186,10 @@ export const api = {
     getApp().TrashOBSItem(itemKey, target),
   setOBSFolderPin: (sessionDate: string, pin: OBSFolderPin, confirm: boolean): Promise<OBSActionResult> =>
     getApp().SetOBSFolderPin(sessionDate, pin, confirm),
+  freeUpOBSSyncedLocal: (sessionDate: string, autoPinDriveOnly: boolean): Promise<OBSFreeUpResult> =>
+    getApp().FreeUpOBSSyncedLocal(sessionDate, autoPinDriveOnly),
+  trashOBSSyncedDrive: (sessionDate: string, autoPinLocalOnly: boolean): Promise<OBSFreeUpResult> =>
+    getApp().TrashOBSSyncedDrive(sessionDate, autoPinLocalOnly),
   readOBSNotePreview: (filePath: string, driveFileId: string): Promise<string> =>
     getApp().ReadOBSNotePreview(filePath, driveFileId),
   openExternalUrl: (url: string): Promise<void> => getApp().OpenExternalURL(url),

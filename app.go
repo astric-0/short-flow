@@ -1202,6 +1202,42 @@ func (a *App) SetOBSFolderPin(sessionDate string, pin obs.FolderPin, confirm boo
 	return res, err
 }
 
+// FreeUpOBSSyncedLocal moves verified-synced local OBS copies to Windows Recycle Bin while keeping Drive copies.
+func (a *App) FreeUpOBSSyncedLocal(sessionDate string, autoPinDriveOnly bool) (obs.FreeUpResult, error) {
+	if a.obs == nil {
+		return obs.FreeUpResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return obs.FreeUpResult{}, err
+	}
+	res, err := a.obs.FreeUpSyncedLocal(a.baseCtx(), cli, a.currentOBSConfig(), sessionDate, autoPinDriveOnly, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// TrashOBSSyncedDrive moves verified-synced Drive copies in one folder to Drive Trash while keeping local copies.
+func (a *App) TrashOBSSyncedDrive(sessionDate string, autoPinLocalOnly bool) (obs.FreeUpResult, error) {
+	if a.obs == nil {
+		return obs.FreeUpResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return obs.FreeUpResult{}, err
+	}
+	res, err := a.obs.TrashSyncedDrive(a.baseCtx(), cli, a.currentOBSConfig(), sessionDate, autoPinLocalOnly, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
 // ReadOBSNotePreview reads a local or Drive-only time-range .txt file for inline inspection.
 func (a *App) ReadOBSNotePreview(filePath string, driveFileID string) (string, error) {
 	if strings.TrimSpace(filePath) != "" {

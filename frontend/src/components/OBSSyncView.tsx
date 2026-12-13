@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Clock,
   Cloud,
+  CloudOff,
   Download,
   Edit3,
   ExternalLink,
@@ -40,6 +41,7 @@ import type {
   OBSClipItem,
   OBSConflictResolution,
   OBSFolderPin,
+  OBSFreeUpResult,
   OBSMigrationInfo,
   OBSScanState,
   OBSSessionGroup,
@@ -71,6 +73,8 @@ interface OBSSyncViewProps {
   onRenameItem: (itemKey: string, newName: string) => Promise<OBSActionResult>;
   onTrashItem: (itemKey: string, target: OBSTrashTarget) => Promise<OBSActionResult>;
   onSetFolderPin: (sessionDate: string, pin: OBSFolderPin, confirm: boolean) => Promise<OBSActionResult>;
+  onFreeUpSyncedLocal: (sessionDate: string, autoPinDriveOnly: boolean) => Promise<OBSFreeUpResult>;
+  onTrashSyncedDrive: (sessionDate: string, autoPinLocalOnly: boolean) => Promise<OBSFreeUpResult>;
   onCancelTask: (taskId: string) => void;
   onBrowseFolders: (parentId: string) => Promise<DriveItem[]>;
   onCreateFolder: (parentId: string, name: string) => Promise<DriveItem>;
@@ -115,6 +119,8 @@ export function OBSSyncView({
   onRenameItem,
   onTrashItem,
   onSetFolderPin,
+  onFreeUpSyncedLocal,
+  onTrashSyncedDrive,
   onCancelTask,
   onBrowseFolders,
   onCreateFolder,
@@ -362,30 +368,197 @@ export function OBSSyncView({
     }
   };
 
-  const handlePinFolder = async (sessionDate: string, pin: OBSFolderPin, confirmed = false) => {
+  const applyFreeUpFeedback = (res: OBSFreeUpResult, actionText: string) => {
+    const parts: string[] = [];
+    if (res.freedCount > 0) {
+      parts.push(`${actionText}: ${res.freedCount} file(s) (${formatBytes(res.freedBytes)})`);
+    } else {
+      parts.push('No verified synced files were moved.');
+    }
+    if (res.pinnedDates && res.pinnedDates.length > 0) {
+      parts.push(`Auto-pinned ${res.pinnedDates.join(', ')}`);
+    }
+    if (res.warnings && res.warnings.length > 0) {
+      parts.push(res.warnings.join(' · '));
+    }
+    setNotice(parts.join(' · '));
+  };
+
+  const runFreeUpLocal = async (sessionDate: string, autoPinDriveOnly: boolean) => {
     setError('');
     setNotice('');
     setBusy(true);
     try {
-      const res = await onSetFolderPin(sessionDate, pin, confirmed);
-      if (res.needsConfirm) {
+      const res = await onFreeUpSyncedLocal(sessionDate, autoPinDriveOnly);
+      applyFreeUpFeedback(res, 'Moved synced local copies to Recycle Bin (kept on Drive)');
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runTrashDrive = async (sessionDate: string, autoPinLocalOnly: boolean) => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await onTrashSyncedDrive(sessionDate, autoPinLocalOnly);
+      applyFreeUpFeedback(res, 'Moved synced Drive copies to Drive Trash (kept locally)');
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const promptFreeUpLocal = (grp?: OBSSessionGroup) => {
+    const count = grp ? grp.freeableLocalCount : scan.freeableLocalCount ?? 0;
+    const bytes = grp ? grp.freeableLocalBytes : scan.freeableLocalBytes ?? 0;
+    if (count <= 0) return;
+    const alreadyPinned = grp ? grp.pin === 'drive_only' : false;
+    setConfirmPrompt({
+      title: grp ? `Free Local Space in ${grp.sessionDate}?` : 'Free Up All Synced Local Space?',
+      message: grp
+        ? `Moves ${count} verified-synced local file(s) (${formatBytes(bytes)}) in ${grp.sessionDate} to Windows Recycle Bin while keeping Google Drive copies intact.`
+        : `Google Photos-style cleanup: moves ${count} verified-synced local file(s) (${formatBytes(bytes)}) to Windows Recycle Bin while keeping Google Drive copies intact. Folders pinned Local Only and today's live .txt logs are automatically skipped.`,
+      confirmLabel: `Recycle ${count} Local Copy(ies) (${formatBytes(bytes)})`,
+      checkboxLabel: alreadyPinned
+        ? undefined
+        : 'Also mark cleaned folder(s) as Drive Only so they stay collapsed without Out of Sync alerts',
+      checkboxDefault: !alreadyPinned,
+      onConfirm: async (checked) => {
+        setConfirmPrompt(null);
+        await runFreeUpLocal(grp?.sessionDate ?? '', alreadyPinned ? false : checked);
+      },
+    });
+  };
+
+  const promptTrashDrive = (grp: OBSSessionGroup) => {
+    if ((grp.freeableDriveCount ?? 0) <= 0) return;
+    const alreadyPinned = grp.pin === 'local_only';
+    setConfirmPrompt({
+      title: `Trash Synced Drive Copies in ${grp.sessionDate}?`,
+      message: `Moves ${grp.freeableDriveCount} verified-synced Drive file(s) (${formatBytes(grp.freeableDriveBytes)}) in ${grp.sessionDate} to Google Drive Trash while keeping your local files intact. Only files verified to exist locally with matching size/content are affected.`,
+      confirmLabel: `Trash ${grp.freeableDriveCount} Drive Copy(ies)`,
+      danger: true,
+      checkboxLabel: alreadyPinned
+        ? undefined
+        : 'Also mark this folder as Local Only to hide upload alerts',
+      checkboxDefault: !alreadyPinned,
+      onConfirm: async (checked) => {
+        setConfirmPrompt(null);
+        await runTrashDrive(grp.sessionDate, alreadyPinned ? false : checked);
+      },
+    });
+  };
+
+  const handlePinFolderClick = async (grp: OBSSessionGroup, pin: OBSFolderPin) => {
+    setError('');
+    setNotice('');
+    if (pin === 'drive_only') {
+      const unbacked =
+        (grp.localOnlyCount ?? 0) +
+        (grp.modifiedCount ?? 0) +
+        (grp.conflictCount ?? 0) +
+        (grp.activeCount ?? 0);
+      const freeCount = grp.freeableLocalCount ?? 0;
+      if (unbacked > 0 || freeCount > 0) {
+        const parts: string[] = [];
+        if (unbacked > 0) {
+          parts.push(
+            `${unbacked} unuploaded/modified local file(s) remain in ${grp.sessionDate} (next Sync Open Clips will upload loose root videos then move them to Recycle Bin).`
+          );
+        } else {
+          parts.push(`Folder ${grp.sessionDate} will collapse and silence Out of Sync alerts.`);
+        }
         setConfirmPrompt({
-          title: pin === 'drive_only' ? `Mark ${sessionDate} Drive Only?` : `Mark ${sessionDate} Local Only?`,
-          message: res.message || `Apply folder pin rule to ${sessionDate}?`,
-          confirmLabel: pin === 'drive_only' ? 'Confirm Drive Only' : 'Confirm Local Only',
-          onConfirm: async () => {
+          title: `Mark ${grp.sessionDate} Drive Only?`,
+          message: parts.join(' '),
+          confirmLabel: 'Confirm Drive Only',
+          checkboxLabel:
+            freeCount > 0
+              ? `Also move ${freeCount} already-synced local file(s) (${formatBytes(grp.freeableLocalBytes)}) to Windows Recycle Bin`
+              : undefined,
+          checkboxDefault: freeCount > 0,
+          onConfirm: async (alsoFreeLocal) => {
             setConfirmPrompt(null);
-            await handlePinFolder(sessionDate, pin, true);
+            setBusy(true);
+            try {
+              if (alsoFreeLocal && freeCount > 0) {
+                const fRes = await onFreeUpSyncedLocal(grp.sessionDate, false);
+                await onSetFolderPin(grp.sessionDate, 'drive_only', true);
+                applyFreeUpFeedback(fRes, `Pinned ${grp.sessionDate} Drive Only & freed local`);
+              } else {
+                const res = await onSetFolderPin(grp.sessionDate, 'drive_only', true);
+                applyActionFeedback(res, `Pinned ${grp.sessionDate} as Drive Only.`);
+              }
+              setExpandedOverrides((prev) => ({ ...prev, [grp.sessionDate]: false }));
+            } catch (e: any) {
+              setError(e?.message || String(e));
+            } finally {
+              setBusy(false);
+            }
           },
         });
         return;
       }
-      setExpandedOverrides((prev) => ({ ...prev, [sessionDate]: pin === '' }));
+    }
+
+    if (pin === 'local_only') {
+      const remoteOnly = grp.driveOnlyCount ?? 0;
+      const trashDriveCount = grp.freeableDriveCount ?? 0;
+      if (remoteOnly > 0 || trashDriveCount > 0) {
+        const parts: string[] = [];
+        if (remoteOnly > 0) {
+          parts.push(`${remoteOnly} Drive-only file(s) exist in ${grp.sessionDate} missing locally.`);
+        }
+        parts.push(
+          `Marking Local Only collapses ${grp.sessionDate} and hides upload icons until marked for syncing.`
+        );
+        setConfirmPrompt({
+          title: `Mark ${grp.sessionDate} Local Only?`,
+          message: parts.join(' '),
+          confirmLabel: 'Confirm Local Only',
+          danger: trashDriveCount > 0,
+          checkboxLabel:
+            trashDriveCount > 0
+              ? `Also move ${trashDriveCount} synced Drive copy(ies) (${formatBytes(grp.freeableDriveBytes)}) to Google Drive Trash (keep Local Only)`
+              : undefined,
+          checkboxDefault: false,
+          onConfirm: async (alsoTrashDrive) => {
+            setConfirmPrompt(null);
+            setBusy(true);
+            try {
+              if (alsoTrashDrive && trashDriveCount > 0) {
+                const tRes = await onTrashSyncedDrive(grp.sessionDate, false);
+                await onSetFolderPin(grp.sessionDate, 'local_only', true);
+                applyFreeUpFeedback(tRes, `Pinned ${grp.sessionDate} Local Only & trashed Drive copies`);
+              } else {
+                const res = await onSetFolderPin(grp.sessionDate, 'local_only', true);
+                applyActionFeedback(res, `Pinned ${grp.sessionDate} as Local Only.`);
+              }
+              setExpandedOverrides((prev) => ({ ...prev, [grp.sessionDate]: false }));
+            } catch (e: any) {
+              setError(e?.message || String(e));
+            } finally {
+              setBusy(false);
+            }
+          },
+        });
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      const res = await onSetFolderPin(grp.sessionDate, pin, true);
+      setExpandedOverrides((prev) => ({ ...prev, [grp.sessionDate]: pin === '' }));
       applyActionFeedback(
         res,
         pin === ''
-          ? `Marked ${sessionDate} for normal syncing.`
-          : `Pinned ${sessionDate} as ${pin === 'drive_only' ? 'Drive Only' : 'Local Only'}.`
+          ? `Marked ${grp.sessionDate} for normal syncing.`
+          : `Pinned ${grp.sessionDate} as ${pin === 'drive_only' ? 'Drive Only' : 'Local Only'}.`
       );
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -464,6 +637,20 @@ export function OBSSyncView({
           >
             <RefreshCw size={13} className={rescanning ? 'animate-spin' : ''} /> Rescan
           </button>
+
+          {(scan.freeableLocalCount ?? 0) > 0 && (
+            <button
+              type="button"
+              disabled={busy || !driveConnected || Boolean(runningOBSTask)}
+              onClick={() => promptFreeUpLocal()}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45 text-sky-300"
+              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+              title="Move verified-synced local copies to Windows Recycle Bin while keeping Google Drive copies (skips Local Only folders and today's live .txt)"
+            >
+              <Trash2 size={13} />
+              Free Up Local ({formatBytes(scan.freeableLocalBytes ?? 0)})
+            </button>
+          )}
 
           {!runningOBSTask ? (
             <button
@@ -827,25 +1014,50 @@ export function OBSSyncView({
                             </button>
                           )}
 
+                          {grp.pin !== 'local_only' && (grp.freeableLocalCount ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy || !driveConnected}
+                              onClick={() => promptFreeUpLocal(grp)}
+                              className="flex items-center gap-1 px-2 py-0.5 rounded border text-sky-300 hover:opacity-85 disabled:opacity-45"
+                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                              title="Recycle synced local copies in this folder (keep on Drive)"
+                            >
+                              <Trash2 size={10} /> Free Local ({grp.freeableLocalCount})
+                            </button>
+                          )}
+                          {grp.pin !== 'drive_only' && (grp.freeableDriveCount ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy || !driveConnected}
+                              onClick={() => promptTrashDrive(grp)}
+                              className="flex items-center gap-1 px-2 py-0.5 rounded border text-purple-300 hover:opacity-85 disabled:opacity-45"
+                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                              title="Move synced Drive copies in this folder to Drive Trash (keep Local Only)"
+                            >
+                              <CloudOff size={10} /> Trash Drive ({grp.freeableDriveCount})
+                            </button>
+                          )}
+
                           {grp.pin === '' ? (
                             <>
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => handlePinFolder(grp.sessionDate, 'drive_only')}
+                                onClick={() => handlePinFolderClick(grp, 'drive_only')}
                                 className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85"
                                 style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                                title="Mark Drive Only: auto-collapse and reclaim local space for loose clips after upload"
+                                title="Mark Drive Only: auto-collapse and optionally recycle synced local copies"
                               >
                                 <Pin size={10} /> Drive Only
                               </button>
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => handlePinFolder(grp.sessionDate, 'local_only')}
+                                onClick={() => handlePinFolderClick(grp, 'local_only')}
                                 className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85"
                                 style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                                title="Mark Local Only: auto-collapse and hide upload icons until marked for syncing"
+                                title="Mark Local Only: auto-collapse, hide uploads, and optionally trash Drive copies"
                               >
                                 <Pin size={10} /> Local Only
                               </button>
@@ -854,7 +1066,7 @@ export function OBSSyncView({
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => handlePinFolder(grp.sessionDate, '', true)}
+                              onClick={() => handlePinFolderClick(grp, '')}
                               className="flex items-center gap-1 px-2 py-0.5 rounded border font-medium hover:opacity-85"
                               style={{
                                 borderColor: 'var(--accent)',
@@ -922,6 +1134,26 @@ export function OBSSyncView({
                                 </div>
 
                                 <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border ${
+                                      it.localExists
+                                        ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10'
+                                        : 'border-rose-500/30 text-rose-400/80 bg-rose-500/10 line-through'
+                                    }`}
+                                    title={it.localExists ? 'Present on Local disk' : 'Missing locally (not on PC)'}
+                                  >
+                                    <HardDrive size={10} />
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border ${
+                                      it.driveExists
+                                        ? 'border-sky-500/30 text-sky-400 bg-sky-500/10'
+                                        : 'border-amber-500/30 text-amber-400 bg-amber-500/10'
+                                    }`}
+                                    title={it.driveExists ? 'Present on Google Drive' : 'Missing on Google Drive'}
+                                  >
+                                    {it.driveExists ? <Cloud size={10} /> : <CloudOff size={10} />}
+                                  </span>
                                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${badge.cls}`}>
                                     {badge.label}
                                   </span>

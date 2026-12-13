@@ -482,6 +482,12 @@ export function App() {
   const handleSetOBSFolderPin = async (sessionDate: string, pin: OBSFolderPin, confirm: boolean) =>
     applyOBSActionResult(await api.setOBSFolderPin(sessionDate, pin, confirm));
 
+  const handleFreeUpOBSSyncedLocal = async (sessionDate: string, autoPinDriveOnly: boolean) =>
+    applyOBSActionResult(await api.freeUpOBSSyncedLocal(sessionDate, autoPinDriveOnly));
+
+  const handleTrashOBSSyncedDrive = async (sessionDate: string, autoPinLocalOnly: boolean) =>
+    applyOBSActionResult(await api.trashOBSSyncedDrive(sessionDate, autoPinLocalOnly));
+
   return (
     <div
       className="flex flex-col h-screen overflow-hidden border"
@@ -544,6 +550,8 @@ export function App() {
               onRenameItem={handleRenameOBSItem}
               onTrashItem={handleTrashOBSItem}
               onSetFolderPin={handleSetOBSFolderPin}
+              onFreeUpSyncedLocal={handleFreeUpOBSSyncedLocal}
+              onTrashSyncedDrive={handleTrashOBSSyncedDrive}
               onCancelTask={(id) => api.cancelTask(id)}
               onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
               onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}

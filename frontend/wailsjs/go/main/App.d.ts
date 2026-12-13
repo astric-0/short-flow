@@ -32,6 +32,8 @@ export function DownloadOBSItem(arg1:string,arg2:boolean):Promise<obs.ActionResu
 
 export function EnsureVideoPlayable(arg1:string,arg2:string,arg3:number):Promise<pipeline.PlaybackResult>;
 
+export function FreeUpOBSSyncedLocal(arg1:string,arg2:boolean):Promise<obs.FreeUpResult>;
+
 export function GetBootstrapState():Promise<main.BootstrapState>;
 
 export function GetOBSMigrationInfo(arg1:string):Promise<obs.MigrationInfo>;
@@ -133,6 +135,8 @@ export function SyncOBSClips(arg1:Record<string, obs.ConflictResolution>):Promis
 export function ToggleMaximizeWindow():Promise<void>;
 
 export function TrashOBSItem(arg1:string,arg2:obs.TrashTarget):Promise<obs.ActionResult>;
+
+export function TrashOBSSyncedDrive(arg1:string,arg2:boolean):Promise<obs.FreeUpResult>;
 
 export function UploadFilesToDrive(arg1:string,arg2:string,arg3:Array<string>,arg4:boolean):Promise<Array<drive.Item>>;
 

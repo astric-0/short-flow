@@ -438,6 +438,18 @@ func (m *Manager) scanInternal(
 			case StatusSynced:
 				g.SyncedCount++
 				state.SyncedCount++
+				if driveScanned && it.LocalExists && it.DriveExists && it.LocalSizeBytes == it.DriveSizeBytes {
+					if !(it.Kind == "notes" && it.SessionDate >= currentSession) {
+						g.FreeableLocalCount++
+						g.FreeableLocalBytes += it.LocalSizeBytes
+						if g.Pin != PinLocalOnly {
+							state.FreeableLocalCount++
+							state.FreeableLocalBytes += it.LocalSizeBytes
+						}
+					}
+					g.FreeableDriveCount++
+					g.FreeableDriveBytes += it.DriveSizeBytes
+				}
 			}
 
 			rec := localRecords[it.Key]

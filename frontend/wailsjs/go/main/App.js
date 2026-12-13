@@ -50,6 +50,10 @@ export function EnsureVideoPlayable(arg1, arg2, arg3) {
   return window['go']['main']['App']['EnsureVideoPlayable'](arg1, arg2, arg3);
 }
 
+export function FreeUpOBSSyncedLocal(arg1, arg2) {
+  return window['go']['main']['App']['FreeUpOBSSyncedLocal'](arg1, arg2);
+}
+
 export function GetBootstrapState() {
   return window['go']['main']['App']['GetBootstrapState']();
 }
@@ -252,6 +256,10 @@ export function ToggleMaximizeWindow() {
 
 export function TrashOBSItem(arg1, arg2) {
   return window['go']['main']['App']['TrashOBSItem'](arg1, arg2);
+}
+
+export function TrashOBSSyncedDrive(arg1, arg2) {
+  return window['go']['main']['App']['TrashOBSSyncedDrive'](arg1, arg2);
 }
 
 export function UploadFilesToDrive(arg1, arg2, arg3, arg4) {
