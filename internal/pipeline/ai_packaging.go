@@ -707,6 +707,173 @@ func writeBriefSections(b *strings.Builder, ctx bundleContext) {
 	}
 }
 
+type uploadedSummary struct {
+	ShortID     string `json:"shortId"`
+	Title       string `json:"title,omitempty"`
+	YouTubeURL  string `json:"youtubeUrl,omitempty"`
+	PublishedAt string `json:"publishedAt,omitempty"`
+}
+
+type channelAuditContext struct {
+	OutputPath       string             `json:"outputPath"`
+	ChannelHint      string             `json:"channelHint,omitempty"`
+	ExistingProfile  store.BrandProfile `json:"existingProfile"`
+	UploadedShorts   []uploadedSummary  `json:"uploadedShorts"`
+	LearningsPath    string             `json:"learningsPath,omitempty"`
+	ExtraContextDirs []string           `json:"extraContextDirs,omitempty"`
+}
+
+// RunChannelAudit runs the embedded channel-audit skill via agy to inspect YT Analytics + local history
+// and auto-populate the 4 compact Channel DNA fields.
+func (s *Service) RunChannelAudit(
+	ctx context.Context,
+	cli drive.Client,
+	ag store.AgentConfig,
+	model, effort, channelHint string,
+	extraDirs []string,
+	onActivity func(ai.ProgressEvent),
+) (store.BrandProfile, string, error) {
+	s.mu.Lock()
+	runner := s.agentRunner
+	skillStore := s.skillStore
+	snap := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+	if runner == nil {
+		return store.BrandProfile{}, "", errors.New("agent runner is not configured")
+	}
+	if skillStore == nil {
+		return store.BrandProfile{}, "", errors.New("skill store is not configured")
+	}
+	skillSt, err := skillStore.EnsureFiles()
+	if err != nil {
+		return store.BrandProfile{}, "", err
+	}
+
+	existingProfile, _ := skillStore.ReadBrandProfile()
+	auditDir := filepath.Dir(skillSt.AuditSkillPath)
+	contextPath := filepath.Join(auditDir, "audit-context.json")
+	outputPath := filepath.Join(auditDir, "audit-output.json")
+
+	uploaded := make([]uploadedSummary, 0, len(snap.Uploaded))
+	for _, u := range snap.Uploaded {
+		title := u.DisplayName
+		if u.Meta != nil && u.Meta.Title != "" {
+			title = u.Meta.Title
+		}
+		uploaded = append(uploaded, uploadedSummary{
+			ShortID:     u.ShortID,
+			Title:       title,
+			YouTubeURL:  u.YouTubeURL,
+			PublishedAt: u.PublishedAt,
+		})
+		if len(uploaded) >= 30 {
+			break
+		}
+	}
+
+	auditCtx := channelAuditContext{
+		OutputPath:       outputPath,
+		ChannelHint:      strings.TrimSpace(channelHint),
+		ExistingProfile:  existingProfile,
+		UploadedShorts:   uploaded,
+		LearningsPath:    skillSt.LearningsPath,
+		ExtraContextDirs: extraDirs,
+	}
+	rawCtx, err := json.MarshalIndent(auditCtx, "", "  ")
+	if err != nil {
+		return store.BrandProfile{}, "", err
+	}
+	if err := store.WriteAtomic(contextPath, append(rawCtx, '\n')); err != nil {
+		return store.BrandProfile{}, "", err
+	}
+
+	taskID, taskCtx := s.startTask(
+		ctx,
+		tasks.KindAgent,
+		fmt.Sprintf("✦ %s channel audit", ag.ID),
+		"Inspecting YouTube Analytics & Shorts history...",
+		"__channel_audit__",
+		"settings",
+		-1,
+		true,
+	)
+
+	prompt := buildChannelAuditPrompt(auditCtx)
+	skillDir := filepath.Dir(skillSt.CoreSkillPath)
+	res, err := runner.RunJSON(taskCtx, ai.RunRequest{
+		Agent:       ag,
+		Model:       model,
+		Effort:      effort,
+		BundleDir:   auditDir,
+		SkillDir:    skillDir,
+		ExtraDirs:   extraDirs,
+		ContextPath: contextPath,
+		OutputPath:  outputPath,
+		ShortID:     "channel-audit",
+		Prompt:      prompt,
+		OnProgress: func(ev ai.ProgressEvent) {
+			if ev.Detail != "" {
+				s.updateTask(taskID, -1, ev.Detail)
+			}
+			if onActivity != nil {
+				onActivity(ev)
+			}
+		},
+	})
+	if err != nil {
+		s.failTask(taskID, err)
+		return store.BrandProfile{}, "", err
+	}
+
+	var parsed store.BrandProfile
+	if err := json.Unmarshal(res.JSON, &parsed); err != nil {
+		s.failTask(taskID, err)
+		return store.BrandProfile{}, "", fmt.Errorf("invalid channel audit JSON: %w", err)
+	}
+	// Preserve existing user values for any field the agent left empty.
+	if strings.TrimSpace(parsed.NicheAndAudience) == "" {
+		parsed.NicheAndAudience = existingProfile.NicheAndAudience
+	}
+	if len(parsed.WinningExamples) == 0 {
+		parsed.WinningExamples = existingProfile.WinningExamples
+	}
+	if strings.TrimSpace(parsed.AvoidAndCTA) == "" {
+		parsed.AvoidAndCTA = existingProfile.AvoidAndCTA
+	}
+	if strings.TrimSpace(parsed.AnalyticsNotes) == "" {
+		parsed.AnalyticsNotes = existingProfile.AnalyticsNotes
+	}
+	if parsed.TitleTargetChars == 0 {
+		parsed.TitleTargetChars = existingProfile.TitleTargetChars
+	}
+
+	saved, compiledMD, err := skillStore.SaveBrandProfile(parsed, "")
+	if err != nil {
+		s.failTask(taskID, err)
+		return store.BrandProfile{}, "", err
+	}
+	s.completeTask(taskID, "Channel DNA updated")
+	_ = cli
+	return saved, compiledMD, nil
+}
+
+func buildChannelAuditPrompt(ctx channelAuditContext) string {
+	var b strings.Builder
+	b.WriteString("You are running ShortFlow's YouTube Channel Audit to auto-fill the client's Channel DNA fields.\n\n")
+	b.WriteString("## Channel Audit Skill Instructions\n")
+	b.WriteString(skills.ChannelAuditSkill)
+	b.WriteString("\n\n## Inputs\n")
+	b.WriteString(fmt.Sprintf("- Audit Context JSON: `%s`\n", filepath.Join(filepath.Dir(ctx.OutputPath), "audit-context.json")))
+	b.WriteString(fmt.Sprintf("- Target Output JSON: `%s`\n", ctx.OutputPath))
+	if ctx.ChannelHint != "" {
+		b.WriteString(fmt.Sprintf("- Client Channel Hint / Handle: `%s`\n", ctx.ChannelHint))
+	}
+	b.WriteString("\n## Output Contract\n")
+	b.WriteString("1. Check live YouTube Analytics tools if available, plus `learnings.jsonl` and `uploadedShorts`.\n")
+	b.WriteString("2. Write valid JSON with `nicheAndAudience`, `winningExamples`, `avoidAndCta`, `analyticsNotes`, `titleTargetChars`, and `includeShortsTag` to `" + ctx.OutputPath + "` AND return that JSON object in your response.\n")
+	return b.String()
+}
+
 func normalizeAIBrief(in AIBrief) AIBrief {
 	in.PresetID = strings.TrimSpace(in.PresetID)
 	in.AngleNotes = strings.TrimSpace(in.AngleNotes)

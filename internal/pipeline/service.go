@@ -628,6 +628,156 @@ func (s *Service) ApproveDraft(ctx context.Context, cli drive.Client, shortID st
 	return s.SyncAll(ctx, cli, snap.Layout.RootID, snap.Layout.RootName, draft.Editor)
 }
 
+// ReturnToDrafts moves a Short from ToBeUploaded back into Drafts (restoring archived cuts if available) without deleting files.
+func (s *Service) ReturnToDrafts(ctx context.Context, cli drive.Client, shortID, reason string) (Snapshot, error) {
+	if cli == nil {
+		return Snapshot{}, errors.New("Google Drive client is not connected")
+	}
+	s.mu.Lock()
+	snap := cloneSnapshot(s.snapshot)
+	s.mu.Unlock()
+
+	var target *ShortState
+	for i := range snap.ToBeUploaded {
+		if snap.ToBeUploaded[i].ShortID == shortID {
+			c := cloneShort(snap.ToBeUploaded[i])
+			target = &c
+			break
+		}
+	}
+	if target == nil || target.DriveFolderID == "" {
+		return Snapshot{}, fmt.Errorf("short %q not found in ToBeUploaded", shortID)
+	}
+	if snap.Layout.DraftsID == "" || snap.Layout.ToBeUploadedID == "" || snap.Layout.ArchiveID == "" {
+		return Snapshot{}, errors.New("Drive layout incomplete; sync Google Drive first")
+	}
+
+	taskID, taskCtx := s.startTask(ctx, tasks.KindSync, "Returning "+shortID+" to Drafts", "Moving Drive bundle back to drafts", shortID, string(StageDraftNeedsReview), -1, false)
+
+	editor := strings.TrimSpace(target.Editor)
+	if editor == "" {
+		editor = "editor-1"
+	}
+	draftsEditorFolder, err := cli.EnsureFolder(taskCtx, snap.Layout.DraftsID, editor)
+	if err != nil {
+		s.failTask(taskID, err)
+		return Snapshot{}, err
+	}
+
+	findSubfolder := func(parentID, name string) (*drive.Item, error) {
+		children, lErr := cli.ListChildren(taskCtx, parentID)
+		if lErr != nil {
+			return nil, lErr
+		}
+		for i := range children {
+			if children[i].MimeType == drive.FolderMimeType && children[i].Name == name {
+				cp := children[i]
+				return &cp, nil
+			}
+		}
+		return nil, nil
+	}
+
+	existingInDrafts, err := findSubfolder(draftsEditorFolder.ID, target.ShortID)
+	if err != nil {
+		s.failTask(taskID, err)
+		return Snapshot{}, err
+	}
+
+	var archivedDraftFolder *drive.Item
+	var archivedEditorID string
+	if snap.Layout.ArchiveDraftsID != "" {
+		if archEd, aErr := findSubfolder(snap.Layout.ArchiveDraftsID, editor); aErr == nil && archEd != nil {
+			archivedEditorID = archEd.ID
+			if archShort, sErr := findSubfolder(archEd.ID, target.ShortID); sErr == nil && archShort != nil {
+				archivedDraftFolder = archShort
+			}
+		}
+	}
+
+	destName := target.ShortID
+	if existingInDrafts != nil {
+		destName = uniqueDraftSlug(snap.Drafts, target.ShortID+"-rework")
+	}
+
+	var restoredFolder drive.Item
+	if archivedDraftFolder != nil {
+		restoredFolder, err = cli.MoveFile(taskCtx, archivedDraftFolder.ID, archivedEditorID, draftsEditorFolder.ID, destName)
+		if err != nil {
+			s.failTask(taskID, err)
+			return Snapshot{}, err
+		}
+		// Archive the promoted ToBeUploaded bundle under _archive/to_be_uploaded/ safely without deleting files.
+		archiveTBU, err := cli.EnsureFolder(taskCtx, snap.Layout.ArchiveID, "to_be_uploaded")
+		if err != nil {
+			s.failTask(taskID, err)
+			return Snapshot{}, err
+		}
+		archiveName := target.ShortID
+		if clash, _ := findSubfolder(archiveTBU.ID, archiveName); clash != nil {
+			archiveName = fmt.Sprintf("%s-%s", target.ShortID, s.now().UTC().Format("20060102-150405"))
+		}
+		if _, err := cli.MoveFile(taskCtx, target.DriveFolderID, snap.Layout.ToBeUploadedID, archiveTBU.ID, archiveName); err != nil {
+			s.failTask(taskID, err)
+			return Snapshot{}, err
+		}
+	} else {
+		restoredFolder, err = cli.MoveFile(taskCtx, target.DriveFolderID, snap.Layout.ToBeUploadedID, draftsEditorFolder.ID, destName)
+		if err != nil {
+			s.failTask(taskID, err)
+			return Snapshot{}, err
+		}
+		if s.cacheMgr != nil {
+			for _, v := range target.Versions {
+				_ = s.cacheMgr.MoveCachedFile("to_be_uploaded", target.ShortID, v.FileName, "drafts", destName, v.FileName, v.DriveFileID, v.ModifiedTime, v.SizeBytes)
+			}
+		}
+	}
+
+	restored, err := s.reconcileDraftFolder(taskCtx, cli, editor, restoredFolder)
+	if err != nil {
+		s.failTask(taskID, err)
+		return Snapshot{}, err
+	}
+	if restored.DisplayName == "" && target.DisplayName != "" {
+		restored.DisplayName = target.DisplayName
+	}
+	if len(restored.FeedbackRounds) == 0 && len(target.FeedbackRounds) > 0 {
+		restored.FeedbackRounds = target.FeedbackRounds
+	}
+
+	nowStr := s.now().UTC().Format(time.RFC3339)
+	restored.AIStatus = AINone
+	restored.AIError = ""
+	restored.UpdatedAt = nowStr
+
+	trimmedReason := strings.TrimSpace(reason)
+	if trimmedReason != "" {
+		restored.FeedbackRounds = append(restored.FeedbackRounds, FeedbackRound{
+			Version:   restored.LatestVersion,
+			CreatedAt: nowStr,
+			Summary:   trimmedReason,
+			Notes:     []FeedbackNote{},
+		})
+		restored.Stage = StageDraftChangesRequested
+		fbMD := renderFeedbackMarkdown(restored)
+		if _, err := cli.UpsertTextFile(taskCtx, restored.DriveFolderID, "feedback.md", "text/markdown", []byte(fbMD)); err != nil {
+			s.failTask(taskID, err)
+			return Snapshot{}, err
+		}
+	} else {
+		restored.Stage = StageDraftNeedsReview
+	}
+
+	if err := s.writeStateToDrive(taskCtx, cli, restored.DriveFolderID, restored); err != nil {
+		s.failTask(taskID, err)
+		return Snapshot{}, err
+	}
+
+	s.completeTask(taskID, "Returned to Drafts")
+	return s.SyncAll(ctx, cli, snap.Layout.RootID, snap.Layout.RootName, editor)
+}
+
 // UploadFileToFolder streams a local file into any Google Drive folder with live task progress.
 func (s *Service) UploadFileToFolder(
 	ctx context.Context,

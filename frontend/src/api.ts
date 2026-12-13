@@ -85,6 +85,8 @@ export const api = {
   ): Promise<FeedbackResult> => getApp().RequestChanges(shortId, version, summary, notes),
   approveDraft: (shortId: string, winningVersion: number): Promise<PipelineSnapshot> =>
     getApp().ApproveDraft(shortId, winningVersion),
+  returnToDrafts: (shortId: string, reason: string): Promise<PipelineSnapshot> =>
+    getApp().ReturnToDrafts(shortId, reason),
   renameShort: (
     stage: string,
     shortId: string,
@@ -141,6 +143,8 @@ export const api = {
     getApp().SaveBrandProfile(profile, rawOverride),
   saveStylePresets: (presets: StylePreset[]): Promise<BrandBrainState> =>
     getApp().SaveStylePresets(presets),
+  runChannelAudit: (channelHint: string, effortOverride: string): Promise<BrandBrainState> =>
+    getApp().RunChannelAudit(channelHint, effortOverride),
   openAgentsFile: (): Promise<void> => getApp().OpenAgentsFile(),
   openSkillDir: (): Promise<void> => getApp().OpenSkillDir(),
   openLogsDir: (): Promise<void> => getApp().OpenLogsDir(),

@@ -202,6 +202,12 @@ func (f *fakeAgentRunner) Run(ctx context.Context, req ai.RunRequest) (ai.RunRes
 	}, nil
 }
 
+func (f *fakeAgentRunner) RunJSON(ctx context.Context, req ai.RunRequest) (ai.RawRunResult, error) {
+	return ai.RawRunResult{
+		JSON: []byte(`{"nicheAndAudience":"Dev Shorts","winningExamples":["Why Go is fast"],"avoidAndCta":"No clickbait. Short keyword line + #Shorts.","analyticsNotes":"60-char titles perform best.","titleTargetChars":60,"includeShortsTag":true}`),
+	}, nil
+}
+
 func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	baseDir := t.TempDir()
 	agentSkillDir := filepath.Join(t.TempDir(), "short-flow")
@@ -319,6 +325,24 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	snap, err = app.MarkAsUploaded("hook-demo", "https://youtube.com/shorts/xyz")
 	if err != nil || len(snap.Uploaded) != 1 || snap.Uploaded[0].YouTubeURL != "https://youtube.com/shorts/xyz" {
 		t.Fatalf("MarkAsUploaded failed: %v (%+v)", err, snap.Uploaded)
+	}
+
+	// Verify RunChannelAudit & ReturnToDrafts cleanly.
+	auditedBB, err := app.RunChannelAudit("@DevShorts", "low")
+	if err != nil || auditedBB.Profile.NicheAndAudience != "Dev Shorts" || len(auditedBB.Profile.WinningExamples) != 1 {
+		t.Fatalf("RunChannelAudit failed: %v (%+v)", err, auditedBB)
+	}
+	shortDir2, _ := fd.EnsureFolder(context.Background(), snap.Layout.EditorIDs["editor-1"], "return-demo")
+	fd.addFile(shortDir2.ID, "v1.mp4", []byte("RETURN_BYTES"))
+	if _, err := app.SyncDrive(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.ApproveDraft("return-demo", 1); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = app.ReturnToDrafts("return-demo", "Fix audio sync")
+	if err != nil || len(snap.ToBeUploaded) != 0 || len(snap.Drafts) != 1 || snap.Drafts[0].Stage != pipeline.StageDraftChangesRequested {
+		t.Fatalf("ReturnToDrafts failed: %v (%+v)", err, snap)
 	}
 
 	// Verify arbitrary Drive folder browsing, folder creation, and upload APIs.

@@ -77,7 +77,11 @@ export function RenameVideoFile(arg1:string,arg2:string,arg3:number,arg4:string)
 
 export function RequestChanges(arg1:string,arg2:number,arg3:string,arg4:Array<pipeline.FeedbackNote>):Promise<pipeline.FeedbackResult>;
 
+export function ReturnToDrafts(arg1:string,arg2:string):Promise<pipeline.Snapshot>;
+
 export function RunAgentPackaging(arg1:string,arg2:string,arg3:pipeline.AIBrief,arg4:string,arg5:boolean):Promise<pipeline.Snapshot>;
+
+export function RunChannelAudit(arg1:string,arg2:string):Promise<main.BrandBrainState>;
 
 export function SaveBrandProfile(arg1:store.BrandProfile,arg2:string):Promise<main.BrandBrainState>;
 

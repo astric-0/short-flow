@@ -567,14 +567,15 @@ export namespace store {
 	}
 	export class BrandProfile {
 	    nicheAndAudience: string;
-	    voiceAndTone: string;
+	    voiceAndTone?: string;
 	    titleTargetChars: number;
-	    hookStyles: string[];
+	    hookStyles?: string[];
 	    includeShortsTag: boolean;
-	    descriptionTemplate: string;
-	    bannedPhrases: string[];
+	    descriptionTemplate?: string;
+	    bannedPhrases?: string[];
 	    winningExamples: string[];
-	    avoidExamples: string[];
+	    avoidExamples?: string[];
+	    avoidAndCta: string;
 	    analyticsNotes: string;
 	
 	    static createFrom(source: any = {}) {
@@ -592,6 +593,7 @@ export namespace store {
 	        this.bannedPhrases = source["bannedPhrases"];
 	        this.winningExamples = source["winningExamples"];
 	        this.avoidExamples = source["avoidExamples"];
+	        this.avoidAndCta = source["avoidAndCta"];
 	        this.analyticsNotes = source["analyticsNotes"];
 	    }
 	}
@@ -685,6 +687,7 @@ export namespace store {
 	}
 	export class SkillStatus {
 	    coreSkillPath: string;
+	    auditSkillPath: string;
 	    agentSkillPath: string;
 	    agentSkillInstalled: boolean;
 	    channelProfilePath: string;
@@ -698,6 +701,7 @@ export namespace store {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.coreSkillPath = source["coreSkillPath"];
+	        this.auditSkillPath = source["auditSkillPath"];
 	        this.agentSkillPath = source["agentSkillPath"];
 	        this.agentSkillInstalled = source["agentSkillInstalled"];
 	        this.channelProfilePath = source["channelProfilePath"];

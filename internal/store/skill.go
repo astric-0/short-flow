@@ -28,17 +28,19 @@ type LearningEntry struct {
 	Action               string   `json:"action"` // "ready" | "edited" | "regenerate" | "uploaded"
 }
 
-// BrandProfile is the structured client Brand Brain compiled into channel-profile.md.
+// BrandProfile holds the 4 compact auto-filled (and user-editable) Channel DNA fields
+// compiled into channel-profile.md. Legacy sub-fields are preserved gracefully if present.
 type BrandProfile struct {
 	NicheAndAudience    string   `json:"nicheAndAudience"`
-	VoiceAndTone        string   `json:"voiceAndTone"`
+	VoiceAndTone        string   `json:"voiceAndTone,omitempty"`
 	TitleTargetChars    int      `json:"titleTargetChars"`
-	HookStyles          []string `json:"hookStyles"`
+	HookStyles          []string `json:"hookStyles,omitempty"`
 	IncludeShortsTag    bool     `json:"includeShortsTag"`
-	DescriptionTemplate string   `json:"descriptionTemplate"`
-	BannedPhrases       []string `json:"bannedPhrases"`
+	DescriptionTemplate string   `json:"descriptionTemplate,omitempty"`
+	BannedPhrases       []string `json:"bannedPhrases,omitempty"`
 	WinningExamples     []string `json:"winningExamples"`
-	AvoidExamples       []string `json:"avoidExamples"`
+	AvoidExamples       []string `json:"avoidExamples,omitempty"`
+	AvoidAndCTA         string   `json:"avoidAndCta"`
 	AnalyticsNotes      string   `json:"analyticsNotes"`
 }
 
@@ -54,6 +56,7 @@ type StylePreset struct {
 // SkillStatus reports the state of ShortFlow's two-layer Skill files.
 type SkillStatus struct {
 	CoreSkillPath       string `json:"coreSkillPath"`
+	AuditSkillPath      string `json:"auditSkillPath"`
 	AgentSkillPath      string `json:"agentSkillPath"`
 	AgentSkillInstalled bool   `json:"agentSkillInstalled"`
 	ChannelProfilePath  string `json:"channelProfilePath"`
@@ -76,7 +79,7 @@ func NewSkillStore(baseDir, agentSkillDir string) *SkillStore {
 	}
 }
 
-// EnsureFiles updates the bundled core SKILL.md while seeding client-owned files ONLY when missing.
+// EnsureFiles updates the bundled core SKILL.md + channel-audit SKILL.md while seeding client-owned files ONLY when missing.
 func (s *SkillStore) EnsureFiles() (SkillStatus, error) {
 	if err := os.MkdirAll(s.baseDir, 0o755); err != nil {
 		return SkillStatus{}, fmt.Errorf("create skill dir: %w", err)
@@ -84,6 +87,10 @@ func (s *SkillStore) EnsureFiles() (SkillStatus, error) {
 	corePath := filepath.Join(s.baseDir, "SKILL.md")
 	if err := WriteAtomic(corePath, []byte(skills.CoreSkill)); err != nil {
 		return SkillStatus{}, fmt.Errorf("sync core SKILL.md: %w", err)
+	}
+	auditPath := filepath.Join(s.baseDir, "channel-audit", "SKILL.md")
+	if err := WriteAtomic(auditPath, []byte(skills.ChannelAuditSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("sync channel-audit SKILL.md: %w", err)
 	}
 
 	profilePath := filepath.Join(s.baseDir, "channel-profile.md")
@@ -114,7 +121,7 @@ func (s *SkillStore) EnsureFiles() (SkillStatus, error) {
 	return s.Status(), nil
 }
 
-// InstallCoreToAgentDir writes/refreshes only SKILL.md inside the client's agent skills folder.
+// InstallCoreToAgentDir writes/refreshes only the core SKILL.md files inside the client's agent skills folder.
 func (s *SkillStore) InstallCoreToAgentDir() (SkillStatus, error) {
 	if s.agentSkillDir == "" {
 		return SkillStatus{}, errors.New("agent skill directory is not configured")
@@ -125,6 +132,10 @@ func (s *SkillStore) InstallCoreToAgentDir() (SkillStatus, error) {
 	target := filepath.Join(s.agentSkillDir, "SKILL.md")
 	if err := WriteAtomic(target, []byte(skills.CoreSkill)); err != nil {
 		return SkillStatus{}, fmt.Errorf("install SKILL.md to %s: %w", target, err)
+	}
+	auditTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "short-flow-channel-audit", "SKILL.md")
+	if err := WriteAtomic(auditTarget, []byte(skills.ChannelAuditSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("install channel-audit SKILL.md to %s: %w", auditTarget, err)
 	}
 	return s.Status(), nil
 }
@@ -149,16 +160,12 @@ func (s *SkillStore) SaveChannelProfile(content string) error {
 	return WriteAtomic(filepath.Join(s.baseDir, "channel-profile.md"), []byte(content))
 }
 
-// DefaultBrandProfile returns starter structured fields matching channel-profile.md.
+// DefaultBrandProfile returns starter 4-field Shorts profile settings.
 func DefaultBrandProfile() BrandProfile {
 	return BrandProfile{
-		VoiceAndTone:     "Crisp, direct, conversational (avoid cheesy clickbait unless backed by the clip).",
-		TitleTargetChars: 65,
-		HookStyles:       []string{"Curiosity Gap", "Direct Value", "Contrarian Hook"},
+		TitleTargetChars: 60,
 		IncludeShortsTag: true,
-		BannedPhrases:    []string{},
 		WinningExamples:  []string{},
-		AvoidExamples:    []string{},
 	}
 }
 
@@ -252,53 +259,38 @@ func (s *SkillStore) SaveBrandProfile(profile BrandProfile, rawOverride string) 
 	return norm, md, nil
 }
 
-// CompileBrandMarkdown renders a structured BrandProfile into crisp channel-profile.md guidance.
+// CompileBrandMarkdown renders the 4 compact Channel DNA fields into clean channel-profile.md guidance.
 func CompileBrandMarkdown(p BrandProfile) string {
 	p = normalizeBrandProfile(p)
 	var b strings.Builder
 	b.WriteString("# Channel Profile (Client-Owned)\n\n")
 	b.WriteString("> ShortFlow preserves this file across all app & Skill updates.\n\n")
-	b.WriteString("## Channel Identity\n")
+	b.WriteString("## 1. Niche, Viewer & Voice\n")
 	if strings.TrimSpace(p.NicheAndAudience) != "" {
-		b.WriteString("- **Niche & Target Audience:** " + strings.TrimSpace(p.NicheAndAudience) + "\n")
+		b.WriteString(strings.TrimSpace(p.NicheAndAudience) + "\n")
 	}
-	if strings.TrimSpace(p.VoiceAndTone) != "" {
-		b.WriteString("- **Voice & Tone:** " + strings.TrimSpace(p.VoiceAndTone) + "\n")
+	if strings.TrimSpace(p.VoiceAndTone) != "" && !strings.Contains(p.NicheAndAudience, p.VoiceAndTone) {
+		b.WriteString("- Tone: " + strings.TrimSpace(p.VoiceAndTone) + "\n")
 	}
-	b.WriteString("\n## Packaging Preferences\n")
-	b.WriteString(fmt.Sprintf("- **Title length target:** Under %d characters (hard YouTube limit: 100).\n", p.TitleTargetChars))
+	b.WriteString("\n## 2. Shorts Formatting Target\n")
+	b.WriteString(fmt.Sprintf("- **Title sweet spot:** Front-loaded hook within %d characters for mobile feed visibility (hard limit: 100).\n", p.TitleTargetChars))
 	if p.IncludeShortsTag {
-		b.WriteString("- **Include `#Shorts` in description:** Yes\n")
+		b.WriteString("- **Description `#Shorts` / hashtags:** Yes (keep descriptions concise plain text; external URLs aren't clickable).\n")
 	} else {
-		b.WriteString("- **Include `#Shorts` in description:** No\n")
-	}
-	if len(p.HookStyles) > 0 {
-		b.WriteString("- **Preferred Hook Slots Across 3 Options:** " + strings.Join(p.HookStyles, ", ") + "\n")
-	}
-	if strings.TrimSpace(p.DescriptionTemplate) != "" {
-		b.WriteString("\n### Description Boilerplate / CTA\n")
-		b.WriteString(strings.TrimSpace(p.DescriptionTemplate) + "\n")
-	}
-	if len(p.BannedPhrases) > 0 {
-		b.WriteString("\n### Words, Clichés & Formatting to Avoid\n")
-		for _, bad := range p.BannedPhrases {
-			b.WriteString("- " + bad + "\n")
-		}
+		b.WriteString("- **Description `#Shorts` tag:** No (keep descriptions 1-2 keyword lines without `#Shorts`).\n")
 	}
 	if len(p.WinningExamples) > 0 {
-		b.WriteString("\n### Winning Reference Titles / Examples (Emulate This Feel)\n")
+		b.WriteString("\n## 3. Winning Title Examples (Emulate This Style)\n")
 		for _, ex := range p.WinningExamples {
 			b.WriteString("- " + ex + "\n")
 		}
 	}
-	if len(p.AvoidExamples) > 0 {
-		b.WriteString("\n### Titles / Framing to Avoid\n")
-		for _, av := range p.AvoidExamples {
-			b.WriteString("- " + av + "\n")
-		}
+	if strings.TrimSpace(p.AvoidAndCTA) != "" {
+		b.WriteString("\n## 4. Words to Avoid & Description CTA\n")
+		b.WriteString(strings.TrimSpace(p.AvoidAndCTA) + "\n")
 	}
 	if strings.TrimSpace(p.AnalyticsNotes) != "" {
-		b.WriteString("\n## YouTube Analytics & Audience Notes\n")
+		b.WriteString("\n## 5. YouTube Analytics Takeaways\n")
 		b.WriteString(strings.TrimSpace(p.AnalyticsNotes) + "\n")
 	}
 	return b.String()
@@ -353,13 +345,30 @@ func (s *SkillStore) FindStylePreset(id string) (StylePreset, bool) {
 
 func normalizeBrandProfile(p BrandProfile) BrandProfile {
 	if p.TitleTargetChars < 30 {
-		p.TitleTargetChars = 65
+		p.TitleTargetChars = 60
 	} else if p.TitleTargetChars > 100 {
 		p.TitleTargetChars = 100
 	}
+	if strings.TrimSpace(p.VoiceAndTone) != "" && strings.TrimSpace(p.NicheAndAudience) == "" {
+		p.NicheAndAudience = strings.TrimSpace(p.VoiceAndTone)
+		p.VoiceAndTone = ""
+	}
+	if strings.TrimSpace(p.AvoidAndCTA) == "" {
+		var parts []string
+		if len(p.BannedPhrases) > 0 {
+			parts = append(parts, "Avoid: "+strings.Join(p.BannedPhrases, ", "))
+		}
+		if strings.TrimSpace(p.DescriptionTemplate) != "" {
+			parts = append(parts, "CTA: "+strings.TrimSpace(p.DescriptionTemplate))
+		}
+		if len(p.AvoidExamples) > 0 {
+			parts = append(parts, "Skip examples: "+strings.Join(p.AvoidExamples, " | "))
+		}
+		p.AvoidAndCTA = strings.Join(parts, "\n")
+	}
+	p.WinningExamples = cleanStringSlice(p.WinningExamples)
 	p.HookStyles = cleanStringSlice(p.HookStyles)
 	p.BannedPhrases = cleanStringSlice(p.BannedPhrases)
-	p.WinningExamples = cleanStringSlice(p.WinningExamples)
 	p.AvoidExamples = cleanStringSlice(p.AvoidExamples)
 	return p
 }
@@ -485,6 +494,7 @@ func (s *SkillStore) Status() SkillStatus {
 	learningsPath := filepath.Join(s.baseDir, "learnings.jsonl")
 	return SkillStatus{
 		CoreSkillPath:       filepath.Join(s.baseDir, "SKILL.md"),
+		AuditSkillPath:      filepath.Join(s.baseDir, "channel-audit", "SKILL.md"),
 		AgentSkillPath:      agentSkillPath,
 		AgentSkillInstalled: agentInstalled,
 		ChannelProfilePath:  filepath.Join(s.baseDir, "channel-profile.md"),

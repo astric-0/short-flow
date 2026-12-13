@@ -615,6 +615,21 @@ func (a *App) ApproveDraft(shortID string, winningVersion int) (pipeline.Snapsho
 	return snap, nil
 }
 
+// ReturnToDrafts moves a promoted Short from ToBeUploaded back into Drafts cleanly without deleting Drive files.
+func (a *App) ReturnToDrafts(shortID, reason string) (pipeline.Snapshot, error) {
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return pipeline.Snapshot{}, err
+	}
+	snap, err := a.pipeline.ReturnToDrafts(a.baseCtx(), cli, shortID, reason)
+	if err != nil {
+		a.logs.Error("ReturnToDrafts(%s) failed: %v", shortID, err)
+		return pipeline.Snapshot{}, err
+	}
+	a.emit("shortflow:pipeline", snap)
+	return snap, nil
+}
+
 // RenameShort updates a Short's friendly displayName and/or renames its Drive folder slug & local cache.
 func (a *App) RenameShort(stage, shortID, displayName, newSlug string) (pipeline.Snapshot, error) {
 	cli, err := a.driveClient(a.baseCtx())
@@ -910,6 +925,45 @@ func (a *App) SaveStylePresets(presets []store.StylePreset) (BrandBrainState, er
 		return BrandBrainState{}, err
 	}
 	a.emit("shortflow:brandbrain", bb)
+	return bb, nil
+}
+
+// RunChannelAudit runs the embedded channel-audit skill via agy to auto-fill the 4 compact Channel DNA fields.
+func (a *App) RunChannelAudit(channelHint, effortOverride string) (BrandBrainState, error) {
+	var cli drive.Client
+	if c, err := a.driveClient(a.baseCtx()); err == nil {
+		cli = c
+	}
+	cfg := a.settings.Get()
+	ag, ok := a.agents.Find(cfg.ActiveAgentID)
+	if !ok {
+		return BrandBrainState{}, fmt.Errorf("active agent %q not found in agents.json", cfg.ActiveAgentID)
+	}
+	model := cfg.AgentModels[ag.ID]
+	effort := effortOverride
+	if effort == "" {
+		effort = cfg.AgentEffort
+	}
+	_, _, err := a.pipeline.RunChannelAudit(a.baseCtx(), cli, ag, model, effort, channelHint, cfg.ExtraContextDirs, func(ev ai.ProgressEvent) {
+		a.emit("shortflow:agent-activity", AgentActivityEvent{
+			ShortID:        "__channel_audit__",
+			StepType:       ev.StepType,
+			ToolName:       ev.ToolName,
+			Detail:         ev.Detail,
+			ConversationID: ev.ConversationID,
+			Timestamp:      time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+	if err != nil {
+		a.logs.Error("RunChannelAudit failed: %v", err)
+		return BrandBrainState{}, err
+	}
+	bb, err := a.ReadBrandBrain()
+	if err != nil {
+		return BrandBrainState{}, err
+	}
+	a.emit("shortflow:brandbrain", bb)
+	a.emit("shortflow:skill", a.skill.Status())
 	return bb, nil
 }
 

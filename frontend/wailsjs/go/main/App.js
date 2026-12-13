@@ -142,8 +142,16 @@ export function RequestChanges(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RequestChanges'](arg1, arg2, arg3, arg4);
 }
 
+export function ReturnToDrafts(arg1, arg2) {
+  return window['go']['main']['App']['ReturnToDrafts'](arg1, arg2);
+}
+
 export function RunAgentPackaging(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['RunAgentPackaging'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function RunChannelAudit(arg1, arg2) {
+  return window['go']['main']['App']['RunChannelAudit'](arg1, arg2);
 }
 
 export function SaveBrandProfile(arg1, arg2) {

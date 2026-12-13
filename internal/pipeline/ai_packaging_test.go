@@ -15,11 +15,19 @@ import (
 )
 
 type stubAgentRunner struct {
-	fn func(ctx context.Context, req ai.RunRequest) (ai.RunResult, error)
+	fn     func(ctx context.Context, req ai.RunRequest) (ai.RunResult, error)
+	jsonFn func(ctx context.Context, req ai.RunRequest) (ai.RawRunResult, error)
 }
 
 func (s *stubAgentRunner) Run(ctx context.Context, req ai.RunRequest) (ai.RunResult, error) {
 	return s.fn(ctx, req)
+}
+
+func (s *stubAgentRunner) RunJSON(ctx context.Context, req ai.RunRequest) (ai.RawRunResult, error) {
+	if s.jsonFn != nil {
+		return s.jsonFn(ctx, req)
+	}
+	return ai.RawRunResult{}, nil
 }
 
 func TestShow4AIPackagingLearningsAndMarkUploaded(t *testing.T) {
@@ -204,5 +212,28 @@ func TestShow4AIPackagingLearningsAndMarkUploaded(t *testing.T) {
 	snap, found, err := svc.ImportExternalBundleMeta(ctx, md, "manual-pack")
 	if err != nil || !found || snap.ToBeUploaded[0].AIStatus != AIDone {
 		t.Fatalf("ImportExternalBundleMeta failed: found=%v err=%v (%+v)", found, err, snap.ToBeUploaded)
+	}
+
+	// 6. Send manual-pack back from ToBeUploaded to Drafts with a revision note.
+	snap, err = svc.ReturnToDrafts(ctx, md, "manual-pack", "Need tighter caption sync")
+	if err != nil || len(snap.ToBeUploaded) != 0 || len(snap.Drafts) != 1 {
+		t.Fatalf("ReturnToDrafts failed: %v (tbu=%d drafts=%d)", err, len(snap.ToBeUploaded), len(snap.Drafts))
+	}
+	if snap.Drafts[0].Stage != StageDraftChangesRequested || len(snap.Drafts[0].FeedbackRounds) != 1 {
+		t.Fatalf("expected restored draft in Changes Requested with reason feedback, got %+v", snap.Drafts[0])
+	}
+
+	// 7. Auto-fill 4 compact BrandProfile fields via Channel Audit skill.
+	runner.jsonFn = func(ctx context.Context, req ai.RunRequest) (ai.RawRunResult, error) {
+		if req.OnProgress != nil {
+			req.OnProgress(ai.ProgressEvent{StepType: "tool_call", Detail: "Reading YT Analytics"})
+		}
+		return ai.RawRunResult{
+			JSON: []byte(`{"nicheAndAudience":"Creators building micro-tools","winningExamples":["Why 1 binary beats 10 services"],"avoidAndCta":"No hype caps. Keep Shorts link-free.","analyticsNotes":"Under 55-char titles hold 82% Viewed.","titleTargetChars":60,"includeShortsTag":true}`),
+		}, nil
+	}
+	auditProf, auditMD, err := svc.RunChannelAudit(ctx, md, ag, "", "low", "@CreatorHandle", nil, nil)
+	if err != nil || auditProf.NicheAndAudience == "" || len(auditProf.WinningExamples) != 1 || !strings.Contains(auditMD, "82% Viewed") {
+		t.Fatalf("RunChannelAudit failed: err=%v prof=%+v md=%s", err, auditProf, auditMD)
 	}
 }

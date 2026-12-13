@@ -78,9 +78,17 @@ type RunRequest struct {
 	OnProgress     func(ProgressEvent)
 }
 
-// Runner executes packaging for one Short bundle and returns normalized MetaData + session info.
+// RawRunResult returns raw validated JSON bytes plus telemetry from an arbitrary skill prompt.
+type RawRunResult struct {
+	JSON            []byte
+	ConversationID  string
+	DurationSeconds float64
+}
+
+// Runner executes packaging or audit prompts on a local CLI agent.
 type Runner interface {
 	Run(ctx context.Context, req RunRequest) (RunResult, error)
+	RunJSON(ctx context.Context, req RunRequest) (RawRunResult, error)
 }
 
 // CLIRunner executes any configured local CLI agent (agy, claude, gemini, or custom script).
@@ -102,17 +110,66 @@ func NewCLIRunner(lookPath func(string) (string, error), logger *logs.Logger) *C
 	}
 }
 
+// RunJSON spawns the configured local agent process, streams progress when available, and returns extracted JSON from OutputPath or stdout.
+func (r *CLIRunner) RunJSON(ctx context.Context, req RunRequest) (RawRunResult, error) {
+	rawJSON, _, convID, durSec, err := r.executeAgentToJSON(ctx, req, true)
+	if err != nil {
+		return RawRunResult{}, err
+	}
+	return RawRunResult{
+		JSON:            rawJSON,
+		ConversationID:  convID,
+		DurationSeconds: durSec,
+	}, nil
+}
+
 // Run spawns the configured local agent process, streams progress when available, and extracts MetaData.
 func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (RunResult, error) {
+	diskJSON, hasDisk, convID, durSec, err := r.executeAgentToJSON(ctx, req, false)
+	if err != nil {
+		return RunResult{}, err
+	}
+	if hasDisk {
+		if meta, pErr := ParseAndNormalizeMeta(diskJSON, req.Agent.ID, req.ShortID, req.RegenHistory, r.now()); pErr == nil {
+			rawNorm, _ := json.MarshalIndent(meta, "", "  ")
+			_ = store.WriteAtomic(req.OutputPath, append(rawNorm, '\n'))
+			return RunResult{
+				Meta:            meta,
+				ConversationID:  convID,
+				DurationSeconds: durSec,
+			}, nil
+		}
+	}
+
+	jsonBytes, err := ExtractJSONObject(string(diskJSON))
+	if err != nil {
+		return RunResult{}, fmt.Errorf("agent %s finished without writing valid meta.json or JSON response: %w", req.Agent.ID, err)
+	}
+	meta, err := ParseAndNormalizeMeta(jsonBytes, req.Agent.ID, req.ShortID, req.RegenHistory, r.now())
+	if err != nil {
+		return RunResult{}, err
+	}
+	rawNorm, _ := json.MarshalIndent(meta, "", "  ")
+	if err := store.WriteAtomic(req.OutputPath, append(rawNorm, '\n')); err != nil {
+		return RunResult{}, err
+	}
+	return RunResult{
+		Meta:            meta,
+		ConversationID:  convID,
+		DurationSeconds: durSec,
+	}, nil
+}
+
+func (r *CLIRunner) executeAgentToJSON(ctx context.Context, req RunRequest, validateDiskJSON bool) ([]byte, bool, string, float64, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if strings.TrimSpace(req.OutputPath) == "" {
-		return RunResult{}, errors.New("outputPath is required")
+		return nil, false, "", 0, errors.New("outputPath is required")
 	}
 	bin, err := r.resolveExecutable(req.Agent)
 	if err != nil {
-		return RunResult{}, err
+		return nil, false, "", 0, err
 	}
 
 	args := buildCLIArgs(req)
@@ -146,11 +203,11 @@ func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (RunResult, error) 
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return RunResult{}, fmt.Errorf("stdout pipe for %s: %w", req.Agent.ID, err)
+		return nil, false, "", 0, fmt.Errorf("stdout pipe for %s: %w", req.Agent.ID, err)
 	}
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
-		return RunResult{}, fmt.Errorf("stderr pipe for %s: %w", req.Agent.ID, err)
+		return nil, false, "", 0, fmt.Errorf("stderr pipe for %s: %w", req.Agent.ID, err)
 	}
 
 	job, _ := newKillOnCloseJob()
@@ -158,7 +215,7 @@ func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (RunResult, error) 
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		return RunResult{}, fmt.Errorf("start agent %s: %w", req.Agent.ID, err)
+		return nil, false, "", 0, fmt.Errorf("start agent %s: %w", req.Agent.ID, err)
 	}
 	if job != nil && cmd.Process != nil {
 		_ = job.assignPID(cmd.Process.Pid)
@@ -187,10 +244,10 @@ func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (RunResult, error) 
 
 	if ctx.Err() != nil {
 		job.close()
-		return RunResult{}, ctx.Err()
+		return nil, false, "", 0, ctx.Err()
 	}
 	if streamState.streamErr != "" {
-		return RunResult{}, fmt.Errorf("agent %s failed: %s", req.Agent.ID, truncate(streamState.streamErr, 400))
+		return nil, false, "", 0, fmt.Errorf("agent %s failed: %s", req.Agent.ID, truncate(streamState.streamErr, 400))
 	}
 	if waitErr != nil {
 		msg := strings.TrimSpace(stderr.String())
@@ -200,7 +257,7 @@ func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (RunResult, error) 
 		if msg == "" {
 			msg = waitErr.Error()
 		}
-		return RunResult{}, fmt.Errorf("agent %s failed: %s", req.Agent.ID, truncate(msg, 400))
+		return nil, false, "", 0, fmt.Errorf("agent %s failed: %s", req.Agent.ID, truncate(msg, 400))
 	}
 
 	convID := streamState.convID
@@ -209,17 +266,13 @@ func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (RunResult, error) 
 		durSec = elapsed.Seconds()
 	}
 
-	// Prefer meta.json written directly by the agent; fall back to extracting JSON from stdout/result.
+	// Prefer outputPath written directly by the agent; fall back to stdout/result JSON.
 	if rawDisk, readErr := os.ReadFile(req.OutputPath); readErr == nil && len(bytes.TrimSpace(rawDisk)) > 0 {
-		meta, pErr := ParseAndNormalizeMeta(rawDisk, req.Agent.ID, req.ShortID, req.RegenHistory, r.now())
-		if pErr == nil {
-			rawNorm, _ := json.MarshalIndent(meta, "", "  ")
-			_ = store.WriteAtomic(req.OutputPath, append(rawNorm, '\n'))
-			return RunResult{
-				Meta:            meta,
-				ConversationID:  convID,
-				DurationSeconds: durSec,
-			}, nil
+		if !validateDiskJSON {
+			return rawDisk, true, convID, durSec, nil
+		}
+		if diskObj, jErr := ExtractJSONObject(string(rawDisk)); jErr == nil {
+			return diskObj, true, convID, durSec, nil
 		}
 	}
 
@@ -242,23 +295,14 @@ func (r *CLIRunner) Run(ctx context.Context, req RunRequest) (RunResult, error) 
 		}
 	}
 
-	jsonBytes, jErr := ExtractJSONObject(payloadText)
-	if jErr != nil {
-		return RunResult{}, fmt.Errorf("agent %s finished without writing valid meta.json or JSON response: %w", req.Agent.ID, jErr)
+	if validateDiskJSON {
+		jsonBytes, jErr := ExtractJSONObject(payloadText)
+		if jErr != nil {
+			return nil, false, convID, durSec, fmt.Errorf("agent %s finished without valid JSON output: %w", req.Agent.ID, jErr)
+		}
+		return jsonBytes, false, convID, durSec, nil
 	}
-	meta, err := ParseAndNormalizeMeta(jsonBytes, req.Agent.ID, req.ShortID, req.RegenHistory, r.now())
-	if err != nil {
-		return RunResult{}, err
-	}
-	rawNorm, _ := json.MarshalIndent(meta, "", "  ")
-	if err := store.WriteAtomic(req.OutputPath, append(rawNorm, '\n')); err != nil {
-		return RunResult{}, err
-	}
-	return RunResult{
-		Meta:            meta,
-		ConversationID:  convID,
-		DurationSeconds: durSec,
-	}, nil
+	return []byte(payloadText), false, convID, durSec, nil
 }
 
 func (r *CLIRunner) now() time.Time {

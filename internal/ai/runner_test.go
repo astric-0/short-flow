@@ -34,6 +34,9 @@ func TestHelperAgentProcess(t *testing.T) {
 		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"conv-stream-42","step_index":1,"state":"ACTIVE","step_type":"tool_call","tool_name":"view_file","path":"demo.mp4"}}`)
 		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"conv-stream-42","step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"..."}}`)
 		fmt.Println(`{"event":"result","result":{"conversation_id":"conv-stream-42","status":"SUCCESS","response":"{\"titles\":[\"Stream Title 1\",\"Stream Title 2\"],\"description\":\"Stream desc\",\"tags\":[\"shorts\"],\"pinnedComment\":\"Hi\",\"analyticsRationale\":\"Stream rationale\"}","duration_seconds":1.25}}`)
+	case "audit_stream":
+		fmt.Println(`{"event":"init","conversation_id":"audit-conv-1","init":{"cwd":"."}}`)
+		fmt.Println(`{"event":"result","result":{"conversation_id":"audit-conv-1","status":"SUCCESS","response":"{\"nicheAndAudience\":\"Tech devs\",\"winningExamples\":[\"Why Go wins\"],\"avoidAndCta\":\"No clickbait\",\"analyticsNotes\":\"Top Shorts stay under 55 chars\"}"}}`)
 	case "sleep":
 		time.Sleep(10 * time.Second)
 	}
@@ -138,6 +141,22 @@ func TestCLIRunnerFileOutputStdoutFallbackAndCancel(t *testing.T) {
 	}
 	if resStream.ConversationID != "conv-stream-42" || resStream.Meta.Title != "Stream Title 1" || len(steps) < 3 {
 		t.Fatalf("unexpected stream result=%+v steps=%+v", resStream, steps)
+	}
+
+	// 2c. RunJSON extracts arbitrary JSON for channel-audit prompts cleanly.
+	auditRes, err := runner.RunJSON(context.Background(), RunRequest{
+		Agent:      streamAg,
+		BundleDir:  t.TempDir(),
+		OutputPath: filepath.Join(t.TempDir(), "audit-output.json"),
+		ShortID:    "channel-audit",
+		Prompt:     "audit channel",
+		ExtraEnv: []string{
+			"SHORTFLOW_AI_HELPER=1",
+			"SHORTFLOW_HELPER_MODE=audit_stream",
+		},
+	})
+	if err != nil || auditRes.ConversationID != "audit-conv-1" || !strings.Contains(string(auditRes.JSON), "Why Go wins") {
+		t.Fatalf("RunJSON failed: %+v (%v)", auditRes, err)
 	}
 
 	// Verify buildCLIArgs injects --effort, --conversation, and valid ExtraDirs cleanly.

@@ -161,22 +161,18 @@ func TestSkillStoreUpdatesCoreButPreservesClientFiles(t *testing.T) {
 
 	// BrandProfile & StylePresets persist cleanly and compile channel-profile.md.
 	bp, compiledMD, err := ss.SaveBrandProfile(BrandProfile{
-		NicheAndAudience:    "Go developers learning desktop architecture",
-		VoiceAndTone:        "Sharp, senior engineer",
-		TitleTargetChars:    60,
-		HookStyles:          []string{"Mistake-to-Fix"},
-		IncludeShortsTag:    false,
-		DescriptionTemplate: "Full walkthrough on GitHub.",
-		BannedPhrases:       []string{"INSANE", "Mind-blown"},
-		WinningExamples:     []string{"Why Go handles 10k sockets easily"},
-		AvoidExamples:       []string{"YOU WON'T BELIEVE THIS GO TRICK!!"},
-		AnalyticsNotes:      "Titles under 55 chars convert 20% higher.",
+		NicheAndAudience: "Go developers learning desktop architecture; direct senior engineer voice",
+		TitleTargetChars: 60,
+		IncludeShortsTag: false,
+		WinningExamples:  []string{"Why Go handles 10k sockets easily"},
+		AvoidAndCTA:      "Avoid INSANE / clickbait caps. End with GitHub link note.",
+		AnalyticsNotes:   "Titles under 55 chars convert 20% higher.",
 	}, "")
-	if err != nil || bp.TitleTargetChars != 60 || !strings.Contains(compiledMD, "Winning Reference Titles") {
+	if err != nil || bp.TitleTargetChars != 60 || !strings.Contains(compiledMD, "Winning Title Examples") {
 		t.Fatalf("SaveBrandProfile failed: %v (%s)", err, compiledMD)
 	}
 	loadedBP, err := ss.ReadBrandProfile()
-	if err != nil || loadedBP.NicheAndAudience != bp.NicheAndAudience || len(loadedBP.BannedPhrases) != 2 {
+	if err != nil || loadedBP.NicheAndAudience != bp.NicheAndAudience || !strings.Contains(loadedBP.AvoidAndCTA, "INSANE") {
 		t.Fatalf("ReadBrandProfile mismatch: %v (%+v)", err, loadedBP)
 	}
 
@@ -188,6 +184,10 @@ func TestSkillStoreUpdatesCoreButPreservesClientFiles(t *testing.T) {
 	}
 	if _, err := ss.InstallCoreToAgentDir(); err != nil {
 		t.Fatalf("re-install skill failed: %v", err)
+	}
+	auditSkillInstalled := filepath.Join(filepath.Dir(agentSkillDir), "short-flow-channel-audit", "SKILL.md")
+	if _, err := os.Stat(auditSkillInstalled); err != nil {
+		t.Fatalf("expected channel-audit SKILL.md installed alongside short-flow: %v", err)
 	}
 	presetsAfter, err := ss.ReadStylePresets()
 	if err != nil || len(presetsAfter) != 1 || presetsAfter[0].ID != "clip" {

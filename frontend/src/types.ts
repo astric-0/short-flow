@@ -49,6 +49,7 @@ export interface OAuthStatus {
 
 export interface SkillStatus {
   coreSkillPath: string;
+  auditSkillPath: string;
   agentSkillPath: string;
   agentSkillInstalled: boolean;
   channelProfilePath: string;
@@ -155,14 +156,15 @@ export interface AIBrief {
 
 export interface BrandProfile {
   nicheAndAudience: string;
-  voiceAndTone: string;
+  voiceAndTone?: string;
   titleTargetChars: number;
-  hookStyles: string[];
+  hookStyles?: string[];
   includeShortsTag: boolean;
-  descriptionTemplate: string;
-  bannedPhrases: string[];
+  descriptionTemplate?: string;
+  bannedPhrases?: string[];
   winningExamples: string[];
-  avoidExamples: string[];
+  avoidExamples?: string[];
+  avoidAndCta?: string;
   analyticsNotes: string;
 }
 
