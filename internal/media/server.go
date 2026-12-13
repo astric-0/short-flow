@@ -63,6 +63,21 @@ func (s *Server) Register(key, localPath string) string {
 	return s.baseURL + "/" + cleanKey
 }
 
+// UnregisterByPath removes any registered route pointing to localPath (used when cache evicts a file).
+func (s *Server) UnregisterByPath(localPath string) {
+	if s == nil || strings.TrimSpace(localPath) == "" {
+		return
+	}
+	target := filepath.Clean(localPath)
+	s.mu.Lock()
+	for k, p := range s.files {
+		if strings.EqualFold(p, target) {
+			delete(s.files, k)
+		}
+	}
+	s.mu.Unlock()
+}
+
 // Close shuts down the loopback media listener.
 func (s *Server) Close() error {
 	if s == nil || s.srv == nil {

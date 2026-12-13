@@ -147,6 +147,9 @@ export function App() {
     const unsubUpdate = onWailsEvent<UpdateInfo>('shortflow:update', (update) => {
       setBoot((prev) => (prev ? { ...prev, update } : prev));
     });
+    const unsubCache = onWailsEvent<number>('shortflow:cache', (cacheBytes) => {
+      setBoot((prev) => (prev ? { ...prev, cacheBytes: Number(cacheBytes) || 0 } : prev));
+    });
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
@@ -156,6 +159,7 @@ export function App() {
       if (typeof unsubOBS === 'function') unsubOBS();
       if (typeof unsubAssets === 'function') unsubAssets();
       if (typeof unsubUpdate === 'function') unsubUpdate();
+      if (typeof unsubCache === 'function') unsubCache();
     };
   }, [refreshBootstrap]);
 
@@ -828,6 +832,13 @@ export function App() {
         onSaveSettings={handleSaveSettings}
         onPickCacheDir={handlePickCacheDir}
         onOpenCacheDir={() => api.openCacheDir()}
+        onClearCache={async (scope) => {
+          const res = await api.clearCache(scope);
+          setBoot((prev) =>
+            prev ? { ...prev, cacheBytes: res.remaining?.totalBytes ?? 0 } : prev
+          );
+          return res;
+        }}
         onPickExtraContextDir={handlePickExtraContextDir}
         onRemoveExtraContextDir={handleRemoveExtraContextDir}
         onReloadAgents={handleReloadAgents}

@@ -26,6 +26,10 @@ export function CheckForUpdates() {
   return window['go']['main']['App']['CheckForUpdates']();
 }
 
+export function ClearCache(arg1) {
+  return window['go']['main']['App']['ClearCache'](arg1);
+}
+
 export function CloseWindow() {
   return window['go']['main']['App']['CloseWindow']();
 }
@@ -80,6 +84,10 @@ export function GetAssetsScanState() {
 
 export function GetBootstrapState() {
   return window['go']['main']['App']['GetBootstrapState']();
+}
+
+export function GetCacheStats() {
+  return window['go']['main']['App']['GetCacheStats']();
 }
 
 export function GetOBSMigrationInfo(arg1) {

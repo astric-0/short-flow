@@ -13,11 +13,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatBytes } from './OBSModals';
 import type {
   AgentActivityEvent,
   AgentStatus,
   BrandBrainState,
   BrandProfile,
+  CacheClearResult,
   Settings,
   SkillStatus,
   TaskItem,
@@ -41,6 +43,7 @@ interface SettingsModalProps {
   onSaveSettings: (next: Settings) => Promise<void>;
   onPickCacheDir: () => Promise<void>;
   onOpenCacheDir: () => Promise<void>;
+  onClearCache?: (scope: 'uploaded_and_previews' | 'all') => Promise<CacheClearResult>;
   onPickExtraContextDir: () => Promise<void>;
   onRemoveExtraContextDir: (dir: string) => Promise<void>;
   onReloadAgents: () => Promise<void>;
@@ -88,6 +91,7 @@ export function SettingsModal({
   onSaveSettings,
   onPickCacheDir,
   onOpenCacheDir,
+  onClearCache,
   onPickExtraContextDir,
   onRemoveExtraContextDir,
   onReloadAgents,
@@ -113,6 +117,8 @@ export function SettingsModal({
   const [channelHint, setChannelHint] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [cacheMenuOpen, setCacheMenuOpen] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [msg, setMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
@@ -287,12 +293,21 @@ export function SettingsModal({
               </div>
 
               {/* Local Cache Directory */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-medium">Local Video Cache Folder</label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="font-medium">Local Cache Folder</label>
                   <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    Currently used: {(cacheBytes / (1024 * 1024)).toFixed(1)} MB
+                    Used: <strong>{formatBytes(cacheBytes)}</strong> / {draft.maxCacheGb} GB limit
                   </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full overflow-hidden bg-white/10">
+                  <div
+                    className="h-full transition-all"
+                    style={{
+                      width: `${Math.min(100, Math.round((cacheBytes / Math.max(1, draft.maxCacheGb * 1024 * 1024 * 1024)) * 100))}%`,
+                      background: 'var(--accent)',
+                    }}
+                  />
                 </div>
                 <div className="flex items-center gap-2">
                   <input
@@ -319,7 +334,89 @@ export function SettingsModal({
                   >
                     <FolderOpen size={13} />
                   </button>
+                  {onClearCache && (
+                    <button
+                      type="button"
+                      disabled={clearingCache || cacheBytes === 0}
+                      onClick={() => setCacheMenuOpen((v) => !v)}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-rose-300 hover:opacity-85 disabled:opacity-40 shrink-0"
+                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                      title="Free local cache space recoverably (moves media to Windows Recycle Bin; keeps AI metadata & active runs)"
+                    >
+                      <Trash2 size={12} /> Clear...
+                    </button>
+                  )}
                 </div>
+
+                {cacheMenuOpen && onClearCache && (
+                  <div
+                    className="rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                  >
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      Moves cached media to Recycle Bin (keeps active AI/downloads &amp; <code>meta.json</code>):
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={clearingCache}
+                        onClick={async () => {
+                          setClearingCache(true);
+                          setErrMsg('');
+                          setMsg('');
+                          try {
+                            const r = await onClearCache('uploaded_and_previews');
+                            setCacheMenuOpen(false);
+                            setMsg(
+                              r.removedCount > 0
+                                ? `Freed ${formatBytes(r.freedBytes)} (${r.removedCount} Uploaded/Preview file(s) moved to Recycle Bin).`
+                                : 'No Uploaded or Asset Preview cache files to clear.'
+                            );
+                          } catch (e: any) {
+                            setErrMsg(e?.message || String(e));
+                          } finally {
+                            setClearingCache(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded border border-amber-500/40 bg-amber-500/10 text-amber-300 hover:opacity-90 disabled:opacity-45"
+                      >
+                        Uploaded &amp; Previews
+                      </button>
+                      <button
+                        type="button"
+                        disabled={clearingCache}
+                        onClick={async () => {
+                          setClearingCache(true);
+                          setErrMsg('');
+                          setMsg('');
+                          try {
+                            const r = await onClearCache('all');
+                            setCacheMenuOpen(false);
+                            setMsg(
+                              `Freed ${formatBytes(r.freedBytes)} (${r.removedCount} cached file(s) moved to Recycle Bin${r.skippedCount > 0 ? `, ${r.skippedCount} active skipped` : ''}).`
+                            );
+                          } catch (e: any) {
+                            setErrMsg(e?.message || String(e));
+                          } finally {
+                            setClearingCache(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded border border-rose-500/40 bg-rose-500/15 text-rose-300 hover:opacity-90 disabled:opacity-45"
+                      >
+                        All Cached Media
+                      </button>
+                      <button
+                        type="button"
+                        disabled={clearingCache}
+                        onClick={() => setCacheMenuOpen(false)}
+                        className="px-2 py-1 rounded border hover:opacity-85"
+                        style={{ borderColor: 'var(--border-main)' }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Local AI Agent + Reasoning Effort */}

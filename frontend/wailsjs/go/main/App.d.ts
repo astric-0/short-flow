@@ -3,6 +3,7 @@
 import {updater} from '../models';
 import {pipeline} from '../models';
 import {drive} from '../models';
+import {cache} from '../models';
 import {main} from '../models';
 import {assets} from '../models';
 import {obs} from '../models';
@@ -21,6 +22,8 @@ export function BrowseDriveFolders(arg1:string):Promise<Array<drive.Item>>;
 export function CancelTask(arg1:string):Promise<boolean>;
 
 export function CheckForUpdates():Promise<updater.UpdateInfo>;
+
+export function ClearCache(arg1:string):Promise<cache.ClearResult>;
 
 export function CloseWindow():Promise<void>;
 
@@ -49,6 +52,8 @@ export function GetAssetsMigrationInfo(arg1:string):Promise<assets.MigrationInfo
 export function GetAssetsScanState():Promise<assets.ScanState>;
 
 export function GetBootstrapState():Promise<main.BootstrapState>;
+
+export function GetCacheStats():Promise<cache.Stats>;
 
 export function GetOBSMigrationInfo(arg1:string):Promise<obs.MigrationInfo>;
 

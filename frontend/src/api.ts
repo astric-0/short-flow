@@ -9,6 +9,8 @@ import type {
   BootstrapState,
   BrandBrainState,
   BrandProfile,
+  CacheClearResult,
+  CacheStats,
   DriveItem,
   FeedbackNote,
   FeedbackResult,
@@ -49,6 +51,9 @@ export const api = {
   setSidebarCollapsed: (collapsed: boolean): Promise<Settings> =>
     getApp().SetSidebarCollapsed(collapsed),
   pickCacheDir: (): Promise<Settings> => getApp().PickCacheDir(),
+  getCacheStats: (): Promise<CacheStats> => getApp().GetCacheStats(),
+  clearCache: (scope: 'uploaded_and_previews' | 'all'): Promise<CacheClearResult> =>
+    getApp().ClearCache(scope),
   pickExtraContextDir: (): Promise<Settings> => getApp().PickExtraContextDir(),
   importClientSecretDialog: (): Promise<OAuthStatus> => getApp().ImportClientSecretDialog(),
   importClientSecretJSON: (raw: string): Promise<OAuthStatus> =>

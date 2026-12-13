@@ -473,6 +473,9 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	if err != nil || prevData.PreviewKind != "image" || prevData.URL == "" {
 		t.Fatalf("PrepareAssetPreview failed: %+v err=%v", prevData, err)
 	}
+	if cs, csErr := app.GetCacheStats(); csErr != nil || cs.PreviewBytes == 0 || cs.TotalBytes == 0 {
+		t.Fatalf("expected GetCacheStats to count cached asset preview, got %+v err=%v", cs, csErr)
+	}
 	if _, err := app.MoveAssetsToCategory([]string{"drafts/avatar-v1.png"}, "Avatars", "", true); err != nil {
 		t.Fatalf("MoveAssetsToCategory failed: %v", err)
 	}

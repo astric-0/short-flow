@@ -521,6 +521,24 @@ export interface AssetPreviewData {
   sizeBytes: number;
 }
 
+export interface CacheStats {
+  totalBytes: number;
+  fileCount: number;
+  uploadedBytes: number;
+  previewBytes: number;
+  draftsBytes: number;
+  toBeUploadedBytes: number;
+  maxBytes: number;
+}
+
+export interface CacheClearResult {
+  scope: 'uploaded_and_previews' | 'all' | string;
+  removedCount: number;
+  freedBytes: number;
+  skippedCount: number;
+  remaining: CacheStats;
+}
+
 export interface UpdateInfo {
   currentVersion: string;
   latestVersion: string;

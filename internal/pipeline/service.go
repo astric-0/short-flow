@@ -1589,6 +1589,20 @@ func (s *Service) refreshCacheFlagsLocked() {
 	mark(s.snapshot.Uploaded, "uploaded")
 }
 
+// RefreshCacheFlags recomputes local cache presence badges across all stages and notifies the UI.
+func (s *Service) RefreshCacheFlags() Snapshot {
+	s.mu.Lock()
+	s.refreshCacheFlagsLocked()
+	_ = s.saveIndexLocked()
+	snap := cloneSnapshot(s.snapshot)
+	cb := s.onStateChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb(snap)
+	}
+	return snap
+}
+
 func (s *Service) writeStateToDrive(ctx context.Context, cli drive.Client, folderID string, st ShortState) error {
 	raw, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {

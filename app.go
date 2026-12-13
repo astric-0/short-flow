@@ -157,7 +157,12 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start local media server: %w", err)
 	}
-	cacheMgr := cache.NewManager(settingsStore.Get().CacheDir)
+	initSettings := settingsStore.Get()
+	cacheMgr := cache.NewManager(initSettings.CacheDir)
+	cacheMgr.SetMaxBytes(int64(initSettings.MaxCacheGB) * 1024 * 1024 * 1024)
+	cacheMgr.SetOnEvict(func(p string) {
+		mediaSrv.UnregisterByPath(p)
+	})
 	logger := logs.New(filepath.Join(d.baseDir, "logs"))
 
 	a := &App{
@@ -195,6 +200,24 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	a.tasks = tasks.NewTracker(func(snapshot []tasks.Task) {
 		a.emit("shortflow:tasks", snapshot)
+	})
+	cacheMgr.SetProtectedFunc(func() map[string]bool {
+		prot := make(map[string]bool)
+		for _, t := range a.tasks.List() {
+			if t.Status != tasks.StatusRunning {
+				continue
+			}
+			if t.ShortID != "" {
+				prot[t.ShortID] = true
+			}
+			if t.Stage == "assets" {
+				prot["assets_preview"] = true
+			}
+		}
+		return prot
+	})
+	cacheMgr.SetOnChange(func(totalBytes int64) {
+		a.emit("shortflow:cache", totalBytes)
 	})
 	pipeSvc, err := pipeline.NewService(d.baseDir, cacheMgr, mediaSrv, a.tasks)
 	if err != nil {
@@ -336,12 +359,22 @@ func (a *App) GetBootstrapState() BootstrapState {
 	}
 }
 
-// SaveSettings updates user preferences atomically.
+// SaveSettings updates user preferences atomically and enforces updated MaxCacheGB cleanly.
 func (a *App) SaveSettings(next store.Settings) (store.Settings, error) {
 	saved, err := a.settings.Save(next)
 	if err != nil {
 		a.logs.Error("save settings failed: %v", err)
 		return store.Settings{}, err
+	}
+	if a.cache != nil {
+		a.cache.SetMaxBytes(int64(saved.MaxCacheGB) * 1024 * 1024 * 1024)
+		if res, eErr := a.cache.EnforceLimit(); eErr == nil && res.RemovedCount > 0 {
+			a.logs.Info("enforced MaxCacheGB (%d GB): freed %d file(s)", saved.MaxCacheGB, res.RemovedCount)
+			a.pipeline.RefreshCacheFlags()
+		}
+		if total, tErr := a.cache.TotalBytes(); tErr == nil {
+			a.emit("shortflow:cache", total)
+		}
 	}
 	return saved, nil
 }
@@ -371,7 +404,31 @@ func (a *App) PickCacheDir() (store.Settings, error) {
 		return store.Settings{}, err
 	}
 	a.cache.SetBaseDir(saved.CacheDir)
+	a.pipeline.RefreshCacheFlags()
 	return saved, nil
+}
+
+// GetCacheStats returns detailed local cache storage usage across Shorts stages & asset previews.
+func (a *App) GetCacheStats() (cache.Stats, error) {
+	if a.cache == nil {
+		return cache.Stats{}, errors.New("cache unavailable")
+	}
+	return a.cache.Stats()
+}
+
+// ClearCache safely moves cached media matching scope ("uploaded_and_previews" or "all") to Windows Recycle Bin
+// while preserving AI metadata (context.json, meta.json) and active running tasks.
+func (a *App) ClearCache(scope string) (cache.ClearResult, error) {
+	if a.cache == nil {
+		return cache.ClearResult{}, errors.New("cache unavailable")
+	}
+	res, err := a.cache.Clear(cache.ClearScope(scope))
+	if err != nil {
+		return cache.ClearResult{}, err
+	}
+	a.pipeline.RefreshCacheFlags()
+	a.logs.Info("cleared cache (%s): freed %d byte(s) across %d file(s)", res.Scope, res.FreedBytes, res.RemovedCount)
+	return res, nil
 }
 
 // PickExtraContextDir prompts for an additional local folder to expose via --add-dir during AI runs.
