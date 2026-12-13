@@ -11,6 +11,7 @@ import type {
   LocalFileInfo,
   MetaData,
   OAuthStatus,
+  OBSScanState,
   PipelineSnapshot,
   PlaybackResult,
   Settings,
@@ -150,6 +151,18 @@ export const api = {
   openLogsDir: (): Promise<void> => getApp().OpenLogsDir(),
   openCacheDir: (): Promise<void> => getApp().OpenCacheDir(),
   openPath: (target: string): Promise<void> => getApp().OpenPath(target),
+  getOBSScanState: (): Promise<OBSScanState> => getApp().GetOBSScanState(),
+  pickOBSLocalDir: (): Promise<OBSScanState> => getApp().PickOBSLocalDir(),
+  saveOBSConfig: (
+    localDir: string,
+    driveFolderId: string,
+    driveFolderName: string,
+    organizeLocal: boolean
+  ): Promise<OBSScanState> =>
+    getApp().SaveOBSConfig(localDir, driveFolderId, driveFolderName, organizeLocal),
+  syncOBSClips: (): Promise<OBSScanState> => getApp().SyncOBSClips(),
+  readOBSNotePreview: (filePath: string): Promise<string> =>
+    getApp().ReadOBSNotePreview(filePath),
   openExternalUrl: (url: string): Promise<void> => getApp().OpenExternalURL(url),
   listTasks: (): Promise<TaskItem[]> => getApp().ListTasks(),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),

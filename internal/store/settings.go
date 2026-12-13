@@ -22,6 +22,10 @@ type Settings struct {
 	AgentEffort         string            `json:"agentEffort"`
 	AgentModels         map[string]string `json:"agentModels"`
 	ExtraContextDirs    []string          `json:"extraContextDirs"`
+	OBSLocalDir         string            `json:"obsLocalDir"`
+	OBSDriveFolderID    string            `json:"obsDriveFolderId"`
+	OBSDriveFolderName  string            `json:"obsDriveFolderName"`
+	OBSOrganizeLocal    bool              `json:"obsOrganizeLocal"`
 	AutoCheckUpdates    bool              `json:"autoCheckUpdates"`
 	SidebarCollapsed    bool              `json:"sidebarCollapsed"`
 }
@@ -38,6 +42,7 @@ func DefaultSettings(baseDir string) Settings {
 		AgentEffort:         "",
 		AgentModels:         map[string]string{},
 		ExtraContextDirs:    []string{},
+		OBSOrganizeLocal:    true,
 		AutoCheckUpdates:    true,
 	}
 }
@@ -71,6 +76,12 @@ func NewSettingsStore(baseDir string) (*SettingsStore, error) {
 	var loaded Settings
 	if err := json.Unmarshal(data, &loaded); err != nil {
 		return nil, fmt.Errorf("parse settings %s: %w", path, err)
+	}
+	var rawKeys map[string]json.RawMessage
+	if json.Unmarshal(data, &rawKeys) == nil {
+		if _, ok := rawKeys["obsOrganizeLocal"]; !ok {
+			loaded.OBSOrganizeLocal = true
+		}
 	}
 	st.settings = normalizeSettings(loaded, baseDir)
 	return st, nil
@@ -163,6 +174,9 @@ func normalizeSettings(in Settings, baseDir string) Settings {
 		in.AgentModels = map[string]string{}
 	} else {
 		in.AgentModels = copyMap(in.AgentModels)
+	}
+	if in.OBSLocalDir != "" {
+		in.OBSLocalDir = filepath.Clean(in.OBSLocalDir)
 	}
 	in.ExtraContextDirs = cleanUniqueDirs(in.ExtraContextDirs)
 	return in

@@ -12,10 +12,12 @@ import (
 	"short-flow/internal/drive"
 	"short-flow/internal/logs"
 	"short-flow/internal/media"
+	"short-flow/internal/obs"
 	"short-flow/internal/pipeline"
 	"short-flow/internal/store"
 	"short-flow/internal/tasks"
 	"short-flow/internal/window"
+	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -52,6 +54,7 @@ type BootstrapState struct {
 	OAuth          store.OAuthStatus   `json:"oauth"`
 	Skill          store.SkillStatus   `json:"skill"`
 	BrandBrain     BrandBrainState     `json:"brandBrain"`
+	OBS            obs.ScanState       `json:"obs"`
 	Tasks          []tasks.Task        `json:"tasks"`
 	Pipeline       pipeline.Snapshot   `json:"pipeline"`
 	CacheBytes     int64               `json:"cacheBytes"`
@@ -75,6 +78,7 @@ type App struct {
 	skill       *store.SkillStore
 	cache       *cache.Manager
 	media       *media.Server
+	obs         *obs.Manager
 	pipeline    *pipeline.Service
 	tasks       *tasks.Tracker
 	logs        *logs.Logger
@@ -192,6 +196,13 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	})
 	a.pipeline = pipeSvc
 
+	obsMgr, err := obs.NewManager(d.baseDir, a.tasks, logger)
+	if err != nil {
+		_ = mediaSrv.Close()
+		return nil, err
+	}
+	a.obs = obsMgr
+
 	logger.Info("ShortFlow %s initialized at %s", AppVersion, d.baseDir)
 	return a, nil
 }
@@ -278,6 +289,7 @@ func (a *App) GetBootstrapState() BootstrapState {
 		OAuth:          a.oauth.Status(),
 		Skill:          a.skill.Status(),
 		BrandBrain:     bb,
+		OBS:            a.GetOBSScanState(),
 		Tasks:          a.tasks.List(),
 		Pipeline:       a.pipeline.Snapshot(),
 		CacheBytes:     cacheBytes,
@@ -965,6 +977,97 @@ func (a *App) RunChannelAudit(channelHint, effortOverride string) (BrandBrainSta
 	a.emit("shortflow:brandbrain", bb)
 	a.emit("shortflow:skill", a.skill.Status())
 	return bb, nil
+}
+
+func (a *App) currentOBSConfig() obs.Config {
+	cfg := a.settings.Get()
+	return obs.Config{
+		LocalDir:        cfg.OBSLocalDir,
+		DriveFolderID:   cfg.OBSDriveFolderID,
+		DriveFolderName: cfg.OBSDriveFolderName,
+		OrganizeLocal:   cfg.OBSOrganizeLocal,
+	}
+}
+
+// GetOBSScanState scans the configured local OBS drop folder and reports synced vs pending files.
+func (a *App) GetOBSScanState() obs.ScanState {
+	if a.obs == nil {
+		return obs.ScanState{Sessions: []obs.SessionGroup{}}
+	}
+	return a.obs.Scan(a.currentOBSConfig())
+}
+
+// PickOBSLocalDir prompts for the local OBS clips folder, saves it in Settings, and returns a fresh scan.
+func (a *App) PickOBSLocalDir() (obs.ScanState, error) {
+	if a.pickDir == nil {
+		return obs.ScanState{}, errors.New("directory picker unavailable")
+	}
+	cur := a.settings.Get().OBSLocalDir
+	chosen, err := a.pickDir("Select Local OBS Replay / Clips Folder", cur)
+	if err != nil {
+		return obs.ScanState{}, err
+	}
+	if chosen == "" {
+		return a.GetOBSScanState(), nil
+	}
+	cfg := a.settings.Get()
+	cfg.OBSLocalDir = chosen
+	if _, err := a.settings.Save(cfg); err != nil {
+		return obs.ScanState{}, err
+	}
+	state := a.GetOBSScanState()
+	a.emit("shortflow:obs", state)
+	return state, nil
+}
+
+// SaveOBSConfig updates the local <-> Drive OBS folder mapping and organizeLocal preference.
+func (a *App) SaveOBSConfig(localDir, driveFolderID, driveFolderName string, organizeLocal bool) (obs.ScanState, error) {
+	cfg := a.settings.Get()
+	cfg.OBSLocalDir = localDir
+	cfg.OBSDriveFolderID = driveFolderID
+	cfg.OBSDriveFolderName = driveFolderName
+	cfg.OBSOrganizeLocal = organizeLocal
+	if _, err := a.settings.Save(cfg); err != nil {
+		return obs.ScanState{}, err
+	}
+	state := a.GetOBSScanState()
+	a.emit("shortflow:obs", state)
+	return state, nil
+}
+
+// SyncOBSClips organizes local OBS clips/notes by 4:00 AM session date and performs manual 1-way Drive sync.
+func (a *App) SyncOBSClips() (obs.ScanState, error) {
+	if a.obs == nil {
+		return obs.ScanState{}, errors.New("OBS manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return obs.ScanState{}, err
+	}
+	state, err := a.obs.Sync(a.baseCtx(), cli, a.currentOBSConfig(), func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if err != nil {
+		a.logs.Error("SyncOBSClips failed: %v", err)
+		return state, err
+	}
+	a.emit("shortflow:obs", state)
+	return state, nil
+}
+
+// ReadOBSNotePreview reads a local time-range .txt file inside the configured OBS directory for inline inspection.
+func (a *App) ReadOBSNotePreview(filePath string) (string, error) {
+	root := a.settings.Get().OBSLocalDir
+	if root == "" {
+		return "", errors.New("local OBS folder is not configured")
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanTarget := filepath.Clean(filePath)
+	rel, err := filepath.Rel(cleanRoot, cleanTarget)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", errors.New("file is outside the configured OBS folder")
+	}
+	return obs.ReadNotePreview(cleanTarget)
 }
 
 // OpenAgentsFile opens agents.json in Windows Explorer.

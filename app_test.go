@@ -248,7 +248,7 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 		t.Fatalf("json.Marshal(GetBootstrapState) failed: %v", err)
 	}
 	bootJSON := string(rawBoot)
-	for _, needle := range []string{`"drafts":[]`, `"toBeUploaded":[]`, `"uploaded":[]`, `"looseDrafts":[]`, `"tasks":[]`} {
+	for _, needle := range []string{`"drafts":[]`, `"toBeUploaded":[]`, `"uploaded":[]`, `"looseDrafts":[]`, `"tasks":[]`, `"sessions":[]`} {
 		if !strings.Contains(bootJSON, needle) {
 			t.Fatalf("expected non-null empty array %s in BootstrapState JSON: %s", needle, bootJSON)
 		}
@@ -361,6 +361,30 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	uploaded, err := app.UploadFilesToDrive(customFolder.ID, customFolder.Name, []string{localRaw}, false)
 	if err != nil || len(uploaded) != 1 || uploaded[0].Name != "b-roll.mp4" {
 		t.Fatalf("UploadFilesToDrive failed: %v (%+v)", err, uploaded)
+	}
+
+	// Verify OBS Replay Buffer local-to-Drive mapping, date arrangement, sync, and note preview.
+	obsLocal := t.TempDir()
+	obsClip := filepath.Join(obsLocal, "replay-clip.mkv")
+	obsNotes := filepath.Join(obsLocal, "session-markers.txt")
+	if err := os.WriteFile(obsClip, []byte("OBS_REPLAY_BYTES"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(obsNotes, []byte("[00:10] Intro hook\n[01:20] Payoff"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	obsFolder, _ := fd.EnsureFolder(context.Background(), "root", "OBS Sync Dest")
+	obsScan, err := app.SaveOBSConfig(obsLocal, obsFolder.ID, obsFolder.Name, true)
+	if err != nil || obsScan.PendingCount != 2 {
+		t.Fatalf("SaveOBSConfig/Scan failed: %v (%+v)", err, obsScan)
+	}
+	obsSynced, err := app.SyncOBSClips()
+	if err != nil || obsSynced.SyncedCount != 2 || obsSynced.PendingCount != 0 {
+		t.Fatalf("SyncOBSClips failed: %v (%+v)", err, obsSynced)
+	}
+	noteText, err := app.ReadOBSNotePreview(obsNotes)
+	if err != nil || !strings.Contains(noteText, "Payoff") {
+		t.Fatalf("ReadOBSNotePreview failed: %v (%q)", err, noteText)
 	}
 
 	// Verify task emissions still work cleanly.

@@ -46,6 +46,10 @@ export function GetBootstrapState() {
   return window['go']['main']['App']['GetBootstrapState']();
 }
 
+export function GetOBSScanState() {
+  return window['go']['main']['App']['GetOBSScanState']();
+}
+
 export function ImportClientSecretDialog() {
   return window['go']['main']['App']['ImportClientSecretDialog']();
 }
@@ -114,6 +118,10 @@ export function PickLocalFilesForUpload() {
   return window['go']['main']['App']['PickLocalFilesForUpload']();
 }
 
+export function PickOBSLocalDir() {
+  return window['go']['main']['App']['PickOBSLocalDir']();
+}
+
 export function PrepareAgentPrompt(arg1, arg2) {
   return window['go']['main']['App']['PrepareAgentPrompt'](arg1, arg2);
 }
@@ -124,6 +132,10 @@ export function ReadBrandBrain() {
 
 export function ReadChannelProfile() {
   return window['go']['main']['App']['ReadChannelProfile']();
+}
+
+export function ReadOBSNotePreview(arg1) {
+  return window['go']['main']['App']['ReadOBSNotePreview'](arg1);
 }
 
 export function ReloadAgents() {
@@ -160,6 +172,10 @@ export function SaveBrandProfile(arg1, arg2) {
 
 export function SaveChannelProfile(arg1) {
   return window['go']['main']['App']['SaveChannelProfile'](arg1);
+}
+
+export function SaveOBSConfig(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SaveOBSConfig'](arg1, arg2, arg3, arg4);
 }
 
 export function SaveSettings(arg1) {
@@ -200,6 +216,10 @@ export function SplitVideoToNewShort(arg1, arg2, arg3) {
 
 export function SyncDrive() {
   return window['go']['main']['App']['SyncDrive']();
+}
+
+export function SyncOBSClips() {
+  return window['go']['main']['App']['SyncOBSClips']();
 }
 
 export function ToggleMaximizeWindow() {

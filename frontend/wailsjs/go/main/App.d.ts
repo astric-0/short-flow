@@ -3,6 +3,7 @@
 import {pipeline} from '../models';
 import {drive} from '../models';
 import {main} from '../models';
+import {obs} from '../models';
 import {store} from '../models';
 import {tasks} from '../models';
 import {ai} from '../models';
@@ -28,6 +29,8 @@ export function DetectExternalMeta(arg1:string):Promise<pipeline.Snapshot>;
 export function EnsureVideoPlayable(arg1:string,arg2:string,arg3:number):Promise<pipeline.PlaybackResult>;
 
 export function GetBootstrapState():Promise<main.BootstrapState>;
+
+export function GetOBSScanState():Promise<obs.ScanState>;
 
 export function ImportClientSecretDialog():Promise<store.OAuthStatus>;
 
@@ -63,11 +66,15 @@ export function PickExtraContextDir():Promise<store.Settings>;
 
 export function PickLocalFilesForUpload():Promise<Array<main.LocalFileInfo>>;
 
+export function PickOBSLocalDir():Promise<obs.ScanState>;
+
 export function PrepareAgentPrompt(arg1:string,arg2:string):Promise<pipeline.AgentPromptInfo>;
 
 export function ReadBrandBrain():Promise<main.BrandBrainState>;
 
 export function ReadChannelProfile():Promise<string>;
+
+export function ReadOBSNotePreview(arg1:string):Promise<string>;
 
 export function ReloadAgents():Promise<Array<store.AgentStatus>>;
 
@@ -86,6 +93,8 @@ export function RunChannelAudit(arg1:string,arg2:string):Promise<main.BrandBrain
 export function SaveBrandProfile(arg1:store.BrandProfile,arg2:string):Promise<main.BrandBrainState>;
 
 export function SaveChannelProfile(arg1:string):Promise<void>;
+
+export function SaveOBSConfig(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<obs.ScanState>;
 
 export function SaveSettings(arg1:store.Settings):Promise<store.Settings>;
 
@@ -106,6 +115,8 @@ export function SplitBatchFolderByName(arg1:string):Promise<pipeline.Snapshot>;
 export function SplitVideoToNewShort(arg1:string,arg2:number,arg3:string):Promise<pipeline.Snapshot>;
 
 export function SyncDrive():Promise<pipeline.Snapshot>;
+
+export function SyncOBSClips():Promise<obs.ScanState>;
 
 export function ToggleMaximizeWindow():Promise<void>;
 

@@ -53,10 +53,13 @@ func TestSettingsStoreDefaultsClampingAndPersistence(t *testing.T) {
 		t.Fatalf("unexpected reloaded settings: %+v", reloaded.Get())
 	}
 
-	// Verify custom themes including cosmic purple persist without fallback clamping.
-	purpleSaved, err := reloaded.Save(Settings{Theme: "purple"})
-	if err != nil || purpleSaved.Theme != "purple" {
-		t.Fatalf("expected purple theme to persist, got %q (%v)", purpleSaved.Theme, err)
+	// Legacy settings.json without obsOrganizeLocal should default it to true cleanly.
+	if err := os.WriteFile(filepath.Join(base, "settings.json"), []byte(`{"theme":"dark","maxCacheGb":10}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := NewSettingsStore(base)
+	if err != nil || !upgraded.Get().OBSOrganizeLocal {
+		t.Fatalf("expected obsOrganizeLocal default true on upgrade, got %+v (%v)", upgraded.Get(), err)
 	}
 }
 

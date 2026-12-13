@@ -7,12 +7,14 @@ import {
   PanelLeftOpen,
   SlidersHorizontal,
   Sparkles,
+  Video,
   Wrench,
 } from 'lucide-react';
 import type {
   AgentStatus,
   NavSection,
   OAuthStatus,
+  OBSScanState,
   PipelineSnapshot,
   SkillStatus,
 } from '../types';
@@ -27,6 +29,7 @@ interface SidebarProps {
   skill: SkillStatus;
   activeAgent?: AgentStatus;
   pipeline: PipelineSnapshot;
+  obs?: OBSScanState;
 }
 
 interface SidebarNavItem {
@@ -47,12 +50,21 @@ export function Sidebar({
   skill,
   activeAgent,
   pipeline,
+  obs,
 }: SidebarProps) {
+  const obsPending = (obs?.pendingCount ?? 0) + (obs?.updatedCount ?? 0) + (obs?.lockedCount ?? 0);
   const draftsCount = (pipeline?.drafts?.length ?? 0) + (pipeline?.looseDrafts?.length ?? 0);
   const toBeUploadedCount = pipeline?.toBeUploaded?.length ?? 0;
   const uploadedCount = pipeline?.uploaded?.length ?? 0;
 
   const primaryItems: SidebarNavItem[] = [
+    {
+      id: 'obs',
+      label: 'OBS Clips',
+      badge: obsPending,
+      hasAlert: obsPending > 0,
+      icon: <Video size={16} />,
+    },
     {
       id: 'drafts',
       label: 'Drafts',

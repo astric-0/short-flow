@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, onWailsEvent } from './api';
 import { DraftsView } from './components/DraftsView';
+import { OBSSyncView } from './components/OBSSyncView';
 import { OnboardingView } from './components/OnboardingView';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
@@ -16,6 +17,7 @@ import type {
   FeedbackNote,
   MetaData,
   NavSection,
+  OBSScanState,
   PipelineSnapshot,
   Settings,
   SkillStatus,
@@ -98,12 +100,30 @@ export function App() {
         return { ...prev, [ev.shortId]: next };
       });
     });
+    const unsubOBS = onWailsEvent<OBSScanState>('shortflow:obs', (obs) => {
+      setBoot((prev) =>
+        prev
+          ? {
+              ...prev,
+              obs,
+              settings: {
+                ...prev.settings,
+                obsLocalDir: obs.localDir,
+                obsDriveFolderId: obs.driveFolderId,
+                obsDriveFolderName: obs.driveFolderName,
+                obsOrganizeLocal: obs.organizeLocal,
+              },
+            }
+          : prev
+      );
+    });
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
       if (typeof unsubSkill === 'function') unsubSkill();
       if (typeof unsubBrand === 'function') unsubBrand();
       if (typeof unsubActivity === 'function') unsubActivity();
+      if (typeof unsubOBS === 'function') unsubOBS();
     };
   }, [refreshBootstrap]);
 
@@ -387,6 +407,45 @@ export function App() {
     await api.saveChannelProfile(content);
   };
 
+  const applyOBSScan = (obs: OBSScanState) => {
+    setBoot((prev) =>
+      prev
+        ? {
+            ...prev,
+            obs,
+            settings: {
+              ...prev.settings,
+              obsLocalDir: obs.localDir,
+              obsDriveFolderId: obs.driveFolderId,
+              obsDriveFolderName: obs.driveFolderName,
+              obsOrganizeLocal: obs.organizeLocal,
+            },
+          }
+        : prev
+    );
+  };
+
+  const handlePickOBSLocalDir = async () => {
+    applyOBSScan(await api.pickOBSLocalDir());
+  };
+
+  const handleSaveOBSConfig = async (
+    localDir: string,
+    driveFolderId: string,
+    driveFolderName: string,
+    organizeLocal: boolean
+  ) => {
+    applyOBSScan(await api.saveOBSConfig(localDir, driveFolderId, driveFolderName, organizeLocal));
+  };
+
+  const handleRefreshOBSScan = async () => {
+    applyOBSScan(await api.getOBSScanState());
+  };
+
+  const handleSyncOBSClips = async () => {
+    applyOBSScan(await api.syncOBSClips());
+  };
+
   return (
     <div
       className="flex flex-col h-screen overflow-hidden border"
@@ -427,9 +486,30 @@ export function App() {
           skill={boot.skill}
           activeAgent={activeAgent}
           pipeline={boot.pipeline}
+          obs={boot.obs}
         />
 
         <main className="flex-1 min-w-0 min-h-0 overflow-y-auto">
+          {section === 'obs' && (
+            <OBSSyncView
+              scan={boot.obs}
+              pipeline={boot.pipeline}
+              driveConnected={driveConnected}
+              tasks={boot.tasks}
+              onPickLocalDir={handlePickOBSLocalDir}
+              onSaveConfig={handleSaveOBSConfig}
+              onRefreshScan={handleRefreshOBSScan}
+              onSyncNow={handleSyncOBSClips}
+              onCancelTask={(id) => api.cancelTask(id)}
+              onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
+              onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
+              onReadNotePreview={(filePath) => api.readOBSNotePreview(filePath)}
+              onOpenPath={(p) => api.openPath(p)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+              onJumpToSetup={() => setSection('setup')}
+            />
+          )}
+
           {section === 'setup' && (
             <OnboardingView
               settings={boot.settings}

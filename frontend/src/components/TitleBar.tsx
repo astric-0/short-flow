@@ -114,6 +114,7 @@ export function TitleBar({
   };
 
   const mapTaskStage = (stage?: string): NavSection => {
+    if (stage === 'obs') return 'obs';
     if (stage === 'to_be_uploaded') return 'to_be_uploaded';
     if (stage === 'uploaded') return 'uploaded';
     return 'drafts';
@@ -246,7 +247,7 @@ export function TitleBar({
                       <button
                         type="button"
                         onClick={() => {
-                          if (t.shortId) {
+                          if (t.shortId || t.stage === 'obs') {
                             onJumpToTask(mapTaskStage(t.stage), t.shortId);
                             setPopoverOpen(false);
                           }

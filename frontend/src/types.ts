@@ -1,6 +1,6 @@
 export type ThemeMode = 'light' | 'dark' | 'black' | 'purple';
 
-export type NavSection = 'setup' | 'drafts' | 'to_be_uploaded' | 'uploaded';
+export type NavSection = 'obs' | 'setup' | 'drafts' | 'to_be_uploaded' | 'uploaded';
 
 export type ShortStage =
   | 'draft_needs_review'
@@ -21,6 +21,10 @@ export interface Settings {
   agentEffort?: string;
   agentModels: Record<string, string>;
   extraContextDirs?: string[];
+  obsLocalDir?: string;
+  obsDriveFolderId?: string;
+  obsDriveFolderName?: string;
+  obsOrganizeLocal?: boolean;
   autoCheckUpdates: boolean;
   sidebarCollapsed: boolean;
 }
@@ -270,6 +274,53 @@ export interface LocalFileInfo {
   sizeBytes: number;
 }
 
+export type OBSItemStatus = 'pending' | 'updated' | 'synced' | 'locked';
+
+export interface OBSClipItem {
+  key: string;
+  sessionDate: string;
+  fileName: string;
+  kind: string; // "video" | "notes"
+  sourcePath: string;
+  organizedPath: string;
+  atRoot: boolean;
+  sizeBytes: number;
+  modifiedAt: string;
+  modifiedUnix: number;
+  status: OBSItemStatus;
+  driveFolderId?: string;
+  driveFileId?: string;
+  driveUrl?: string;
+  syncedAt?: string;
+  noteError?: string;
+}
+
+export interface OBSSessionGroup {
+  sessionDate: string;
+  driveFolderId?: string;
+  driveUrl?: string;
+  pendingCount: number;
+  updatedCount: number;
+  syncedCount: number;
+  lockedCount: number;
+  items: OBSClipItem[];
+}
+
+export interface OBSScanState {
+  localDir: string;
+  driveFolderId: string;
+  driveFolderName: string;
+  organizeLocal: boolean;
+  currentSessionDate: string;
+  lastSyncedAt?: string;
+  pendingCount: number;
+  updatedCount: number;
+  syncedCount: number;
+  lockedCount: number;
+  scanError?: string;
+  sessions: OBSSessionGroup[];
+}
+
 export interface BootstrapState {
   version: string;
   baseDir: string;
@@ -279,6 +330,7 @@ export interface BootstrapState {
   oauth: OAuthStatus;
   skill: SkillStatus;
   brandBrain: BrandBrainState;
+  obs: OBSScanState;
   tasks: TaskItem[];
   pipeline: PipelineSnapshot;
   cacheBytes: number;

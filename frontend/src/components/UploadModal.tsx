@@ -2,15 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronRight,
-  Folder,
-  FolderPlus,
-  HardDrive,
-  RefreshCw,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { DriveFolderBrowser, type DriveBreadcrumb } from './DriveFolderBrowser';
 import type { DriveItem, LocalFileInfo, PipelineSnapshot } from '../types';
 
 interface UploadModalProps {
@@ -58,12 +54,9 @@ export function UploadModal({
   const [selectedEditor, setSelectedEditor] = useState(defaultEditor || 'editor-1');
   const [selectedShortId, setSelectedShortId] = useState('');
 
-  const [breadcrumbs, setBreadcrumbs] = useState<{ id: string; name: string }[]>([
+  const [breadcrumbs, setBreadcrumbs] = useState<DriveBreadcrumb[]>([
     { id: 'root', name: 'My Drive' },
   ]);
-  const [folders, setFolders] = useState<DriveItem[]>([]);
-  const [loadingFolders, setLoadingFolders] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('');
 
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -85,26 +78,6 @@ export function UploadModal({
     }
   }, [open]);
 
-  const loadFolder = async (folderId: string) => {
-    setLoadingFolders(true);
-    setError('');
-    try {
-      const items = await onBrowseFolders(folderId);
-      setFolders(Array.isArray(items) ? items : []);
-    } catch (err: any) {
-      setError(err?.message || String(err));
-    } finally {
-      setLoadingFolders(false);
-    }
-  };
-
-  useEffect(() => {
-    if (open && mode === 'browse') {
-      const cur = breadcrumbs[breadcrumbs.length - 1];
-      loadFolder(cur.id);
-    }
-  }, [open, mode, breadcrumbs]);
-
   if (!open) return null;
 
   const handleChooseFiles = async () => {
@@ -124,20 +97,6 @@ export function UploadModal({
       if (!newSlug && picked[0]?.name) {
         setNewSlug(picked[0].name.replace(/\.[^.]+$/, ''));
       }
-    } catch (err: any) {
-      setError(err?.message || String(err));
-    }
-  };
-
-  const handleCreateSubfolder = async () => {
-    const trimmed = newFolderName.trim();
-    if (!trimmed) return;
-    const cur = breadcrumbs[breadcrumbs.length - 1];
-    setError('');
-    try {
-      const created = await onCreateFolder(cur.id, trimmed);
-      setNewFolderName('');
-      setBreadcrumbs((prev) => [...prev, { id: created.id, name: created.name }]);
     } catch (err: any) {
       setError(err?.message || String(err));
     }
@@ -402,107 +361,15 @@ export function UploadModal({
                 )}
               </div>
             ) : (
-              <div
-                className="rounded-xl border p-3 space-y-2.5"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-              >
-                {/* Breadcrumb bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1 text-[11px]">
-                    {breadcrumbs.map((bc, idx) => (
-                      <React.Fragment key={bc.id}>
-                        {idx > 0 && <ChevronRight size={12} style={{ color: 'var(--text-muted)' }} />}
-                        <button
-                          type="button"
-                          onClick={() => setBreadcrumbs((prev) => prev.slice(0, idx + 1))}
-                          className={`px-1.5 py-0.5 rounded hover:opacity-80 ${
-                            idx === breadcrumbs.length - 1 ? 'font-semibold' : ''
-                          }`}
-                          style={{
-                            background:
-                              idx === breadcrumbs.length - 1 ? 'var(--bg-card)' : 'transparent',
-                          }}
-                        >
-                          {idx === 0 ? (
-                            <span className="flex items-center gap-1">
-                              <HardDrive size={11} /> {bc.name}
-                            </span>
-                          ) : (
-                            bc.name
-                          )}
-                        </button>
-                      </React.Fragment>
-                    ))}
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={loadingFolders}
-                    onClick={() => loadFolder(breadcrumbs[breadcrumbs.length - 1].id)}
-                    className="p-1 rounded border hover:opacity-85"
-                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                    title="Refresh folders"
-                  >
-                    <RefreshCw size={11} className={loadingFolders ? 'animate-spin' : ''} />
-                  </button>
-                </div>
-
-                {/* Folder list */}
-                <div
-                  className="max-h-40 overflow-y-auto rounded-lg border divide-y"
-                  style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                >
-                  {loadingFolders ? (
-                    <div className="p-4 text-center text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Loading Google Drive folders...
-                    </div>
-                  ) : folders.length === 0 ? (
-                    <div className="p-4 text-center text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      No subfolders here — files will upload straight into{' '}
-                      <strong>{breadcrumbs[breadcrumbs.length - 1].name}</strong>.
-                    </div>
-                  ) : (
-                    folders.map((folder) => (
-                      <button
-                        key={folder.id}
-                        type="button"
-                        onClick={() =>
-                          setBreadcrumbs((prev) => [...prev, { id: folder.id, name: folder.name }])
-                        }
-                        className="w-full flex items-center justify-between px-3 py-2 text-left hover:opacity-80"
-                        style={{ borderColor: 'var(--border-main)' }}
-                      >
-                        <span className="flex items-center gap-2 truncate">
-                          <Folder size={13} style={{ color: 'var(--accent)' }} />
-                          <span className="truncate">{folder.name}</span>
-                        </span>
-                        <ChevronRight size={12} style={{ color: 'var(--text-muted)' }} />
-                      </button>
-                    ))
-                  )}
-                </div>
-
-                {/* Create new subfolder inside current folder */}
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={newFolderName}
-                    onChange={(e) => setNewFolderName(e.target.value)}
-                    placeholder={`New subfolder inside "${breadcrumbs[breadcrumbs.length - 1].name}"...`}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg border outline-none text-[11px]"
-                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                  />
-                  <button
-                    type="button"
-                    disabled={!newFolderName.trim() || loadingFolders}
-                    onClick={handleCreateSubfolder}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] hover:opacity-85 disabled:opacity-45"
-                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                  >
-                    <FolderPlus size={12} /> Create Folder
-                  </button>
-                </div>
-              </div>
+              <DriveFolderBrowser
+                breadcrumbs={breadcrumbs}
+                onBreadcrumbsChange={setBreadcrumbs}
+                onBrowseFolders={onBrowseFolders}
+                onCreateFolder={onCreateFolder}
+                active={open && mode === 'browse'}
+                onError={setError}
+                emptyHint={`No subfolders here — files will upload straight into "${breadcrumbs[breadcrumbs.length - 1]?.name || 'My Drive'}".`}
+              />
             )}
           </div>
         </div>

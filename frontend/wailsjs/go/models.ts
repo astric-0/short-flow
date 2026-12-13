@@ -147,6 +147,7 @@ export namespace main {
 	    oauth: store.OAuthStatus;
 	    skill: store.SkillStatus;
 	    brandBrain: BrandBrainState;
+	    obs: obs.ScanState;
 	    tasks: tasks.Task[];
 	    pipeline: pipeline.Snapshot;
 	    cacheBytes: number;
@@ -166,6 +167,7 @@ export namespace main {
 	        this.oauth = this.convertValues(source["oauth"], store.OAuthStatus);
 	        this.skill = this.convertValues(source["skill"], store.SkillStatus);
 	        this.brandBrain = this.convertValues(source["brandBrain"], BrandBrainState);
+	        this.obs = this.convertValues(source["obs"], obs.ScanState);
 	        this.tasks = this.convertValues(source["tasks"], tasks.Task);
 	        this.pipeline = this.convertValues(source["pipeline"], pipeline.Snapshot);
 	        this.cacheBytes = source["cacheBytes"];
@@ -206,6 +208,149 @@ export namespace main {
 	        this.name = source["name"];
 	        this.sizeBytes = source["sizeBytes"];
 	    }
+	}
+
+}
+
+export namespace obs {
+	
+	export class ClipItem {
+	    key: string;
+	    sessionDate: string;
+	    fileName: string;
+	    kind: string;
+	    sourcePath: string;
+	    organizedPath: string;
+	    atRoot: boolean;
+	    sizeBytes: number;
+	    modifiedAt: string;
+	    modifiedUnix: number;
+	    status: string;
+	    driveFolderId?: string;
+	    driveFileId?: string;
+	    driveUrl?: string;
+	    syncedAt?: string;
+	    noteError?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ClipItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.sessionDate = source["sessionDate"];
+	        this.fileName = source["fileName"];
+	        this.kind = source["kind"];
+	        this.sourcePath = source["sourcePath"];
+	        this.organizedPath = source["organizedPath"];
+	        this.atRoot = source["atRoot"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.modifiedAt = source["modifiedAt"];
+	        this.modifiedUnix = source["modifiedUnix"];
+	        this.status = source["status"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveFileId = source["driveFileId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.syncedAt = source["syncedAt"];
+	        this.noteError = source["noteError"];
+	    }
+	}
+	export class SessionGroup {
+	    sessionDate: string;
+	    driveFolderId?: string;
+	    driveUrl?: string;
+	    pendingCount: number;
+	    updatedCount: number;
+	    syncedCount: number;
+	    lockedCount: number;
+	    items: ClipItem[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SessionGroup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sessionDate = source["sessionDate"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.pendingCount = source["pendingCount"];
+	        this.updatedCount = source["updatedCount"];
+	        this.syncedCount = source["syncedCount"];
+	        this.lockedCount = source["lockedCount"];
+	        this.items = this.convertValues(source["items"], ClipItem);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ScanState {
+	    localDir: string;
+	    driveFolderId: string;
+	    driveFolderName: string;
+	    organizeLocal: boolean;
+	    currentSessionDate: string;
+	    lastSyncedAt?: string;
+	    pendingCount: number;
+	    updatedCount: number;
+	    syncedCount: number;
+	    lockedCount: number;
+	    scanError?: string;
+	    sessions: SessionGroup[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ScanState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.localDir = source["localDir"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveFolderName = source["driveFolderName"];
+	        this.organizeLocal = source["organizeLocal"];
+	        this.currentSessionDate = source["currentSessionDate"];
+	        this.lastSyncedAt = source["lastSyncedAt"];
+	        this.pendingCount = source["pendingCount"];
+	        this.updatedCount = source["updatedCount"];
+	        this.syncedCount = source["syncedCount"];
+	        this.lockedCount = source["lockedCount"];
+	        this.scanError = source["scanError"];
+	        this.sessions = this.convertValues(source["sessions"], SessionGroup);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }
@@ -662,6 +807,10 @@ export namespace store {
 	    agentEffort: string;
 	    agentModels: Record<string, string>;
 	    extraContextDirs: string[];
+	    obsLocalDir: string;
+	    obsDriveFolderId: string;
+	    obsDriveFolderName: string;
+	    obsOrganizeLocal: boolean;
 	    autoCheckUpdates: boolean;
 	    sidebarCollapsed: boolean;
 	
@@ -681,6 +830,10 @@ export namespace store {
 	        this.agentEffort = source["agentEffort"];
 	        this.agentModels = source["agentModels"];
 	        this.extraContextDirs = source["extraContextDirs"];
+	        this.obsLocalDir = source["obsLocalDir"];
+	        this.obsDriveFolderId = source["obsDriveFolderId"];
+	        this.obsDriveFolderName = source["obsDriveFolderName"];
+	        this.obsOrganizeLocal = source["obsOrganizeLocal"];
 	        this.autoCheckUpdates = source["autoCheckUpdates"];
 	        this.sidebarCollapsed = source["sidebarCollapsed"];
 	    }
