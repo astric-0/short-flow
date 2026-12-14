@@ -25,7 +25,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-var AppVersion = "0.5.1"
+var AppVersion = "0.5.2"
 
 // BrandBrainState packages structured Brand Profile, format presets, raw markdown, and recent learnings.
 type BrandBrainState struct {
