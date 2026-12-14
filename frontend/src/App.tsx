@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, onWailsEvent } from './api';
 import { AssetsSyncView } from './components/AssetsSyncView';
 import { DraftsView } from './components/DraftsView';
@@ -152,6 +152,7 @@ export function App() {
       );
     });
     const unsubSkills = onWailsEvent<SkillsScanState>('shortflow:skills', (skillsSync) => {
+      if (!skillsSync?.config) return;
       setBoot((prev) =>
         prev
           ? {
@@ -205,6 +206,7 @@ export function App() {
   const hasBootDrive = Boolean(
     boot?.oauth.hasClientSecret && boot?.oauth.hasToken && !boot?.oauth.needsReconnect
   );
+  const hasSkillsDriveScanned = Boolean(boot?.skillsSync?.driveScanned);
   useEffect(() => {
     if (section === 'obs' && hasBootDrive) {
       setObsScanning(true);
@@ -220,14 +222,14 @@ export function App() {
         .catch(() => {})
         .finally(() => setAssetsScanning(false));
     }
-    if (section === 'skills' && hasBootDrive) {
+    if (section === 'skills' && hasBootDrive && !hasSkillsDriveScanned) {
       setSkillsScanning(true);
       api
         .scanSkillsWithDrive()
         .catch(() => {})
         .finally(() => setSkillsScanning(false));
     }
-  }, [section, hasBootDrive]);
+  }, [section, hasBootDrive, hasSkillsDriveScanned]);
 
   const handleEnsurePlayable = useCallback(
     async (stage: string, shortId: string, version: number) => {
@@ -629,6 +631,7 @@ export function App() {
   };
 
   const applySkillsScan = (skillsSync: SkillsScanState) => {
+    if (!skillsSync?.config) return;
     setBoot((prev) =>
       prev
         ? {
@@ -826,6 +829,7 @@ export function App() {
               driveConnected={driveConnected}
               scanning={skillsScanning}
               tasks={boot.tasks}
+              maintainerActivity={activityByShort.__skill_maintainer__ ?? []}
               onSaveConfig={async (driveFolderId, driveFolderName, includeEnv, autoManifest, sources) =>
                 applySkillsScan(
                   await api.saveSkillsConfig(

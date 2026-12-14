@@ -1626,12 +1626,15 @@ export namespace skillsync {
 	}
 	export class ScanState {
 	    config: Config;
+	    driveScanned: boolean;
 	    driveRootWarning?: string;
 	    driveFolderUrl?: string;
 	    sources: SkillSourceState[];
 	    skills: SkillEntry[];
 	    customDeps: CustomDependency[];
 	    totalSkillsCount: number;
+	    pushLocalCount: number;
+	    pullDriveCount: number;
 	    outOfSyncCount: number;
 	    syncedCount: number;
 	    missingCliSkillsCount: number;
@@ -1646,12 +1649,15 @@ export namespace skillsync {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.config = this.convertValues(source["config"], Config);
+	        this.driveScanned = source["driveScanned"];
 	        this.driveRootWarning = source["driveRootWarning"];
 	        this.driveFolderUrl = source["driveFolderUrl"];
 	        this.sources = this.convertValues(source["sources"], SkillSourceState);
 	        this.skills = this.convertValues(source["skills"], SkillEntry);
 	        this.customDeps = this.convertValues(source["customDeps"], CustomDependency);
 	        this.totalSkillsCount = source["totalSkillsCount"];
+	        this.pushLocalCount = source["pushLocalCount"];
+	        this.pullDriveCount = source["pullDriveCount"];
 	        this.outOfSyncCount = source["outOfSyncCount"];
 	        this.syncedCount = source["syncedCount"];
 	        this.missingCliSkillsCount = source["missingCliSkillsCount"];

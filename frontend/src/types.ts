@@ -197,12 +197,15 @@ export interface SkillSourceState {
 
 export interface SkillsScanState {
   config: SkillsConfig;
+  driveScanned?: boolean;
   driveRootWarning?: string;
   driveFolderUrl?: string;
   sources: SkillSourceState[];
   skills: SkillEntry[];
   customDeps: SkillCustomDependency[];
   totalSkillsCount: number;
+  pushLocalCount?: number;
+  pullDriveCount?: number;
   outOfSyncCount: number;
   syncedCount: number;
   missingCliSkillsCount: number;

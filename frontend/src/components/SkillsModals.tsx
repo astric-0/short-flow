@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AgentActivityEvent,
   SkillEntry,
   SkillExecuteInstallRequest,
   SkillInstallPlan,
@@ -214,6 +215,7 @@ export function SkillPreviewDrawer({
 interface SkillInstallModalProps {
   skill: SkillEntry | null;
   sources: SkillSourceState[];
+  maintainerActivity?: AgentActivityEvent[];
   onClose: () => void;
   onPreparePlan: (req: SkillInstallPlanRequest) => Promise<SkillInstallPlan>;
   onExecutePlan: (req: SkillExecuteInstallRequest) => Promise<SkillsActionResult>;
@@ -223,6 +225,7 @@ interface SkillInstallModalProps {
 export function SkillInstallModal({
   skill,
   sources,
+  maintainerActivity = [],
   onClose,
   onPreparePlan,
   onExecutePlan,
@@ -350,7 +353,12 @@ export function SkillInstallModal({
               from {skill.sourceLabel || skill.agentType}
             </span>
           </div>
-          <button type="button" onClick={onClose} className="p-1 rounded hover:opacity-75">
+          <button
+            type="button"
+            disabled={preparing || executing}
+            onClick={onClose}
+            className="p-1 rounded hover:opacity-75 disabled:opacity-40"
+          >
             <X size={15} />
           </button>
         </div>
@@ -429,17 +437,27 @@ export function SkillInstallModal({
             </div>
 
             {!plan && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={!targetSourceId || preparing}
-                  onClick={handlePrepare}
-                  className="px-3 py-1.5 rounded-lg text-white font-semibold flex items-center gap-1.5 disabled:opacity-45"
-                  style={{ background: 'var(--accent)' }}
-                >
-                  <Wrench size={12} />
-                  {preparing ? 'Preparing Install Plan...' : 'Prepare Install Plan'}
-                </button>
+              <div className="space-y-2">
+                {preparing && mode === 'ai_port' && maintainerActivity.length > 0 && (
+                  <div
+                    className="rounded-lg border px-2.5 py-1.5 text-[10px] font-mono truncate"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+                  >
+                    {maintainerActivity[maintainerActivity.length - 1].detail}
+                  </div>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!targetSourceId || preparing}
+                    onClick={handlePrepare}
+                    className="px-3 py-1.5 rounded-lg text-white font-semibold flex items-center gap-1.5 disabled:opacity-45"
+                    style={{ background: 'var(--accent)' }}
+                  >
+                    <Wrench size={12} />
+                    {preparing ? 'Preparing Install Plan...' : 'Prepare Install Plan'}
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -692,14 +710,18 @@ export function LinkCustomDepModal({
   if (!skill) return null;
 
   const pick = async (mode: 'file' | 'dir') => {
-    const p = await onPickPath(mode, `Select Custom Dependency (${mode})`, 'C:\\Commands');
-    if (p) {
-      setLocalPath(p);
-      if (!restoreTarget) setRestoreTarget(p);
-      if (!name) {
-        const seg = p.split(/[/\\]/).pop() || '';
-        setName(seg);
+    try {
+      const p = await onPickPath(mode, `Select Custom Dependency (${mode})`, 'C:\\Commands');
+      if (p) {
+        setLocalPath(p);
+        if (!restoreTarget) setRestoreTarget(p);
+        if (!name) {
+          const seg = p.split(/[/\\]/).pop() || '';
+          setName(seg);
+        }
       }
+    } catch (e: any) {
+      setErrMsg(e?.message || String(e));
     }
   };
 
@@ -731,7 +753,12 @@ export function LinkCustomDepModal({
           style={{ borderColor: 'var(--border-main)' }}
         >
           <span className="font-semibold text-sm">Link Custom Dependency → {skill.skillName}</span>
-          <button type="button" onClick={onClose} className="p-1 rounded hover:opacity-75">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="p-1 rounded hover:opacity-75 disabled:opacity-40"
+          >
             <X size={15} />
           </button>
         </div>
@@ -817,8 +844,9 @@ export function LinkCustomDepModal({
         >
           <button
             type="button"
+            disabled={saving}
             onClick={onClose}
-            className="px-3 py-1.5 rounded-lg border"
+            className="px-3 py-1.5 rounded-lg border disabled:opacity-45"
             style={{ borderColor: 'var(--border-main)' }}
           >
             Cancel

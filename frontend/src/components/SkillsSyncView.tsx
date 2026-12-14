@@ -1,9 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
   Boxes,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Cloud,
@@ -42,6 +41,7 @@ import {
   SkillPreviewDrawer,
 } from './SkillsModals';
 import type {
+  AgentActivityEvent,
   DriveItem,
   OBSConflictResolution,
   OBSFolderPin,
@@ -65,6 +65,7 @@ interface SkillsSyncViewProps {
   driveConnected: boolean;
   scanning?: boolean;
   tasks: TaskItem[];
+  maintainerActivity?: AgentActivityEvent[];
   onSaveConfig: (
     driveFolderId: string,
     driveFolderName: string,
@@ -120,6 +121,7 @@ export function SkillsSyncView({
   driveConnected,
   scanning,
   tasks,
+  maintainerActivity = [],
   onSaveConfig,
   onCreatePrivateDriveFolder,
   onBrowseFolders,
@@ -180,6 +182,9 @@ export function SkillsSyncView({
     () => (tasks ?? []).find((t) => t.status === 'running' && t.stage === 'skills'),
     [tasks]
   );
+  const isBusy = Boolean(busyMsg) || Boolean(activeTask);
+  const latestActivity =
+    maintainerActivity.length > 0 ? maintainerActivity[maintainerActivity.length - 1] : null;
 
   const filteredSkills = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -356,12 +361,22 @@ export function SkillsSyncView({
 
   return (
     <div className="sf-view-enter max-w-6xl mx-auto p-5 space-y-4 text-xs">
+      {scanning && <div className="sf-net-bar" />}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-base font-semibold flex items-center gap-2">
             <Boxes size={18} style={{ color: 'var(--accent)' }} />
             <span>Skills Sync &amp; AI Maintainer</span>
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                scan.driveScanned
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : 'bg-amber-500/15 text-amber-400'
+              }`}
+            >
+              {scan.driveScanned ? 'Live Local ↔ Drive' : 'Offline Local Scan'}
+            </span>
           </h1>
           <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
             Sync custom AI agent skills (Antigravity, Claude, Gemini, Copilot, .agents) &amp; Brand Brain to private Drive, inspect dependencies, export packs, or AI-port across agents.
@@ -371,7 +386,7 @@ export function SkillsSyncView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={Boolean(busyMsg) || scanning}
+            disabled={isBusy || scanning}
             onClick={() => runAction('Scanning local & Drive skills...', onRefreshScan)}
             className="px-3 py-1.5 rounded-lg border flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
@@ -382,29 +397,28 @@ export function SkillsSyncView({
 
           <button
             type="button"
-            disabled={!driveConnected || !isMapped || Boolean(busyMsg)}
+            disabled={!driveConnected || !isMapped || isBusy || (scan.pushLocalCount ?? 0) === 0}
             onClick={() => handlePush([])}
             className="px-3 py-1.5 rounded-lg border flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
             title="Upload local/modified skill files and custom dependencies to Drive"
           >
-            <Upload size={12} /> Push All
+            <Upload size={12} /> ↑ Push ({scan.pushLocalCount ?? 0})
           </button>
 
           <button
             type="button"
-            disabled={!driveConnected || !isMapped || Boolean(busyMsg)}
+            disabled={!driveConnected || !isMapped || isBusy || (scan.pullDriveCount ?? 0) === 0}
             onClick={() => handlePull([], false)}
-            className="px-3 py-1.5 rounded-lg border flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            className="px-3 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
             title="Download Drive updates to local agent directories"
           >
-            <Download size={12} /> Pull All
+            <Download size={12} /> ↓ Pull ({scan.pullDriveCount ?? 0})
           </button>
 
           <button
             type="button"
-            disabled={Boolean(busyMsg)}
+            disabled={isBusy}
             onClick={() => handleAnalyze('unindexed')}
             className="px-3 py-1.5 rounded-lg text-white font-semibold flex items-center gap-1.5 hover:opacity-90 disabled:opacity-45"
             style={{ background: 'var(--accent)' }}
@@ -640,8 +654,13 @@ export function SkillsSyncView({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={() => onPickSkillSourceDir(s.id, s.label)}
-                      className="px-2 py-1 rounded border text-[10px] hover:opacity-80"
+                      disabled={isBusy}
+                      onClick={() =>
+                        runAction(`Updating ${s.label} folder...`, () =>
+                          onPickSkillSourceDir(s.id, s.label)
+                        )
+                      }
+                      className="px-2 py-1 rounded border text-[10px] hover:opacity-80 disabled:opacity-45"
                       style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
                     >
                       Folder…
@@ -685,11 +704,16 @@ export function SkillsSyncView({
               />
               <button
                 type="button"
+                disabled={isBusy}
                 onClick={async () => {
-                  await onPickSkillSourceDir('__new__', customSourceName.trim());
-                  setCustomSourceName('');
+                  const res = await runAction('Adding custom skills folder...', () =>
+                    onPickSkillSourceDir('__new__', customSourceName.trim())
+                  );
+                  if (res !== undefined) {
+                    setCustomSourceName('');
+                  }
                 }}
-                className="px-3 py-1.5 rounded-lg border flex items-center gap-1 hover:opacity-85"
+                className="px-3 py-1.5 rounded-lg border flex items-center gap-1 hover:opacity-85 disabled:opacity-45"
                 style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
               >
                 <Plus size={12} /> Add Custom Skills Folder…
@@ -708,7 +732,7 @@ export function SkillsSyncView({
           <div className="min-w-0">
             <div className="font-medium truncate">{activeTask.title}</div>
             <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
-              {activeTask.detail}
+              {latestActivity?.detail || activeTask.detail}
             </div>
           </div>
           <button
@@ -818,7 +842,9 @@ export function SkillsSyncView({
           filteredSkills.map((sk) => {
             const expanded = Boolean(expandedSkills[sk.key]);
             const canPush = sk.localOnlyCount + sk.modifiedCount + sk.conflictCount > 0;
-            const canPull = sk.driveOnlyCount + sk.modifiedCount > 0;
+            const canPull =
+              Boolean(sk.localDir) &&
+              sk.driveOnlyCount + sk.modifiedCount + sk.conflictCount > 0;
 
             return (
               <div
@@ -858,9 +884,9 @@ export function SkillsSyncView({
                             {sk.outOfSyncCount} pending
                           </span>
                         )}
-                        {sk.cliDeps.map((d) => (
+                        {sk.cliDeps.map((d, idx) => (
                           <span
-                            key={d.command}
+                            key={`${d.command}-${idx}`}
                             title={d.installed ? `Installed: ${d.resolvedPath}` : d.installHint || 'Not found on PATH'}
                             className={`text-[10px] px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${
                               d.installed
@@ -896,7 +922,7 @@ export function SkillsSyncView({
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <FolderPinPill
                       effectivePin={sk.pin}
-                      disabled={Boolean(busyMsg)}
+                      disabled={isBusy}
                       onChange={(pin) => handlePinChange(sk, pin)}
                     />
 
@@ -913,7 +939,7 @@ export function SkillsSyncView({
                     {sk.agentType !== 'brand' && (
                       <button
                         type="button"
-                        disabled={Boolean(busyMsg)}
+                        disabled={isBusy}
                         onClick={() => handleAnalyze(sk.key)}
                         className="px-2 py-1 rounded-lg border flex items-center gap-1 hover:opacity-85 disabled:opacity-45"
                         style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
@@ -926,9 +952,9 @@ export function SkillsSyncView({
                     {driveConnected && isMapped && canPush && sk.pin !== 'local_only' && (
                       <button
                         type="button"
-                        disabled={Boolean(busyMsg)}
+                        disabled={isBusy}
                         onClick={() => handlePush([sk.key])}
-                        className="px-2 py-1 rounded-lg border flex items-center gap-1 text-emerald-300 border-emerald-500/40 hover:opacity-85"
+                        className="px-2 py-1 rounded-lg border flex items-center gap-1 text-emerald-300 border-emerald-500/40 hover:opacity-85 disabled:opacity-45"
                       >
                         <Upload size={11} /> Push
                       </button>
@@ -937,9 +963,9 @@ export function SkillsSyncView({
                     {driveConnected && isMapped && canPull && sk.pin !== 'drive_only' && (
                       <button
                         type="button"
-                        disabled={Boolean(busyMsg)}
+                        disabled={isBusy}
                         onClick={() => handlePull([sk.key], false)}
-                        className="px-2 py-1 rounded-lg border flex items-center gap-1 text-sky-300 border-sky-500/40 hover:opacity-85"
+                        className="px-2 py-1 rounded-lg border flex items-center gap-1 text-sky-300 border-sky-500/40 hover:opacity-85 disabled:opacity-45"
                       >
                         <Download size={11} /> Pull
                       </button>
@@ -947,9 +973,9 @@ export function SkillsSyncView({
 
                     <button
                       type="button"
-                      disabled={Boolean(busyMsg)}
+                      disabled={isBusy}
                       onClick={() => handleExport(sk)}
-                      className="px-2 py-1 rounded-lg border flex items-center gap-1 hover:opacity-85"
+                      className="px-2 py-1 rounded-lg border flex items-center gap-1 hover:opacity-85 disabled:opacity-45"
                       style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
                       title="Export portable .zip Skill Pack (files + custom deps + manifest)"
                     >
@@ -959,9 +985,9 @@ export function SkillsSyncView({
                     {sk.agentType !== 'brand' && (
                       <button
                         type="button"
-                        disabled={Boolean(busyMsg)}
+                        disabled={isBusy}
                         onClick={() => setInstallSkill(sk)}
-                        className="px-2.5 py-1 rounded-lg text-white font-semibold flex items-center gap-1 hover:opacity-90"
+                        className="px-2.5 py-1 rounded-lg text-white font-semibold flex items-center gap-1 hover:opacity-90 disabled:opacity-45"
                         style={{ background: 'var(--accent)' }}
                         title="Install onto this system or port to another AI agent via Maintainer AI"
                       >
@@ -980,15 +1006,21 @@ export function SkillsSyncView({
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <div className="flex flex-wrap items-center gap-2" style={{ color: 'var(--text-muted)' }}>
                         {sk.localDir && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenLocalPath(sk.localDir!)}
-                            className="flex items-center gap-1 hover:underline"
-                          >
-                            <HardDrive size={11} /> {sk.localDir}
-                          </button>
+                          sk.localExists ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenLocalPath(sk.localDir!)}
+                              className="flex items-center gap-1 hover:underline"
+                            >
+                              <HardDrive size={11} /> {sk.localDir}
+                            </button>
+                          ) : (
+                            <span className="flex items-center gap-1 opacity-70">
+                              <HardDrive size={11} /> {sk.localDir} (not on disk yet)
+                            </span>
+                          )
                         )}
-                        {sk.driveUrl && (
+                        {sk.pin !== 'local_only' && sk.driveUrl && (
                           <button
                             type="button"
                             onClick={() => onOpenExternalUrl(sk.driveUrl!)}
@@ -1001,8 +1033,9 @@ export function SkillsSyncView({
 
                       <button
                         type="button"
+                        disabled={isBusy}
                         onClick={() => setLinkDepSkill(sk)}
-                        className="px-2 py-1 rounded border flex items-center gap-1 hover:opacity-85"
+                        className="px-2 py-1 rounded border flex items-center gap-1 hover:opacity-85 disabled:opacity-45"
                         style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
                       >
                         <Link2 size={11} /> Link Custom Dependency…
@@ -1038,10 +1071,11 @@ export function SkillsSyncView({
                                 {driveConnected && isMapped && cd.localExists && (
                                   <button
                                     type="button"
+                                    disabled={isBusy}
                                     onClick={() =>
                                       runAction(`Backing up ${cd.name}...`, () => onPushCustomDeps([cd.id]))
                                     }
-                                    className="px-1.5 py-0.5 rounded border text-[10px]"
+                                    className="px-1.5 py-0.5 rounded border text-[10px] disabled:opacity-45"
                                     style={{ borderColor: 'var(--border-main)' }}
                                   >
                                     Backup
@@ -1050,8 +1084,9 @@ export function SkillsSyncView({
                                 {driveConnected && isMapped && cd.driveExists && (
                                   <button
                                     type="button"
+                                    disabled={isBusy}
                                     onClick={() => handlePullDep(cd)}
-                                    className="px-1.5 py-0.5 rounded border text-[10px]"
+                                    className="px-1.5 py-0.5 rounded border text-[10px] disabled:opacity-45"
                                     style={{ borderColor: 'var(--border-main)' }}
                                   >
                                     Restore
@@ -1059,10 +1094,11 @@ export function SkillsSyncView({
                                 )}
                                 <button
                                   type="button"
+                                  disabled={isBusy}
                                   onClick={() =>
                                     runAction(`Unlinking ${cd.name}...`, () => onUnlinkCustomDep(sk.key, cd.id))
                                   }
-                                  className="px-1.5 py-0.5 rounded border text-[10px] text-rose-300 border-rose-500/40"
+                                  className="px-1.5 py-0.5 rounded border text-[10px] text-rose-300 border-rose-500/40 disabled:opacity-45"
                                 >
                                   Unlink
                                 </button>
@@ -1162,11 +1198,11 @@ export function SkillsSyncView({
             {driveConnected && isMapped && (
               <button
                 type="button"
-                disabled={Boolean(busyMsg)}
+                disabled={isBusy}
                 onClick={() =>
                   runAction('Backing up all custom dependencies...', () => onPushCustomDeps([]))
                 }
-                className="px-3 py-1.5 rounded-lg border flex items-center gap-1.5 hover:opacity-85"
+                className="px-3 py-1.5 rounded-lg border flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
                 style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
               >
                 <Upload size={12} /> Backup All Custom Deps
@@ -1216,10 +1252,11 @@ export function SkillsSyncView({
                   {driveConnected && isMapped && cd.localExists && (
                     <button
                       type="button"
+                      disabled={isBusy}
                       onClick={() =>
                         runAction(`Backing up ${cd.name}...`, () => onPushCustomDeps([cd.id]))
                       }
-                      className="px-2 py-1 rounded border text-[10px] hover:opacity-85"
+                      className="px-2 py-1 rounded border text-[10px] hover:opacity-85 disabled:opacity-45"
                       style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
                     >
                       Push
@@ -1228,8 +1265,9 @@ export function SkillsSyncView({
                   {driveConnected && isMapped && cd.driveExists && (
                     <button
                       type="button"
+                      disabled={isBusy}
                       onClick={() => handlePullDep(cd)}
-                      className="px-2 py-1 rounded border text-[10px] hover:opacity-85"
+                      className="px-2 py-1 rounded border text-[10px] hover:opacity-85 disabled:opacity-45"
                       style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
                     >
                       Restore to PC
@@ -1336,6 +1374,7 @@ export function SkillsSyncView({
       <SkillInstallModal
         skill={installSkill}
         sources={scan.sources}
+        maintainerActivity={maintainerActivity}
         onClose={() => setInstallSkill(null)}
         onPreparePlan={onPrepareInstallPlan}
         onExecutePlan={async (req) => {
@@ -1361,7 +1400,7 @@ export function SkillsSyncView({
       {confirmPrompt && (
         <OBSConfirmPromptModal
           prompt={confirmPrompt}
-          busy={Boolean(busyMsg)}
+          busy={isBusy}
           onClose={() => setConfirmPrompt(null)}
         />
       )}
@@ -1369,7 +1408,7 @@ export function SkillsSyncView({
       {conflictModal && (
         <OBSConflictModal
           modal={conflictModal}
-          busy={Boolean(busyMsg)}
+          busy={isBusy}
           onClose={() => setConflictModal(null)}
           onResolve={async (resolutions) => {
             const keys = conflictModal.itemKeys ?? [];
@@ -1385,7 +1424,7 @@ export function SkillsSyncView({
       {trashModal && (
         <OBSTrashModal
           item={trashModal}
-          busy={Boolean(busyMsg)}
+          busy={isBusy}
           onClose={() => setTrashModal(null)}
           onConfirm={async (key, target) => {
             setTrashModal(null);

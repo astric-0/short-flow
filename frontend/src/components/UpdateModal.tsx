@@ -1,4 +1,3 @@
-import React from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -81,10 +80,14 @@ export function UpdateModal({
                 <div className="font-semibold text-emerald-400 mt-0.5">
                   {update?.releaseName || update?.tagName} ready to install
                 </div>
-              ) : (
+              ) : update?.latestVersion && !update?.error && !error ? (
                 <div className="font-medium flex items-center gap-1.5 mt-0.5">
                   <CheckCircle2 size={13} className="text-emerald-400" />
                   <span>You are on the latest release</span>
+                </div>
+              ) : (
+                <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {update?.error || error ? 'Update check failed' : 'Click Check Now to query GitHub Releases'}
                 </div>
               )}
             </div>

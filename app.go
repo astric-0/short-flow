@@ -831,19 +831,6 @@ func (a *App) ConfirmSingleShort(shortID string) (pipeline.Snapshot, error) {
 	return snap, nil
 }
 
-// SaveShortBrief persists per-Short creative steering (preset, angle, script, style chips) on state.json and Drive.
-func (a *App) SaveShortBrief(shortID string, brief pipeline.AIBrief) (pipeline.Snapshot, error) {
-	var cli drive.Client
-	if c, err := a.driveClient(a.baseCtx()); err == nil {
-		cli = c
-	}
-	snap, err := a.pipeline.SaveShortBrief(a.baseCtx(), cli, shortID, brief)
-	if err != nil {
-		return pipeline.Snapshot{}, err
-	}
-	a.emit("shortflow:pipeline", snap)
-	return snap, nil
-}
 
 // PrepareAgentPrompt caches the video if needed, writes context.json, and returns a manual copy-ready prompt.
 func (a *App) PrepareAgentPrompt(shortID, regenerationNote string) (pipeline.AgentPromptInfo, error) {
@@ -1042,18 +1029,6 @@ func (a *App) SaveBrandProfile(profile store.BrandProfile, rawOverride string) (
 	return bb, nil
 }
 
-// SaveStylePresets persists custom packaging format presets atomically.
-func (a *App) SaveStylePresets(presets []store.StylePreset) (BrandBrainState, error) {
-	if _, err := a.skill.SaveStylePresets(presets); err != nil {
-		return BrandBrainState{}, err
-	}
-	bb, err := a.ReadBrandBrain()
-	if err != nil {
-		return BrandBrainState{}, err
-	}
-	a.emit("shortflow:brandbrain", bb)
-	return bb, nil
-}
 
 // RunChannelAudit runs the embedded channel-audit skill via agy to auto-fill the 4 compact Channel DNA fields.
 func (a *App) RunChannelAudit(channelHint, effortOverride string) (BrandBrainState, error) {
@@ -1413,30 +1388,6 @@ func (a *App) TrashOBSSyncedDrive(sessionDate string, autoPinLocalOnly bool) (ob
 	return res, err
 }
 
-// ReadOBSNotePreview reads a local or Drive-only time-range .txt file for inline inspection.
-func (a *App) ReadOBSNotePreview(filePath string, driveFileID string) (string, error) {
-	if strings.TrimSpace(filePath) != "" {
-		root := a.settings.Get().OBSLocalDir
-		if root == "" {
-			return "", errors.New("local OBS folder is not configured")
-		}
-		cleanRoot := filepath.Clean(root)
-		cleanTarget := filepath.Clean(filePath)
-		rel, err := filepath.Rel(cleanRoot, cleanTarget)
-		if err != nil || strings.HasPrefix(rel, "..") {
-			return "", errors.New("file is outside the configured OBS folder")
-		}
-		return obs.ReadNotePreview(cleanTarget)
-	}
-	if strings.TrimSpace(driveFileID) != "" {
-		cli, err := a.driveClient(a.baseCtx())
-		if err != nil {
-			return "", err
-		}
-		return obs.ReadRemoteNotePreview(a.baseCtx(), cli, driveFileID)
-	}
-	return "", errors.New("no local path or Drive file ID provided")
-}
 
 func (a *App) currentAssetsConfig() assetsync.Config {
 	cfg := a.settings.Get()

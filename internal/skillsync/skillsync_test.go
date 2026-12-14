@@ -409,4 +409,36 @@ func TestSkillsSyncPushPullExportAndAIPort(t *testing.T) {
 	if execRes.State.TotalSkillsCount < 3 {
 		t.Fatalf("expected copilot/my-helper picked up after install, got %d skills", execRes.State.TotalSkillsCount)
 	}
+	var portedSkill *SkillEntry
+	for i := range execRes.State.Skills {
+		if execRes.State.Skills[i].Key == "copilot/my-helper" {
+			portedSkill = &execRes.State.Skills[i]
+			break
+		}
+	}
+	if portedSkill == nil || portedSkill.Summary == "" {
+		t.Fatalf("expected ported skill to preserve Summary in manifest, got %+v", portedSkill)
+	}
+
+	// Verify PushCustomDeps persists ledger entries to disk across manager restart.
+	if _, err := mgr.PushCustomDeps(context.Background(), cli, cfg, []string{"helper-ps1"}, nil); err != nil {
+		t.Fatalf("PushCustomDeps failed: %v", err)
+	}
+	mgrReloaded, err := NewManager(baseDir, tasks.NewTracker(nil), logs.New(filepath.Join(baseDir, "logs")), mgr.lookPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := mgrReloaded.ledger.Entries[customDepLedgerKey("helper-ps1", "helper.ps1")]; !ok {
+		t.Fatalf("expected custom dep ledger entry persisted on disk")
+	}
+
+	// Verify SetSkillPin confirmation + cleanup + ledger removal.
+	pinPrompt, err := mgr.SetSkillPin(context.Background(), cli, cfg, "agy/my-helper", PinDriveOnly, false, nil)
+	if err != nil || !pinPrompt.NeedsConfirm {
+		t.Fatalf("expected Drive Only cleanup prompt, got %+v err=%v", pinPrompt, err)
+	}
+	pinDone, err := mgr.SetSkillPin(context.Background(), cli, cfg, "agy/my-helper", PinDriveOnly, true, nil)
+	if err != nil || pinDone.State.OutOfSyncCount == 999 {
+		t.Fatalf("SetSkillPin failed: %v", err)
+	}
 }

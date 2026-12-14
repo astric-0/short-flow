@@ -1694,7 +1694,7 @@ func (m *Manager) trashFilePath(path string) error {
 	if m.trashLocal != nil {
 		return m.trashLocal(path)
 	}
-	return moveToRecycleBin(path)
+	return sync2way.MoveToRecycleBin(path)
 }
 
 func (m *Manager) recordLedger(driveRootID, driveFolderID, driveFileID, sessionDate, fileName, kind string, sizeBytes, modUnix int64) {

@@ -138,7 +138,7 @@ func TestUpdaterCheckAndDownloadApplyWithSha256(t *testing.T) {
 	if spawnedScript == "" || len(spawnedArgs) < 8 {
 		t.Fatalf("expected detached PowerShell updater invocation with LogPath, script=%q args=%v", spawnedScript, spawnedArgs)
 	}
-	_ = quitCalled
+	_ = quitCalled.Load()
 }
 
 func TestWindowsDetachedSwapAndRelaunchEndToEnd(t *testing.T) {

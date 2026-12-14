@@ -148,8 +148,6 @@ export function ReadBrandBrain():Promise<main.BrandBrainState>;
 
 export function ReadChannelProfile():Promise<string>;
 
-export function ReadOBSNotePreview(arg1:string,arg2:string):Promise<string>;
-
 export function ReloadAgents():Promise<Array<store.AgentStatus>>;
 
 export function RemoveCustomSkillSource(arg1:string):Promise<skillsync.ScanState>;
@@ -180,13 +178,9 @@ export function SaveOBSConfig(arg1:string,arg2:string,arg3:string,arg4:boolean,a
 
 export function SaveSettings(arg1:store.Settings):Promise<store.Settings>;
 
-export function SaveShortBrief(arg1:string,arg2:pipeline.AIBrief):Promise<pipeline.Snapshot>;
-
 export function SaveShortMetadata(arg1:string,arg2:ai.MetaData,arg3:boolean,arg4:Array<string>):Promise<pipeline.Snapshot>;
 
 export function SaveSkillsConfig(arg1:string,arg2:string,arg3:boolean,arg4:boolean,arg5:Array<store.SkillSourceConfig>):Promise<skillsync.ScanState>;
-
-export function SaveStylePresets(arg1:Array<store.StylePreset>):Promise<main.BrandBrainState>;
 
 export function ScanAssetsWithDrive():Promise<assets.ScanState>;
 

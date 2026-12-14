@@ -170,12 +170,15 @@ type SkillSourceState struct {
 // ScanState is the complete snapshot rendered by the Skills tab.
 type ScanState struct {
 	Config                 Config             `json:"config"`
+	DriveScanned           bool               `json:"driveScanned"`
 	DriveRootWarning       string             `json:"driveRootWarning,omitempty"`
 	DriveFolderURL         string             `json:"driveFolderUrl,omitempty"`
 	Sources                []SkillSourceState `json:"sources"`
 	Skills                 []SkillEntry       `json:"skills"`
 	CustomDeps             []CustomDependency `json:"customDeps"`
 	TotalSkillsCount       int                `json:"totalSkillsCount"`
+	PushLocalCount         int                `json:"pushLocalCount"`
+	PullDriveCount         int                `json:"pullDriveCount"`
 	OutOfSyncCount         int                `json:"outOfSyncCount"`
 	SyncedCount            int                `json:"syncedCount"`
 	MissingCLISkillsCount  int                `json:"missingCliSkillsCount"`

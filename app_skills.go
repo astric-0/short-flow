@@ -26,6 +26,9 @@ func (a *App) currentSkillsConfig() skillsync.Config {
 }
 
 func (a *App) emitSkillsScan(state skillsync.ScanState) {
+	if state.LastScannedAt == "" && len(state.Sources) == 0 && len(state.Skills) == 0 {
+		return
+	}
 	a.emit("shortflow:skills", state)
 }
 

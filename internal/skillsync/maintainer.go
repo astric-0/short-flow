@@ -625,11 +625,25 @@ func (m *Manager) ExecuteInstallPlan(
 	// Copy/carry manifest metadata onto the newly installed skill entry.
 	newSkillKey := skillKeyFor(plan.ToSourceID, plan.SkillName)
 	m.mu.Lock()
+	srcRec := m.manifest.Skills[strings.ToLower(strings.TrimSpace(plan.SourceSkillKey))]
 	targetRec := m.manifest.Skills[newSkillKey]
 	targetRec.SkillKey = newSkillKey
 	targetRec.SourceID = plan.ToSourceID
 	targetRec.AgentType = plan.ToAgentType
 	targetRec.SkillName = plan.SkillName
+	if targetRec.Description == "" {
+		targetRec.Description = srcRec.Description
+	}
+	if targetRec.Summary == "" {
+		if srcRec.Summary != "" {
+			targetRec.Summary = srcRec.Summary
+		} else if plan.AdaptationSummary != "" {
+			targetRec.Summary = plan.AdaptationSummary
+		}
+	}
+	if len(plan.Warnings) > 0 && len(targetRec.Warnings) == 0 {
+		targetRec.Warnings = append([]string{}, plan.Warnings...)
+	}
 	targetRec.CLIDeps = plan.CLIDeps
 	if len(restoredDepIDs) > 0 {
 		set := map[string]bool{}

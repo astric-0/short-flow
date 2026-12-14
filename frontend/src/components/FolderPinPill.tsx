@@ -1,4 +1,3 @@
-import React from 'react';
 import type { OBSFolderPin } from '../types';
 
 interface FolderPinPillProps {

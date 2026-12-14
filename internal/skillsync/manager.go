@@ -78,19 +78,24 @@ type manifestDoc struct {
 // Manager coordinates multi-agent skill syncing, custom dependency backup,
 // portable pack exports, and AI Maintainer dependency/porting workflows.
 type Manager struct {
-	mu           sync.Mutex
-	baseDir      string
-	ledgerPath   string
-	manifestPath string
-	ledger       ledgerDoc
-	manifest     manifestDoc
-	plans        map[string]*InstallPlan
-	tracker      *tasks.Tracker
-	logger       *logs.Logger
-	now          func() time.Time
-	lookPath     func(string) (string, error)
-	checkBusy    func(string) bool
-	trashLocal   func(string) error
+	mu                sync.Mutex
+	baseDir           string
+	ledgerPath        string
+	manifestPath      string
+	ledger            ledgerDoc
+	manifest          manifestDoc
+	plans             map[string]*InstallPlan
+	lastScan          ScanState
+	hasLastScan       bool
+	remoteManifestMod string
+	rootWarnKey       string
+	cachedRootWarning string
+	tracker           *tasks.Tracker
+	logger            *logs.Logger
+	now               func() time.Time
+	lookPath          func(string) (string, error)
+	checkBusy         func(string) bool
+	trashLocal        func(string) error
 }
 
 // NewManager initializes the Skill Sync manager, loading ledger and manifest stores.

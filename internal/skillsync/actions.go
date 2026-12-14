@@ -47,11 +47,14 @@ func (m *Manager) PushSkills(
 		if len(selectedSet) > 0 && !selectedSet[sk.Key] {
 			continue
 		}
-		if len(selectedSet) == 0 && (sk.Pin == PinDriveOnly || sk.Pin == PinLocalOnly) {
+		if sk.Pin == PinLocalOnly {
+			if len(selectedSet) == 1 && len(state.Skills) > 0 {
+				return ActionResult{State: state}, fmt.Errorf("skill %q is pinned Local Only — switch to 2-Way Sync first", sk.SkillName)
+			}
 			continue
 		}
-		if sk.Pin == PinDriveOnly && len(selectedSet) > 0 {
-			// Skip silent upload on Drive Only unless user already resolved or explicitly pushed individual files.
+		if len(selectedSet) == 0 && sk.Pin == PinDriveOnly {
+			continue
 		}
 		for _, f := range sk.Files {
 			if !f.LocalExists {
@@ -135,7 +138,17 @@ func (m *Manager) PushSkills(
 	}
 
 	sourceFolders := map[string]string{}
+	for _, ss := range state.Sources {
+		if ss.DriveFolderID != "" {
+			sourceFolders[ss.ID] = ss.DriveFolderID
+		}
+	}
 	skillFolders := map[string]string{}
+	for _, sk := range state.Skills {
+		if sk.DriveFolderID != "" {
+			skillFolders[sk.Key] = sk.DriveFolderID
+		}
+	}
 
 	totalSteps := len(uploadFiles) + len(pushDeps)
 	doneSteps := 0
@@ -412,11 +425,22 @@ func (m *Manager) SetSkillPin(
 		pin = PinTwoWay
 	}
 
-	state := m.Scan(ctx, cli, cfg)
+	m.mu.Lock()
+	hasCached := m.hasLastScan && (m.lastScan.DriveScanned || cli == nil)
+	cached := m.lastScan
+	m.mu.Unlock()
+
+	var state ScanState
+	if hasCached {
+		state = cached
+	} else {
+		state = m.Scan(ctx, cli, cfg)
+	}
 	var target *SkillEntry
 	for i := range state.Skills {
 		if state.Skills[i].Key == normKey {
-			target = &state.Skills[i]
+			cp := state.Skills[i]
+			target = &cp
 			break
 		}
 	}
@@ -435,24 +459,49 @@ func (m *Manager) SetSkillPin(
 			ConfirmReason: fmt.Sprintf("Marking %q as Local Only will move %d verified-synced Drive file(s) to Drive Trash (local files stay untouched).", target.SkillName, target.FreeableDriveCount),
 		}, nil
 	}
+	// If we're about to trash files and only used a cached scan, verify with a fresh scan before trashing.
+	if hasCached && target != nil && ((pin == PinDriveOnly && target.FreeableLocalCount > 0) || (pin == PinLocalOnly && target.FreeableDriveCount > 0)) {
+		state = m.Scan(ctx, cli, cfg)
+		target = nil
+		for i := range state.Skills {
+			if state.Skills[i].Key == normKey {
+				cp := state.Skills[i]
+				target = &cp
+				break
+			}
+		}
+	}
 
 	m.mu.Lock()
 	m.setSkillPinLocked(cfg.DriveFolderID, normKey, pin)
 	_ = m.saveLedgerLocked()
 	m.mu.Unlock()
 
+	var cleanedLedgerKeys []string
 	if target != nil && pin == PinDriveOnly && target.FreeableLocalCount > 0 {
 		for _, f := range target.Files {
 			if f.Status == StatusSynced && f.LocalExists && f.DriveExists {
-				_ = m.trashLocal(f.LocalPath)
+				if err := m.trashLocal(f.LocalPath); err == nil {
+					cleanedLedgerKeys = append(cleanedLedgerKeys, f.Key)
+				}
 			}
 		}
 	} else if target != nil && pin == PinLocalOnly && target.FreeableDriveCount > 0 && cli != nil {
 		for _, f := range target.Files {
 			if f.Status == StatusSynced && f.LocalExists && f.DriveExists && f.DriveFileID != "" {
-				_ = cli.TrashFile(ctx, f.DriveFileID)
+				if err := cli.TrashFile(ctx, f.DriveFileID); err == nil {
+					cleanedLedgerKeys = append(cleanedLedgerKeys, f.Key)
+				}
 			}
 		}
+	}
+	if len(cleanedLedgerKeys) > 0 {
+		m.mu.Lock()
+		for _, k := range cleanedLedgerKeys {
+			delete(m.ledger.Entries, k)
+		}
+		_ = m.saveLedgerLocked()
+		m.mu.Unlock()
 	}
 
 	updated := m.Scan(ctx, cli, cfg)
@@ -480,22 +529,38 @@ func (m *Manager) TrashSkillFiles(
 	}
 	state := m.Scan(ctx, cli, cfg)
 	trashed := 0
+	var cleanedLedgerKeys []string
 	for _, sk := range state.Skills {
 		for _, f := range sk.Files {
 			if !keySet[f.Key] {
 				continue
 			}
+			trashedLocal := false
+			trashedDrive := false
 			if (target == TrashLocal || target == TrashBoth) && f.LocalExists && f.LocalPath != "" {
 				if err := m.trashLocal(f.LocalPath); err == nil {
 					trashed++
+					trashedLocal = true
 				}
 			}
 			if (target == TrashDrive || target == TrashBoth) && f.DriveExists && f.DriveFileID != "" && cli != nil {
 				if err := cli.TrashFile(ctx, f.DriveFileID); err == nil {
 					trashed++
+					trashedDrive = true
 				}
 			}
+			if trashedDrive || (trashedLocal && !f.DriveExists) {
+				cleanedLedgerKeys = append(cleanedLedgerKeys, f.Key)
+			}
 		}
+	}
+	if len(cleanedLedgerKeys) > 0 {
+		m.mu.Lock()
+		for _, k := range cleanedLedgerKeys {
+			delete(m.ledger.Entries, k)
+		}
+		_ = m.saveLedgerLocked()
+		m.mu.Unlock()
 	}
 	updated := m.Scan(ctx, cli, cfg)
 	if onEmit != nil {
@@ -504,17 +569,40 @@ func (m *Manager) TrashSkillFiles(
 	return ActionResult{State: updated, Message: fmt.Sprintf("Moved %d item(s) to Trash.", trashed)}, nil
 }
 
-// PreparePreview loads SKILL.md (or a chosen file inside a skill) plus dependency metadata for inline reading.
-func (m *Manager) PreparePreview(ctx context.Context, cli drive.Client, cfg Config, skillKey, relFilePath string) (PreviewData, error) {
+func (m *Manager) findSkillFast(ctx context.Context, cli drive.Client, cfg Config, skillKey string) *SkillEntry {
 	normSkill := strings.ToLower(strings.TrimSpace(skillKey))
-	state := m.Scan(ctx, cli, cfg)
-	var found *SkillEntry
-	for i := range state.Skills {
-		if state.Skills[i].Key == normSkill {
-			found = &state.Skills[i]
-			break
+	findIn := func(st ScanState) *SkillEntry {
+		for i := range st.Skills {
+			if st.Skills[i].Key == normSkill {
+				cp := st.Skills[i]
+				return &cp
+			}
+		}
+		return nil
+	}
+
+	m.mu.Lock()
+	hasCached := m.hasLastScan
+	cached := m.lastScan
+	m.mu.Unlock()
+
+	if hasCached {
+		if found := findIn(cached); found != nil {
+			return found
 		}
 	}
+	if found := findIn(m.Scan(ctx, nil, cfg)); found != nil {
+		return found
+	}
+	if cli != nil {
+		return findIn(m.Scan(ctx, cli, cfg))
+	}
+	return nil
+}
+
+// PreparePreview loads SKILL.md (or a chosen file inside a skill) plus dependency metadata for inline reading.
+func (m *Manager) PreparePreview(ctx context.Context, cli drive.Client, cfg Config, skillKey, relFilePath string) (PreviewData, error) {
+	found := m.findSkillFast(ctx, cli, cfg, skillKey)
 	if found == nil {
 		return PreviewData{}, fmt.Errorf("skill %q not found", skillKey)
 	}
@@ -579,15 +667,7 @@ func (m *Manager) ExportSkillPack(ctx context.Context, cli drive.Client, cfg Con
 	if strings.TrimSpace(destDir) == "" {
 		return ExportResult{}, errors.New("destination folder cannot be empty")
 	}
-	state := m.Scan(ctx, cli, cfg)
-	normKey := strings.ToLower(strings.TrimSpace(skillKey))
-	var found *SkillEntry
-	for i := range state.Skills {
-		if state.Skills[i].Key == normKey {
-			found = &state.Skills[i]
-			break
-		}
-	}
+	found := m.findSkillFast(ctx, cli, cfg, skillKey)
 	if found == nil {
 		return ExportResult{}, fmt.Errorf("skill %q not found", skillKey)
 	}
@@ -761,9 +841,18 @@ func (m *Manager) PushCustomDeps(ctx context.Context, cli drive.Client, cfg Conf
 			continue
 		}
 		if err := m.pushCustomDepFiles(ctx, cli, cfg, cd); err != nil {
+			m.mu.Lock()
+			_ = m.saveLedgerLocked()
+			m.mu.Unlock()
 			return ActionResult{State: m.Scan(ctx, cli, cfg)}, err
 		}
 		count++
+	}
+	if count > 0 {
+		m.mu.Lock()
+		m.ledger.LastSyncedAt = m.now().UTC().Format(time.RFC3339)
+		_ = m.saveLedgerLocked()
+		m.mu.Unlock()
 	}
 	updated := m.Scan(ctx, cli, cfg)
 	if cfg.AutoManifest {
@@ -922,6 +1011,19 @@ func (m *Manager) pushCustomDepFiles(ctx context.Context, cli drive.Client, cfg 
 	}
 
 	for _, lf := range filesToPush {
+		relKey := strings.ToLower(lf.RelPath)
+		lKey := customDepLedgerKey(cd.ID, relKey)
+		prev, hasPrev := existing[relKey]
+
+		m.mu.Lock()
+		led, hasLed := m.ledger.Entries[lKey]
+		m.mu.Unlock()
+		if hasPrev && hasLed && led.DriveFileID == prev.DriveFileID &&
+			lf.SizeBytes == led.LocalSizeBytes && prev.SizeBytes == led.DriveSizeBytes &&
+			abs64(lf.ModUnix-led.LocalModUnix) <= 2 {
+			continue
+		}
+
 		subRel := filepath.ToSlash(filepath.Dir(lf.RelPath))
 		if subRel == "." {
 			subRel = ""
@@ -930,15 +1032,14 @@ func (m *Manager) pushCustomDepFiles(ctx context.Context, cli drive.Client, cfg 
 		if err != nil {
 			return err
 		}
-		prev, hasPrev := existing[strings.ToLower(lf.RelPath)]
 		_, mimeType := PreviewKindForPath(lf.FileName)
 		uploaded, err := sync2way.UploadOrReplaceLocalFile(ctx, cli, targetFolderID, lf.FileName, mimeType, lf.LocalPath, prev.DriveFileID, hasPrev, nil)
 		if err != nil {
 			return err
 		}
 		m.mu.Lock()
-		m.ledger.Entries[customDepLedgerKey(cd.ID, strings.ToLower(lf.RelPath))] = LedgerEntry{
-			Key:            customDepLedgerKey(cd.ID, strings.ToLower(lf.RelPath)),
+		m.ledger.Entries[lKey] = LedgerEntry{
+			Key:            lKey,
 			DriveFolderID:  targetFolderID,
 			DriveFileID:    uploaded.ID,
 			LocalSizeBytes: lf.SizeBytes,

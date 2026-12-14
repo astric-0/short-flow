@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -22,7 +21,6 @@ import {
   Music,
   Pin,
   RefreshCw,
-  Search,
   Square,
   Trash2,
   Type as TypeIcon,

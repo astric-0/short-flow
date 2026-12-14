@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -124,8 +124,21 @@ export function SettingsModal({
   const [errMsg, setErrMsg] = useState('');
 
   useEffect(() => {
-    setDraft(settings);
-  }, [settings]);
+    if (open) {
+      setDraft(settings);
+      setMsg('');
+      setErrMsg('');
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setDraft((prev) => ({
+      ...prev,
+      cacheDir: settings.cacheDir,
+      extraContextDirs: settings.extraContextDirs,
+    }));
+  }, [open, settings.cacheDir, settings.extraContextDirs]);
 
   useEffect(() => {
     const p = brandBrain?.profile ?? DEFAULT_PROFILE;

@@ -3,7 +3,6 @@ package skillsync
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"short-flow/internal/drive"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -79,13 +79,26 @@ func (m *Manager) Scan(ctx context.Context, cli drive.Client, cfg Config) ScanSt
 		if strings.EqualFold(cfg.DriveFolderID, cfg.PipelineRootID) {
 			state.DriveRootWarning = "Skills backup is pointing directly at your main ShortFlow Drive root, which may be shared with editors. Pick a private folder outside ShortFlow/ for personal skills & Brand Brain."
 		} else if cli != nil {
-			if subs, err := cli.ListSubfolders(ctx, cfg.PipelineRootID); err == nil {
+			warnKey := strings.ToLower(cfg.DriveFolderID + "::" + cfg.PipelineRootID)
+			m.mu.Lock()
+			cachedKey := m.rootWarnKey
+			cachedWarn := m.cachedRootWarning
+			m.mu.Unlock()
+			if cachedKey == warnKey {
+				state.DriveRootWarning = cachedWarn
+			} else if subs, err := cli.ListSubfolders(ctx, cfg.PipelineRootID); err == nil {
+				foundInside := ""
 				for _, sub := range subs {
 					if strings.EqualFold(sub.ID, cfg.DriveFolderID) {
-						state.DriveRootWarning = "Skills backup folder sits inside your ShortFlow Drive root, which may be shared with editors. Move it outside ShortFlow/ if these skills are private."
+						foundInside = "Skills backup folder sits inside your ShortFlow Drive root, which may be shared with editors. Move it outside ShortFlow/ if these skills are private."
 						break
 					}
 				}
+				m.mu.Lock()
+				m.rootWarnKey = warnKey
+				m.cachedRootWarning = foundInside
+				m.mu.Unlock()
+				state.DriveRootWarning = foundInside
 			}
 		}
 	}
@@ -186,7 +199,7 @@ func (m *Manager) Scan(ctx context.Context, cli drive.Client, cfg Config) ScanSt
 		}
 	}
 
-	// Scan Drive root if configured & client connected.
+	// Scan Drive root concurrently if configured & client connected.
 	driveSkills := map[string]*driveSkillBucket{}
 	driveDeps := map[string]*driveCustomDepInfo{}
 
@@ -195,73 +208,8 @@ func (m *Manager) Scan(ctx context.Context, cli drive.Client, cfg Config) ScanSt
 		if err != nil {
 			state.ScanError = fmt.Sprintf("Drive scan failed: %v", err)
 		} else {
-			for _, child := range topChildren {
-				if child.MimeType != drive.FolderMimeType {
-					continue
-				}
-				if strings.EqualFold(child.Name, customDepsDirName) {
-					walkDriveCustomDeps(ctx, cli, child.ID, driveDeps)
-					continue
-				}
-				// Match Drive folder to enabled source (by ID case-insensitively).
-				var matchedSrc *SkillSourceState
-				for id, ss := range sourceByID {
-					if strings.EqualFold(id, child.Name) {
-						copySS := ss
-						copySS.DriveFolderID = child.ID
-						copySS.DriveURL = drive.FolderURL(child.ID)
-						sourceByID[id] = copySS
-						matchedSrc = &copySS
-						break
-					}
-				}
-				if matchedSrc == nil || !matchedSrc.Enabled {
-					continue
-				}
-				if strings.EqualFold(matchedSrc.AgentType, "brand") {
-					skKey := skillKeyFor(matchedSrc.ID, brandSkillName)
-					bucket := &driveSkillBucket{
-						SourceID:      matchedSrc.ID,
-						SkillName:     brandSkillName,
-						DriveFolderID: child.ID,
-						DriveURL:      drive.FolderURL(child.ID),
-						Files:         map[string]driveFileRecord{},
-					}
-					if brandKids, err := cli.ListChildren(ctx, child.ID); err == nil {
-						for _, bk := range brandKids {
-							if bk.MimeType == drive.FolderMimeType || ShouldExclude(bk.Name, false, "brand", cfg.IncludeEnv) {
-								continue
-							}
-							fKey := fileKeyFor(skKey, bk.Name)
-							bucket.Files[fKey] = toDriveFileRecord(fKey, skKey, bk.Name, child.ID, bk)
-						}
-					}
-					if len(bucket.Files) > 0 {
-						driveSkills[skKey] = bucket
-					}
-					continue
-				}
-
-				if skillSubfolders, err := cli.ListSubfolders(ctx, child.ID); err == nil {
-					for _, sf := range skillSubfolders {
-						if IsEmbeddedCoreSkill(sf.Name) || strings.HasPrefix(sf.Name, ".") {
-							continue
-						}
-						skKey := skillKeyFor(matchedSrc.ID, sf.Name)
-						bucket := &driveSkillBucket{
-							SourceID:      matchedSrc.ID,
-							SkillName:     sf.Name,
-							DriveFolderID: sf.ID,
-							DriveURL:      drive.FolderURL(sf.ID),
-							Files:         map[string]driveFileRecord{},
-						}
-						_ = walkDriveSkillFiles(ctx, cli, sf.ID, "", skKey, matchedSrc.AgentType, cfg.IncludeEnv, bucket.Files)
-						driveSkills[skKey] = bucket
-					}
-				}
-			}
-
-			// Pull remote manifest.json gracefully if present and merge missing customDeps/skills entries.
+			state.DriveScanned = true
+			m.fetchDriveTreeConcurrent(ctx, cli, cfg, topChildren, &sourceByID, driveSkills, driveDeps)
 			m.mergeRemoteManifest(ctx, cli, topChildren)
 		}
 	}
@@ -452,6 +400,12 @@ func (m *Manager) Scan(ctx context.Context, cli drive.Client, cfg Config) ScanSt
 		} else if entry.FolderStatus == FolderSynced {
 			state.SyncedCount++
 		}
+		if entry.Pin != PinLocalOnly && entry.Pin != PinDriveOnly {
+			state.PushLocalCount += entry.LocalOnlyCount + entry.ModifiedCount + entry.ConflictCount
+			if entry.LocalDir != "" {
+				state.PullDriveCount += entry.DriveOnlyCount + entry.ModifiedCount + entry.ConflictCount
+			}
+		}
 
 		ss := sourceByID[sourceID]
 		ss.SkillCount++
@@ -467,7 +421,220 @@ func (m *Manager) Scan(ctx context.Context, cli drive.Client, cfg Config) ScanSt
 		state.Sources = append(state.Sources, sourceByID[id])
 	}
 	state.LastScannedAt = m.now().UTC().Format(time.RFC3339)
+
+	m.mu.Lock()
+	if state.DriveScanned || !m.hasLastScan {
+		m.lastScan = state
+		m.hasLastScan = true
+	}
+	m.mu.Unlock()
 	return state
+}
+
+func (m *Manager) fetchDriveTreeConcurrent(
+	ctx context.Context,
+	cli drive.Client,
+	cfg Config,
+	topChildren []drive.Item,
+	sourceByID *map[string]SkillSourceState,
+	driveSkills map[string]*driveSkillBucket,
+	driveDeps map[string]*driveCustomDepInfo,
+) {
+	type folderTask struct {
+		folderID  string
+		kind      string // "source" | "brand" | "skill" | "depsRoot" | "depDir"
+		sourceID  string
+		agentType string
+		skKey     string
+		relPrefix string
+		depID     string
+	}
+
+	var queue []folderTask
+	for _, child := range topChildren {
+		if child.MimeType != drive.FolderMimeType {
+			continue
+		}
+		if strings.EqualFold(child.Name, customDepsDirName) {
+			queue = append(queue, folderTask{folderID: child.ID, kind: "depsRoot"})
+			continue
+		}
+		var matched *SkillSourceState
+		for id, ss := range *sourceByID {
+			if strings.EqualFold(id, child.Name) {
+				copySS := ss
+				copySS.DriveFolderID = child.ID
+				copySS.DriveURL = drive.FolderURL(child.ID)
+				(*sourceByID)[id] = copySS
+				matched = &copySS
+				break
+			}
+		}
+		if matched == nil || !matched.Enabled {
+			continue
+		}
+		if strings.EqualFold(matched.AgentType, "brand") {
+			queue = append(queue, folderTask{
+				folderID:  child.ID,
+				kind:      "brand",
+				sourceID:  matched.ID,
+				agentType: matched.AgentType,
+				skKey:     skillKeyFor(matched.ID, brandSkillName),
+			})
+		} else {
+			queue = append(queue, folderTask{
+				folderID:  child.ID,
+				kind:      "source",
+				sourceID:  matched.ID,
+				agentType: matched.AgentType,
+			})
+		}
+	}
+
+	var mu sync.Mutex
+	for len(queue) > 0 {
+		batch := queue
+		queue = nil
+		sem := make(chan struct{}, 8)
+		var wg sync.WaitGroup
+		var nextQueue []folderTask
+
+		for _, job := range batch {
+			wg.Add(1)
+			go func(j folderTask) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+
+				children, err := cli.ListChildren(ctx, j.folderID)
+				if err != nil {
+					return
+				}
+
+				mu.Lock()
+				defer mu.Unlock()
+				switch j.kind {
+				case "brand":
+					if len(children) == 0 {
+						return
+					}
+					bucket := &driveSkillBucket{
+						SourceID:      j.sourceID,
+						SkillName:     brandSkillName,
+						DriveFolderID: j.folderID,
+						DriveURL:      drive.FolderURL(j.folderID),
+						Files:         map[string]driveFileRecord{},
+					}
+					for _, bk := range children {
+						if bk.MimeType == drive.FolderMimeType || ShouldExclude(bk.Name, false, "brand", cfg.IncludeEnv) {
+							continue
+						}
+						fk := fileKeyFor(j.skKey, bk.Name)
+						bucket.Files[fk] = toDriveFileRecord(fk, j.skKey, bk.Name, j.folderID, bk)
+					}
+					if len(bucket.Files) > 0 {
+						driveSkills[j.skKey] = bucket
+					}
+
+				case "source":
+					for _, sf := range children {
+						if sf.MimeType != drive.FolderMimeType || IsEmbeddedCoreSkill(sf.Name) || strings.HasPrefix(sf.Name, ".") || strings.EqualFold(sf.Name, customDepsDirName) {
+							continue
+						}
+						skKey := skillKeyFor(j.sourceID, sf.Name)
+						driveSkills[skKey] = &driveSkillBucket{
+							SourceID:      j.sourceID,
+							SkillName:     sf.Name,
+							DriveFolderID: sf.ID,
+							DriveURL:      drive.FolderURL(sf.ID),
+							Files:         map[string]driveFileRecord{},
+						}
+						nextQueue = append(nextQueue, folderTask{
+							folderID:  sf.ID,
+							kind:      "skill",
+							sourceID:  j.sourceID,
+							agentType: j.agentType,
+							skKey:     skKey,
+						})
+					}
+
+				case "skill":
+					bucket := driveSkills[j.skKey]
+					if bucket == nil {
+						return
+					}
+					for _, ch := range children {
+						rel := ch.Name
+						if j.relPrefix != "" {
+							rel = j.relPrefix + "/" + ch.Name
+						}
+						if ch.MimeType == drive.FolderMimeType {
+							if ShouldExclude(rel, true, j.agentType, cfg.IncludeEnv) {
+								continue
+							}
+							nextQueue = append(nextQueue, folderTask{
+								folderID:  ch.ID,
+								kind:      "skill",
+								sourceID:  j.sourceID,
+								agentType: j.agentType,
+								skKey:     j.skKey,
+								relPrefix: rel,
+							})
+							continue
+						}
+						if ShouldExclude(rel, false, j.agentType, cfg.IncludeEnv) {
+							continue
+						}
+						fk := fileKeyFor(j.skKey, rel)
+						bucket.Files[fk] = toDriveFileRecord(fk, j.skKey, rel, j.folderID, ch)
+					}
+
+				case "depsRoot":
+					for _, sf := range children {
+						if sf.MimeType != drive.FolderMimeType {
+							continue
+						}
+						id := strings.ToLower(strings.TrimSpace(sf.Name))
+						driveDeps[id] = &driveCustomDepInfo{
+							ID:            id,
+							DriveFolderID: sf.ID,
+							DriveURL:      drive.FolderURL(sf.ID),
+							Files:         map[string]driveFileRecord{},
+						}
+						nextQueue = append(nextQueue, folderTask{
+							folderID: sf.ID,
+							kind:     "depDir",
+							depID:    id,
+						})
+					}
+
+				case "depDir":
+					info := driveDeps[j.depID]
+					if info == nil {
+						return
+					}
+					for _, ch := range children {
+						rel := ch.Name
+						if j.relPrefix != "" {
+							rel = j.relPrefix + "/" + ch.Name
+						}
+						if ch.MimeType == drive.FolderMimeType {
+							nextQueue = append(nextQueue, folderTask{
+								folderID:  ch.ID,
+								kind:      "depDir",
+								depID:     j.depID,
+								relPrefix: rel,
+							})
+							continue
+						}
+						info.Files[strings.ToLower(rel)] = toDriveFileRecord(strings.ToLower(rel), "", rel, j.folderID, ch)
+					}
+				}
+			}(job)
+		}
+		wg.Wait()
+		queue = nextQueue
+	}
 }
 
 func (m *Manager) getSkillPinLockedFromSnap(snap ledgerDoc, driveFolderID, skillKey string) FolderPin {
@@ -486,14 +653,8 @@ func (m *Manager) getSkillPinLockedFromSnap(snap ledgerDoc, driveFolderID, skill
 func computeSkillFolderStatus(pin FolderPin, e SkillEntry) FolderStatus {
 	switch pin {
 	case PinDriveOnly:
-		if e.LocalOnlyCount > 0 || e.ModifiedCount > 0 || e.ConflictCount > 0 {
-			return FolderOutOfSync
-		}
 		return FolderDriveOnly
 	case PinLocalOnly:
-		if e.DriveOnlyCount > 0 || e.ModifiedCount > 0 || e.ConflictCount > 0 {
-			return FolderOutOfSync
-		}
 		return FolderLocalOnly
 	default:
 		if e.OutOfSyncCount > 0 {
@@ -547,50 +708,6 @@ func walkLocalSkillFiles(skillDir, skKey, agentType string, includeEnv bool, out
 		}
 		return nil
 	})
-}
-
-func walkDriveSkillFiles(ctx context.Context, cli drive.Client, folderID, prefix, skKey, agentType string, includeEnv bool, out map[string]driveFileRecord) error {
-	children, err := cli.ListChildren(ctx, folderID)
-	if err != nil {
-		return err
-	}
-	for _, ch := range children {
-		rel := ch.Name
-		if prefix != "" {
-			rel = prefix + "/" + ch.Name
-		}
-		if ch.MimeType == drive.FolderMimeType {
-			if ShouldExclude(rel, true, agentType, includeEnv) {
-				continue
-			}
-			_ = walkDriveSkillFiles(ctx, cli, ch.ID, rel, skKey, agentType, includeEnv, out)
-			continue
-		}
-		if ShouldExclude(rel, false, agentType, includeEnv) {
-			continue
-		}
-		fKey := fileKeyFor(skKey, rel)
-		out[fKey] = toDriveFileRecord(fKey, skKey, rel, folderID, ch)
-	}
-	return nil
-}
-
-func walkDriveCustomDeps(ctx context.Context, cli drive.Client, depsRootID string, out map[string]*driveCustomDepInfo) {
-	subfolders, err := cli.ListSubfolders(ctx, depsRootID)
-	if err != nil {
-		return
-	}
-	for _, sf := range subfolders {
-		id := strings.ToLower(strings.TrimSpace(sf.Name))
-		info := &driveCustomDepInfo{
-			ID:            id,
-			DriveFolderID: sf.ID,
-			DriveURL:      drive.FolderURL(sf.ID),
-			Files:         map[string]driveFileRecord{},
-		}
-		_ = walkDriveDepTree(ctx, cli, sf.ID, "", info.Files)
-		out[id] = info
-	}
 }
 
 func walkDriveDepTree(ctx context.Context, cli drive.Client, folderID, prefix string, out map[string]driveFileRecord) error {
@@ -854,6 +971,12 @@ func (m *Manager) mergeRemoteManifest(ctx context.Context, cli drive.Client, top
 		if ch.MimeType == drive.FolderMimeType || !strings.EqualFold(ch.Name, manifestFileName) {
 			continue
 		}
+		m.mu.Lock()
+		sameManifest := m.remoteManifestMod != "" && m.remoteManifestMod == ch.ID+"::"+ch.ModifiedTime
+		m.mu.Unlock()
+		if sameManifest {
+			return
+		}
 		raw, err := cli.ReadFile(ctx, ch.ID)
 		if err != nil {
 			return
@@ -863,18 +986,40 @@ func (m *Manager) mergeRemoteManifest(ctx context.Context, cli drive.Client, top
 			return
 		}
 		m.mu.Lock()
+		m.remoteManifestMod = ch.ID + "::" + ch.ModifiedTime
 		changed := false
 		for k, rs := range remote.Skills {
-			if _, ok := m.manifest.Skills[k]; !ok {
+			cur, ok := m.manifest.Skills[k]
+			if !ok || (rs.AnalyzedAt != "" && rs.AnalyzedAt > cur.AnalyzedAt) {
 				m.manifest.Skills[k] = rs
 				changed = true
 			}
 		}
 		for id, rd := range remote.CustomDeps {
-			if _, ok := m.manifest.CustomDeps[id]; !ok {
+			cur, ok := m.manifest.CustomDeps[id]
+			if !ok {
 				// Preserve remote definition cleanly without assuming Drive local path already exists.
 				m.manifest.CustomDeps[id] = rd
 				changed = true
+			} else if len(rd.SkillKeys) > 0 {
+				set := map[string]bool{}
+				for _, s := range cur.SkillKeys {
+					set[s] = true
+				}
+				before := len(set)
+				for _, s := range rd.SkillKeys {
+					set[s] = true
+				}
+				if len(set) > before {
+					merged := make([]string, 0, len(set))
+					for s := range set {
+						merged = append(merged, s)
+					}
+					sort.Strings(merged)
+					cur.SkillKeys = merged
+					m.manifest.CustomDeps[id] = cur
+					changed = true
+				}
 			}
 		}
 		if changed {
@@ -891,6 +1036,3 @@ func abs64(v int64) int64 {
 	}
 	return v
 }
-
-var _ = errors.Is
-var _ = fmt.Sprintf

@@ -7,6 +7,7 @@ build/bin/
 node_modules/
 frontend/node_modules/
 frontend/dist/
+frontend/package.json.md5
 
 # Wails generated artifacts
 .wails/

@@ -63,7 +63,7 @@ func NewManager(baseDir string, tracker *tasks.Tracker, logger *logs.Logger) (*M
 		now:        time.Now,
 		loc:        time.Local,
 		checkBusy:  defaultIsActivelyWritten,
-		trashLocal: moveToRecycleBin,
+		trashLocal: sync2way.MoveToRecycleBin,
 	}
 	raw, err := os.ReadFile(m.ledgerPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -122,7 +122,7 @@ func (m *Manager) ScanWithDrive(ctx context.Context, cli drive.Client, cfg Confi
 }
 
 func defaultIsActivelyWritten(path string, st os.FileInfo, now time.Time) bool {
-	if isFileWriteLocked(path) {
+	if sync2way.IsFileWriteLocked(path) {
 		return true
 	}
 	if st != nil {
@@ -756,15 +756,6 @@ func isOpenRootEligible(it ClipItem, rec *localRecord, pin FolderPin, organizeLo
 	return it.Status != StatusSynced || (organizeLocal && (it.Kind == "video" || it.SessionDate < currentSession || (rec != nil && !rec.alreadySyncedL)))
 }
 
-// ReadNotePreview reads up to 64 KB of a local time-range .txt file for inline preview in the UI.
-func ReadNotePreview(path string) (string, error) {
-	return sync2way.ReadLocalTextPreview(path, 64*1024)
-}
-
-// ReadRemoteNotePreview reads up to 64 KB of a Drive-only time-range .txt file for inline preview.
-func ReadRemoteNotePreview(ctx context.Context, cli drive.Client, driveFileID string) (string, error) {
-	return sync2way.ReadRemoteTextPreview(ctx, cli, driveFileID, 64*1024)
-}
 
 func (m *Manager) saveLedgerLocked() error {
 	raw, err := json.MarshalIndent(m.ledger, "", "  ")

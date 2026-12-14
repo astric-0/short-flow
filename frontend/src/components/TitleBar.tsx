@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpCircle,
@@ -126,6 +126,7 @@ export function TitleBar({
   const mapTaskStage = (stage?: string): NavSection => {
     if (stage === 'obs') return 'obs';
     if (stage === 'assets') return 'assets';
+    if (stage === 'skills') return 'skills';
     if (stage === 'to_be_uploaded') return 'to_be_uploaded';
     if (stage === 'uploaded') return 'uploaded';
     return 'drafts';
@@ -273,7 +274,12 @@ export function TitleBar({
                       <button
                         type="button"
                         onClick={() => {
-                          if (t.shortId || t.stage === 'obs') {
+                          if (t.stage === 'settings') {
+                            onOpenSettings();
+                            setPopoverOpen(false);
+                            return;
+                          }
+                          if (t.shortId || t.stage === 'obs' || t.stage === 'assets' || t.stage === 'skills') {
                             onJumpToTask(mapTaskStage(t.stage), t.shortId);
                             setPopoverOpen(false);
                           }

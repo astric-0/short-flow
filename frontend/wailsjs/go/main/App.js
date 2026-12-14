@@ -274,10 +274,6 @@ export function ReadChannelProfile() {
   return window['go']['main']['App']['ReadChannelProfile']();
 }
 
-export function ReadOBSNotePreview(arg1, arg2) {
-  return window['go']['main']['App']['ReadOBSNotePreview'](arg1, arg2);
-}
-
 export function ReloadAgents() {
   return window['go']['main']['App']['ReloadAgents']();
 }
@@ -338,20 +334,12 @@ export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
 }
 
-export function SaveShortBrief(arg1, arg2) {
-  return window['go']['main']['App']['SaveShortBrief'](arg1, arg2);
-}
-
 export function SaveShortMetadata(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SaveShortMetadata'](arg1, arg2, arg3, arg4);
 }
 
 export function SaveSkillsConfig(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['SaveSkillsConfig'](arg1, arg2, arg3, arg4, arg5);
-}
-
-export function SaveStylePresets(arg1) {
-  return window['go']['main']['App']['SaveStylePresets'](arg1);
 }
 
 export function ScanAssetsWithDrive() {

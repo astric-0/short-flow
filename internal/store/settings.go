@@ -58,13 +58,6 @@ func DefaultSkillSources(baseDir string) []SkillSourceConfig {
 		all := append([]string{home}, parts...)
 		return filepath.Join(all...)
 	}
-	dirExists := func(p string) bool {
-		if p == "" {
-			return false
-		}
-		st, err := os.Stat(p)
-		return err == nil && st.IsDir()
-	}
 	agyDir := joinHome(".gemini", "config", "skills")
 	claudeDir := joinHome(".claude", "skills")
 	geminiDir := joinHome(".gemini", "skills")
@@ -74,10 +67,10 @@ func DefaultSkillSources(baseDir string) []SkillSourceConfig {
 
 	return []SkillSourceConfig{
 		{ID: "agy", Label: "Antigravity (agy)", AgentType: "agy", LocalDir: agyDir, Enabled: true, BuiltIn: true},
-		{ID: "claude", Label: "Claude Code", AgentType: "claude", LocalDir: claudeDir, Enabled: dirExists(claudeDir), BuiltIn: true},
-		{ID: "gemini", Label: "Gemini CLI", AgentType: "gemini", LocalDir: geminiDir, Enabled: dirExists(geminiDir), BuiltIn: true},
-		{ID: "copilot", Label: "GitHub Copilot", AgentType: "copilot", LocalDir: copilotDir, Enabled: dirExists(copilotDir), BuiltIn: true},
-		{ID: "agents", Label: "Shared Agents (.agents)", AgentType: "agents", LocalDir: agentsDir, Enabled: dirExists(agentsDir), BuiltIn: true},
+		{ID: "claude", Label: "Claude Code", AgentType: "claude", LocalDir: claudeDir, Enabled: true, BuiltIn: true},
+		{ID: "gemini", Label: "Gemini CLI", AgentType: "gemini", LocalDir: geminiDir, Enabled: true, BuiltIn: true},
+		{ID: "copilot", Label: "GitHub Copilot", AgentType: "copilot", LocalDir: copilotDir, Enabled: true, BuiltIn: true},
+		{ID: "agents", Label: "Shared Agents (.agents)", AgentType: "agents", LocalDir: agentsDir, Enabled: true, BuiltIn: true},
 		{ID: "shortflow-brand", Label: "ShortFlow Brand Brain", AgentType: "brand", LocalDir: brandDir, Enabled: true, BuiltIn: true},
 	}
 }

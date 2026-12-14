@@ -10,7 +10,6 @@ import type {
   BrandBrainState,
   BrandProfile,
   CacheClearResult,
-  CacheStats,
   DriveItem,
   FeedbackNote,
   FeedbackResult,
@@ -37,8 +36,6 @@ import type {
   SkillSourceConfig,
   SkillsScanState,
   SkillStatus,
-  StylePreset,
-  TaskItem,
   UpdateInfo,
 } from './types';
 
@@ -60,7 +57,6 @@ export const api = {
   setSidebarCollapsed: (collapsed: boolean): Promise<Settings> =>
     getApp().SetSidebarCollapsed(collapsed),
   pickCacheDir: (): Promise<Settings> => getApp().PickCacheDir(),
-  getCacheStats: (): Promise<CacheStats> => getApp().GetCacheStats(),
   clearCache: (scope: 'uploaded_and_previews' | 'all'): Promise<CacheClearResult> =>
     getApp().ClearCache(scope),
   pickExtraContextDir: (): Promise<Settings> => getApp().PickExtraContextDir(),
@@ -136,8 +132,6 @@ export const api = {
     getApp().SplitBatchFolderByName(sourceShortId),
   confirmSingleShort: (shortId: string): Promise<PipelineSnapshot> =>
     getApp().ConfirmSingleShort(shortId),
-  saveShortBrief: (shortId: string, brief: AIBrief): Promise<PipelineSnapshot> =>
-    getApp().SaveShortBrief(shortId, brief),
   prepareAgentPrompt: (shortId: string, regenerationNote: string): Promise<AgentPromptInfo> =>
     getApp().PrepareAgentPrompt(shortId, regenerationNote),
   runAgentPackaging: (
@@ -159,16 +153,11 @@ export const api = {
     getApp().SaveShortMetadata(shortId, meta, markReady, reasonTags),
   markAsUploaded: (shortId: string, youtubeUrl: string): Promise<PipelineSnapshot> =>
     getApp().MarkAsUploaded(shortId, youtubeUrl),
-  listAgents: (): Promise<AgentStatus[]> => getApp().ListAgents(),
   reloadAgents: (): Promise<AgentStatus[]> => getApp().ReloadAgents(),
   installCoreSkill: (): Promise<SkillStatus> => getApp().InstallCoreSkill(),
-  readChannelProfile: (): Promise<string> => getApp().ReadChannelProfile(),
   saveChannelProfile: (content: string): Promise<void> => getApp().SaveChannelProfile(content),
-  readBrandBrain: (): Promise<BrandBrainState> => getApp().ReadBrandBrain(),
   saveBrandProfile: (profile: BrandProfile, rawOverride: string): Promise<BrandBrainState> =>
     getApp().SaveBrandProfile(profile, rawOverride),
-  saveStylePresets: (presets: StylePreset[]): Promise<BrandBrainState> =>
-    getApp().SaveStylePresets(presets),
   runChannelAudit: (channelHint: string, effortOverride: string): Promise<BrandBrainState> =>
     getApp().RunChannelAudit(channelHint, effortOverride),
   openAgentsFile: (): Promise<void> => getApp().OpenAgentsFile(),
@@ -176,7 +165,6 @@ export const api = {
   openLogsDir: (): Promise<void> => getApp().OpenLogsDir(),
   openCacheDir: (): Promise<void> => getApp().OpenCacheDir(),
   openPath: (target: string): Promise<void> => getApp().OpenPath(target),
-  getOBSScanState: (): Promise<OBSScanState> => getApp().GetOBSScanState(),
   scanOBSWithDrive: (): Promise<OBSScanState> => getApp().ScanOBSWithDrive(),
   pickOBSLocalDir: (): Promise<OBSScanState> => getApp().PickOBSLocalDir(),
   getOBSMigrationInfo: (oldDriveFolderId: string): Promise<OBSMigrationInfo> =>
@@ -209,8 +197,6 @@ export const api = {
     getApp().FreeUpOBSSyncedLocal(sessionDate, autoPinDriveOnly),
   trashOBSSyncedDrive: (sessionDate: string, autoPinLocalOnly: boolean): Promise<OBSFreeUpResult> =>
     getApp().TrashOBSSyncedDrive(sessionDate, autoPinLocalOnly),
-  readOBSNotePreview: (filePath: string, driveFileId: string): Promise<string> =>
-    getApp().ReadOBSNotePreview(filePath, driveFileId),
   pushOBSItems: (
     itemKeys: string[],
     resolutions: Record<string, OBSConflictResolution> | null
@@ -221,7 +207,6 @@ export const api = {
     getApp().TrashOBSItems(itemKeys, target),
   prepareOBSPreview: (itemKey: string): Promise<AssetPreviewData> =>
     getApp().PrepareOBSPreview(itemKey),
-  getAssetsScanState: (): Promise<AssetsScanState> => getApp().GetAssetsScanState(),
   scanAssetsWithDrive: (): Promise<AssetsScanState> => getApp().ScanAssetsWithDrive(),
   pickAssetsLocalDir: (): Promise<AssetsScanState> => getApp().PickAssetsLocalDir(),
   getAssetsMigrationInfo: (oldDriveFolderId: string): Promise<OBSMigrationInfo> =>
@@ -263,7 +248,6 @@ export const api = {
     getApp().TrashAssetsSyncedDrive(relPath, autoPinLocalOnly),
   prepareAssetPreview: (itemKey: string): Promise<AssetPreviewData> =>
     getApp().PrepareAssetPreview(itemKey),
-  getSkillsScanState: (): Promise<SkillsScanState> => getApp().GetSkillsScanState(),
   scanSkillsWithDrive: (): Promise<SkillsScanState> => getApp().ScanSkillsWithDrive(),
   saveSkillsConfig: (
     driveFolderId: string,
@@ -323,9 +307,7 @@ export const api = {
   executeSkillInstallPlan: (req: SkillExecuteInstallRequest): Promise<SkillsActionResult> =>
     getApp().ExecuteSkillInstallPlan(req),
   openExternalUrl: (url: string): Promise<void> => getApp().OpenExternalURL(url),
-  listTasks: (): Promise<TaskItem[]> => getApp().ListTasks(),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),
-  getUpdateState: (): Promise<UpdateInfo> => getApp().GetUpdateState(),
   checkForUpdates: (): Promise<UpdateInfo> => getApp().CheckForUpdates(),
   applySelfUpdate: (): Promise<UpdateInfo> => getApp().ApplySelfUpdate(),
   minimizeWindow: (): Promise<void> => getApp().MinimizeWindow(),

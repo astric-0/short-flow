@@ -420,9 +420,9 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	if err != nil || syncRes.State.SyncedCount != 2 || syncRes.State.LocalOnlyCount != 0 {
 		t.Fatalf("SyncOBSClips failed: %v (%+v)", err, syncRes)
 	}
-	noteText, err := app.ReadOBSNotePreview(obsNotes, "")
-	if err != nil || !strings.Contains(noteText, "Payoff") {
-		t.Fatalf("ReadOBSNotePreview failed: %v (%q)", err, noteText)
+	obsPreview, err := app.PrepareOBSPreview(syncRes.State.CurrentSessionDate + "/session-markers.txt")
+	if err != nil || !strings.Contains(obsPreview.Text, "Payoff") {
+		t.Fatalf("PrepareOBSPreview failed: %v (%+v)", err, obsPreview)
 	}
 	renKey := syncRes.State.CurrentSessionDate + "/replay-clip.mkv"
 	renOut, err := app.RenameOBSItem(renKey, "Winning Clip")
@@ -431,10 +431,11 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	}
 	// Put a Drive-only file in session date folder & verify live DownloadOBSItem + Remote Note Preview.
 	todayFolder, _ := fd.EnsureFolder(context.Background(), obsFolder.ID, syncRes.State.CurrentSessionDate)
-	remoteTxt := fd.addFile(todayFolder.ID, "remote-log.txt", []byte("[02:00] Drive Only Marker"))
-	remotePreview, err := app.ReadOBSNotePreview("", remoteTxt.ID)
-	if err != nil || !strings.Contains(remotePreview, "Drive Only Marker") {
-		t.Fatalf("ReadOBSNotePreview (remote) failed: %v (%q)", err, remotePreview)
+	fd.addFile(todayFolder.ID, "remote-log.txt", []byte("[02:00] Drive Only Marker"))
+	app.ScanOBSWithDrive()
+	remotePreview, err := app.PrepareOBSPreview(syncRes.State.CurrentSessionDate + "/remote-log.txt")
+	if err != nil || !strings.Contains(remotePreview.Text, "Drive Only Marker") {
+		t.Fatalf("PrepareOBSPreview (remote) failed: %v (%+v)", err, remotePreview)
 	}
 	dlRes, err := app.DownloadOBSItem(syncRes.State.CurrentSessionDate+"/remote-log.txt", false)
 	if err != nil || dlRes.NeedsConfirm {
