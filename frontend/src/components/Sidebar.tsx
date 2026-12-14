@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Archive,
+  Boxes,
   CheckCircle2,
   Film,
   Layers,
@@ -18,6 +19,7 @@ import type {
   OAuthStatus,
   OBSScanState,
   PipelineSnapshot,
+  SkillsScanState,
   SkillStatus,
 } from '../types';
 
@@ -33,6 +35,7 @@ interface SidebarProps {
   pipeline: PipelineSnapshot;
   obs?: OBSScanState;
   assets?: AssetsScanState;
+  skillsSync?: SkillsScanState;
 }
 
 interface SidebarNavItem {
@@ -55,9 +58,11 @@ export function Sidebar({
   pipeline,
   obs,
   assets,
+  skillsSync,
 }: SidebarProps) {
   const obsPending = obs?.outOfSyncCount ?? 0;
   const assetsPending = assets?.outOfSyncCount ?? 0;
+  const skillsPending = (skillsSync?.outOfSyncCount ?? 0) + (skillsSync?.customDepsOutOfSync ?? 0);
   const draftsCount = (pipeline?.drafts?.length ?? 0) + (pipeline?.looseDrafts?.length ?? 0);
   const toBeUploadedCount = pipeline?.toBeUploaded?.length ?? 0;
   const uploadedCount = pipeline?.uploaded?.length ?? 0;
@@ -76,6 +81,13 @@ export function Sidebar({
       badge: assetsPending,
       hasAlert: assetsPending > 0,
       icon: <Layers size={16} />,
+    },
+    {
+      id: 'skills',
+      label: 'Skills',
+      badge: skillsPending,
+      hasAlert: skillsPending > 0,
+      icon: <Boxes size={16} />,
     },
     {
       id: 'drafts',

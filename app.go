@@ -15,6 +15,7 @@ import (
 	"short-flow/internal/media"
 	"short-flow/internal/obs"
 	"short-flow/internal/pipeline"
+	"short-flow/internal/skillsync"
 	"short-flow/internal/store"
 	"short-flow/internal/tasks"
 	"short-flow/internal/updater"
@@ -58,6 +59,7 @@ type BootstrapState struct {
 	BrandBrain     BrandBrainState     `json:"brandBrain"`
 	OBS            obs.ScanState       `json:"obs"`
 	Assets         assetsync.ScanState `json:"assets"`
+	SkillsSync     skillsync.ScanState `json:"skillsSync"`
 	Update         updater.UpdateInfo  `json:"update"`
 	Tasks          []tasks.Task        `json:"tasks"`
 	Pipeline       pipeline.Snapshot   `json:"pipeline"`
@@ -84,6 +86,7 @@ type App struct {
 	media       *media.Server
 	obs         *obs.Manager
 	assets      *assetsync.Manager
+	skillsMgr   *skillsync.Manager
 	updater     *updater.Manager
 	pipeline    *pipeline.Service
 	tasks       *tasks.Tracker
@@ -215,6 +218,9 @@ func newAppWithDeps(d appDeps) (*App, error) {
 			if t.Stage == "assets" {
 				prot["assets_preview"] = true
 			}
+			if t.Stage == "obs" {
+				prot["obs_preview"] = true
+			}
 		}
 		return prot
 	})
@@ -236,6 +242,7 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		_ = mediaSrv.Close()
 		return nil, err
 	}
+	obsMgr.ConfigureMedia(cacheMgr, mediaSrv)
 	a.obs = obsMgr
 
 	assetsMgr, err := assetsync.NewManager(d.baseDir, cacheMgr, mediaSrv, a.tasks, logger)
@@ -244,6 +251,13 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		return nil, err
 	}
 	a.assets = assetsMgr
+
+	skillsSyncMgr, err := skillsync.NewManager(d.baseDir, a.tasks, logger, a.lookPath)
+	if err != nil {
+		_ = mediaSrv.Close()
+		return nil, err
+	}
+	a.skillsMgr = skillsSyncMgr
 
 	a.updater = updater.NewManager(updater.ManagerConfig{
 		BaseDir:        d.baseDir,
@@ -353,6 +367,7 @@ func (a *App) GetBootstrapState() BootstrapState {
 		BrandBrain:     bb,
 		OBS:            a.GetOBSScanState(),
 		Assets:         a.GetAssetsScanState(),
+		SkillsSync:     a.GetSkillsScanState(),
 		Update:         a.GetUpdateState(),
 		Tasks:          a.tasks.List(),
 		Pipeline:       a.pipeline.Snapshot(),
@@ -1285,6 +1300,66 @@ func (a *App) TrashOBSItem(itemKey string, target obs.TrashTarget) (obs.ActionRe
 		a.emit("shortflow:obs", res.State)
 	}
 	return res, err
+}
+
+// PushOBSItems uploads selected OBS items (or all pending session items when itemKeys is empty).
+func (a *App) PushOBSItems(itemKeys []string, resolutions map[string]obs.ConflictResolution) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return obs.ActionResult{}, err
+	}
+	res, err := a.obs.PushItems(a.baseCtx(), cli, a.currentOBSConfig(), itemKeys, resolutions, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// PullOBSItems downloads selected OBS items (or all pending Drive updates when itemKeys is empty).
+func (a *App) PullOBSItems(confirmOverwrite bool, itemKeys []string) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, err := a.driveClient(a.baseCtx())
+	if err != nil {
+		return obs.ActionResult{}, err
+	}
+	res, err := a.obs.PullItems(a.baseCtx(), cli, a.currentOBSConfig(), confirmOverwrite, itemKeys, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// TrashOBSItems batch-trashes selected OBS items from local Recycle Bin and/or Google Drive Trash.
+func (a *App) TrashOBSItems(itemKeys []string, target obs.TrashTarget) (obs.ActionResult, error) {
+	if a.obs == nil {
+		return obs.ActionResult{}, errors.New("OBS manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	res, err := a.obs.TrashItems(a.baseCtx(), cli, a.currentOBSConfig(), itemKeys, target, func(progress obs.ScanState) {
+		a.emit("shortflow:obs", progress)
+	})
+	if res.State.LocalDir != "" || res.State.DriveFolderID != "" {
+		a.emit("shortflow:obs", res.State)
+	}
+	return res, err
+}
+
+// PrepareOBSPreview loads inline time-range text or loopback video stream URL for any local or Drive-only OBS item.
+func (a *App) PrepareOBSPreview(itemKey string) (obs.PreviewData, error) {
+	if a.obs == nil {
+		return obs.PreviewData{}, errors.New("OBS manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	return a.obs.PreparePreview(a.baseCtx(), cli, a.currentOBSConfig(), itemKey)
 }
 
 // SetOBSFolderPin pins a session folder as Drive Only, Local Only, or standard Syncing after checks.

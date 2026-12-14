@@ -10,20 +10,21 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
   FileText,
   Film,
   FolderOpen,
   HardDrive,
   RefreshCw,
-  Search,
   Square,
   Trash2,
   Upload,
   Video,
-  X,
 } from 'lucide-react';
+import { FilePreviewDrawer, type FilePreviewPayload } from './FilePreviewDrawer';
 import { FolderMappingCard } from './FolderMappingCard';
 import { FolderPinPill } from './FolderPinPill';
+import { SyncBatchToolbar, SyncFilterBar } from './SyncSharedBars';
 import {
   formatBytes,
   OBSConfirmPromptModal,
@@ -71,6 +72,13 @@ interface OBSSyncViewProps {
   onUploadFolder: (sessionDate: string, conflictMode: OBSConflictResolution) => Promise<OBSActionResult>;
   onDownloadItem: (itemKey: string, confirmOverwrite: boolean) => Promise<OBSActionResult>;
   onDownloadFolder: (sessionDate: string, confirmOverwrite: boolean) => Promise<OBSActionResult>;
+  onPushItems: (
+    itemKeys: string[],
+    resolutions: Record<string, OBSConflictResolution> | null
+  ) => Promise<OBSActionResult>;
+  onPullItems: (confirmOverwrite: boolean, itemKeys: string[]) => Promise<OBSActionResult>;
+  onTrashItems: (itemKeys: string[], target: OBSTrashTarget) => Promise<OBSActionResult>;
+  onPreparePreview: (itemKey: string) => Promise<FilePreviewPayload>;
   onRenameItem: (itemKey: string, newName: string) => Promise<OBSActionResult>;
   onTrashItem: (itemKey: string, target: OBSTrashTarget) => Promise<OBSActionResult>;
   onSetFolderPin: (sessionDate: string, pin: OBSFolderPin, confirm: boolean) => Promise<OBSActionResult>;
@@ -79,7 +87,6 @@ interface OBSSyncViewProps {
   onCancelTask: (taskId: string) => void;
   onBrowseFolders: (parentId: string) => Promise<DriveItem[]>;
   onCreateFolder: (parentId: string, name: string) => Promise<DriveItem>;
-  onReadNotePreview: (filePath: string, driveFileId: string) => Promise<string>;
   onOpenPath: (path: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
   onJumpToSetup: () => void;
@@ -118,6 +125,10 @@ export function OBSSyncView({
   onUploadFolder,
   onDownloadItem,
   onDownloadFolder,
+  onPushItems,
+  onPullItems,
+  onTrashItems,
+  onPreparePreview,
   onRenameItem,
   onTrashItem,
   onSetFolderPin,
@@ -126,7 +137,6 @@ export function OBSSyncView({
   onCancelTask,
   onBrowseFolders,
   onCreateFolder,
-  onReadNotePreview,
   onOpenPath,
   onOpenExternalUrl,
   onJumpToSetup,
@@ -136,8 +146,12 @@ export function OBSSyncView({
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
   const [rescanning, setRescanning] = useState(false);
 
+  const [selectedMap, setSelectedMap] = useState<Record<string, boolean>>({});
+  const [trashBatch, setTrashBatch] = useState<OBSClipItem[] | null>(null);
+
   const [previewItem, setPreviewItem] = useState<OBSClipItem | null>(null);
-  const [previewText, setPreviewText] = useState('');
+  const [previewData, setPreviewData] = useState<FilePreviewPayload | null>(null);
+  const [previewError, setPreviewError] = useState('');
   const [loadingPreview, setLoadingPreview] = useState(false);
 
   const [renameTarget, setRenameTarget] = useState<OBSClipItem | null>(null);
@@ -154,6 +168,27 @@ export function OBSSyncView({
     () => (tasks ?? []).find((t) => t.status === 'running' && t.stage === 'obs'),
     [tasks]
   );
+
+  const allItemsMap = useMemo(() => {
+    const map = new Map<string, OBSClipItem>();
+    for (const grp of scan?.sessions ?? []) {
+      for (const it of grp.items ?? []) {
+        map.set(it.key, it);
+      }
+    }
+    return map;
+  }, [scan?.sessions]);
+
+  const selectedItems = useMemo(() => {
+    const list: OBSClipItem[] = [];
+    Object.entries(selectedMap).forEach(([k, checked]) => {
+      if (checked) {
+        const it = allItemsMap.get(k);
+        if (it) list.push(it);
+      }
+    });
+    return list;
+  }, [selectedMap, allItemsMap]);
 
   const filteredSessions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -566,15 +601,76 @@ export function OBSSyncView({
 
   const handleOpenPreview = async (it: OBSClipItem) => {
     setPreviewItem(it);
+    setPreviewData(null);
+    setPreviewError('');
     setLoadingPreview(true);
-    setPreviewText('');
     try {
-      const content = await onReadNotePreview(it.sourcePath || '', it.driveFileId || '');
-      setPreviewText(content);
+      const data = await onPreparePreview(it.key);
+      setPreviewData(data);
     } catch (e: any) {
-      setPreviewText(`Unable to read preview: ${e?.message || String(e)}`);
+      setPreviewError(e?.message || String(e));
     } finally {
       setLoadingPreview(false);
+    }
+  };
+
+  const handlePushBatch = async (
+    itemKeys: string[],
+    resolutions: Record<string, OBSConflictResolution> | null,
+    successText: string
+  ) => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await onPushItems(itemKeys, resolutions);
+      if (res.conflicts && res.conflicts.length > 0) {
+        setConflictModal({
+          sourceAction: 'push_local',
+          itemKeys,
+          conflicts: res.conflicts,
+        });
+        return;
+      }
+      setSelectedMap({});
+      applyActionFeedback(res, successText);
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePullBatch = async (
+    itemKeys: string[],
+    confirmOverwrite: boolean,
+    successText: string
+  ) => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await onPullItems(confirmOverwrite, itemKeys);
+      if (res.needsConfirm && res.confirmReason === 'overwrite_local' && !confirmOverwrite) {
+        setConfirmPrompt({
+          title: 'Overwrite Local OBS Files?',
+          message:
+            res.message ||
+            'Some selected files already exist locally with different sizes. Move old local copies to Windows Recycle Bin and download from Drive?',
+          confirmLabel: 'Move Old to Recycle Bin & Pull',
+          onConfirm: async () => {
+            setConfirmPrompt(null);
+            await handlePullBatch(itemKeys, true, successText);
+          },
+        });
+        return;
+      }
+      setSelectedMap({});
+      applyActionFeedback(res, successText);
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -658,17 +754,58 @@ export function OBSSyncView({
           )}
 
           {!runningOBSTask ? (
-            <button
-              type="button"
-              disabled={busy || !driveConnected || !scan.localDir || !scan.driveFolderId || openRootCount === 0}
-              onClick={() => handleSyncOpenClips(null)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-white font-semibold hover:opacity-90 disabled:opacity-45"
-              style={{ background: 'var(--accent)' }}
-              title="Processes only loose unorganized files sitting at your OBS root folder"
-            >
-              <Upload size={13} />
-              {openRootCount > 0 ? `Sync Open Clips (${openRootCount})` : 'Sync Open Clips (0)'}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  !driveConnected ||
+                  !scan.localDir ||
+                  !scan.driveFolderId ||
+                  (scan.pullDriveCount ?? 0) === 0
+                }
+                onClick={() =>
+                  handlePullBatch([], false, 'Pulled missing/updated clips & notes from Drive.')
+                }
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 font-semibold hover:opacity-90 disabled:opacity-45"
+                title="Download all missing or updated Drive clips/notes across session folders"
+              >
+                <Download size={13} />
+                ↓ Pull Drive ({scan.pullDriveCount ?? 0})
+              </button>
+
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  !driveConnected ||
+                  !scan.localDir ||
+                  !scan.driveFolderId ||
+                  (scan.pushLocalCount ?? 0) === 0
+                }
+                onClick={() =>
+                  handlePushBatch([], null, 'Pushed all local-only & modified clips/notes to Drive.')
+                }
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border font-semibold hover:opacity-90 disabled:opacity-45"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                title="Upload all local-only or modified session clips & notes to Drive"
+              >
+                <Upload size={13} />
+                ↑ Push Local ({scan.pushLocalCount ?? 0})
+              </button>
+
+              <button
+                type="button"
+                disabled={busy || !driveConnected || !scan.localDir || !scan.driveFolderId || openRootCount === 0}
+                onClick={() => handleSyncOpenClips(null)}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-white font-semibold hover:opacity-90 disabled:opacity-45"
+                style={{ background: 'var(--accent)' }}
+                title="Processes only loose unorganized files sitting at your OBS root folder"
+              >
+                <Upload size={13} />
+                {openRootCount > 0 ? `Sync Open Clips (${openRootCount})` : 'Sync Open Clips (0)'}
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -784,70 +921,67 @@ export function OBSSyncView({
 
       {/* Filter Bar & Merged Session List */}
       {(scan.localDir || scan.driveFolderId) && (
-        <div className="flex flex-col lg:flex-row gap-4 flex-1 min-h-0">
-          <div className="flex-1 flex flex-col gap-3 min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1">
-                {(
-                  [
-                    ['all', 'All Files'],
-                    ['out_of_sync', `Out of Sync (${scan.outOfSyncCount ?? 0})`],
-                    ['local_only', `Local Only (${scan.localOnlyCount ?? 0})`],
-                    ['drive_only', `Drive Only (${scan.driveOnlyCount ?? 0})`],
-                    ['synced', `Synced (${scan.syncedCount ?? 0})`],
-                  ] as const
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setFilter(k)}
-                    className="px-2.5 py-1 rounded-lg border font-medium text-[11px]"
-                    style={{
-                      background: filter === k ? 'var(--bg-card)' : 'transparent',
-                      borderColor: filter === k ? 'var(--border-main)' : 'transparent',
-                      color: filter === k ? 'var(--text-main)' : 'var(--text-muted)',
-                    }}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next: Record<string, boolean> = {};
-                    const allOpen = filteredSessions.every(
-                      (g) => expandedOverrides[g.sessionDate] ?? g.autoExpanded
-                    );
-                    filteredSessions.forEach((g) => {
-                      next[g.sessionDate] = !allOpen;
-                    });
-                    setExpandedOverrides(next);
-                  }}
-                  className="px-2.5 py-1 rounded-lg border text-[11px] hover:opacity-85"
-                  style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                >
-                  Toggle All
-                </button>
-                <div className="relative w-52">
-                  <Search
-                    size={12}
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    style={{ color: 'var(--text-muted)' }}
-                  />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search clips or dates..."
-                    className="w-full pl-7 pr-2.5 py-1 rounded-lg border text-[11px] outline-none"
-                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                  />
-                </div>
-              </div>
+        <div className="flex flex-col gap-3 flex-1 min-h-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex-1 min-w-[280px]">
+              <SyncFilterBar
+                options={[
+                  { id: 'all', label: 'All Files' },
+                  { id: 'out_of_sync', label: `Out of Sync (${scan.outOfSyncCount ?? 0})` },
+                  { id: 'local_only', label: `Local Only (${scan.localOnlyCount ?? 0})` },
+                  { id: 'drive_only', label: `Drive Only (${scan.driveOnlyCount ?? 0})` },
+                  { id: 'synced', label: `Synced (${scan.syncedCount ?? 0})` },
+                ]}
+                activeFilter={filter}
+                onSelectFilter={setFilter}
+                search={search}
+                onSearchChange={setSearch}
+                searchPlaceholder="Search clips or dates..."
+              />
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next: Record<string, boolean> = {};
+                const allOpen = filteredSessions.every(
+                  (g) => expandedOverrides[g.sessionDate] ?? g.autoExpanded
+                );
+                filteredSessions.forEach((g) => {
+                  next[g.sessionDate] = !allOpen;
+                });
+                setExpandedOverrides(next);
+              }}
+              className="px-2.5 py-1.5 rounded-lg border text-[11px] hover:opacity-85 shrink-0"
+              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            >
+              Toggle All
+            </button>
+          </div>
+
+          <SyncBatchToolbar
+            selectedCount={selectedItems.length}
+            itemNoun="clip(s)"
+            busy={busy}
+            canPull={selectedItems.some((i) => i.canDownload) && driveConnected}
+            canPush={selectedItems.some((i) => i.canUpload) && driveConnected && Boolean(scan.driveFolderId)}
+            canTrash={selectedItems.some((i) => i.canTrash)}
+            onClear={() => setSelectedMap({})}
+            onPullSelected={() =>
+              handlePullBatch(
+                selectedItems.filter((i) => i.canDownload).map((i) => i.key),
+                false,
+                'Pulled selected OBS files from Google Drive.'
+              )
+            }
+            onPushSelected={() =>
+              handlePushBatch(
+                selectedItems.filter((i) => i.canUpload).map((i) => i.key),
+                null,
+                'Pushed selected OBS files to Google Drive.'
+              )
+            }
+            onTrashSelected={() => setTrashBatch(selectedItems.filter((i) => i.canTrash))}
+          />
 
             {filteredSessions.length === 0 ? (
               <div
@@ -890,6 +1024,25 @@ export function OBSSyncView({
                         }}
                       >
                         <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          {grp.items.length > 0 && (
+                            <input
+                              type="checkbox"
+                              checked={grp.items.every((i) => Boolean(selectedMap[i.key]))}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                setSelectedMap((prev) => {
+                                  const next = { ...prev };
+                                  grp.items.forEach((i) => {
+                                    if (on) next[i.key] = true;
+                                    else delete next[i.key];
+                                  });
+                                  return next;
+                                });
+                              }}
+                              title="Select all items in this session"
+                            />
+                          )}
                           {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                           {grp.folderStatus === 'out_of_sync' ? (
                             <AlertTriangle size={13} className="text-amber-400 shrink-0" />
@@ -958,7 +1111,7 @@ export function OBSSyncView({
                               style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
                               title="Recycle synced local copies in this folder (keep on Drive)"
                             >
-                              <Trash2 size={10} /> Free Local ({grp.freeableLocalCount})
+                              <Trash2 size={10} /> Free Local ({formatBytes(grp.freeableLocalBytes)})
                             </button>
                           )}
                           {grp.pin !== 'drive_only' && (grp.freeableDriveCount ?? 0) > 0 && (
@@ -1006,6 +1159,17 @@ export function OBSSyncView({
                                 style={{ borderColor: 'var(--border-main)' }}
                               >
                                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(selectedMap[it.key])}
+                                    onChange={(e) =>
+                                      setSelectedMap((prev) => ({
+                                        ...prev,
+                                        [it.key]: e.target.checked,
+                                      }))
+                                    }
+                                    title="Select for batch action"
+                                  />
                                   {it.kind === 'notes' ? (
                                     <FileText size={14} className="text-sky-400 shrink-0" />
                                   ) : (
@@ -1059,14 +1223,26 @@ export function OBSSyncView({
                                     {badge.label}
                                   </span>
 
-                                  {it.kind === 'notes' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenPreview(it)}
+                                    className="px-2 py-0.5 rounded border text-[10px] flex items-center gap-1 hover:opacity-85"
+                                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                    title={it.kind === 'notes' ? 'Read Time Ranges' : 'Preview Video Clip'}
+                                  >
+                                    <Eye size={10} />
+                                    {it.kind === 'notes' ? 'Read Ranges' : 'Preview'}
+                                  </button>
+
+                                  {grp.pin !== 'local_only' && it.driveExists && it.driveUrl && (
                                     <button
                                       type="button"
-                                      onClick={() => handleOpenPreview(it)}
-                                      className="px-2 py-0.5 rounded border text-[10px] hover:opacity-85"
+                                      onClick={() => onOpenExternalUrl(it.driveUrl!)}
+                                      className="p-1 rounded border text-sky-300 hover:opacity-85"
                                       style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      title="Open in Google Drive"
                                     >
-                                      Read Ranges
+                                      <ExternalLink size={11} />
                                     </button>
                                   )}
 
@@ -1144,39 +1320,57 @@ export function OBSSyncView({
                 })}
               </div>
             )}
-          </div>
-
-          {/* Inline Time-Range Text Preview Drawer */}
-          {previewItem && (
-            <div
-              className="w-full lg:w-80 rounded-2xl border p-3.5 flex flex-col gap-2 shrink-0 self-start"
-              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-semibold truncate">{previewItem.fileName}</div>
-                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    {previewItem.sessionDate} · Time-Range Markers
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPreviewItem(null)}
-                  className="p-1 rounded hover:opacity-75"
-                >
-                  <X size={13} />
-                </button>
-              </div>
-              <pre
-                className="p-2.5 rounded-xl border text-[11px] whitespace-pre-wrap break-words max-h-96 overflow-y-auto font-mono"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-              >
-                {loadingPreview ? 'Reading time-range file...' : previewText || '(empty file)'}
-              </pre>
-            </div>
-          )}
         </div>
       )}
+
+      {/* Video & Time-Range Preview Drawer */}
+      <FilePreviewDrawer
+        item={
+          previewItem
+            ? {
+                key: previewItem.key,
+                fileName: previewItem.fileName,
+                previewKind: previewItem.kind === 'notes' ? 'text' : 'video',
+                subtitle: `${previewItem.sessionDate}${previewItem.atRoot ? ' (root)' : ''}`,
+                sizeBytes: previewItem.sizeBytes,
+                localExists: previewItem.localExists,
+                localPath: previewItem.sourcePath,
+                driveUrl: previewItem.driveUrl,
+                canDownload: previewItem.canDownload,
+                canUpload: previewItem.canUpload,
+              }
+            : null
+        }
+        preview={previewData}
+        loading={loadingPreview}
+        error={previewError}
+        busy={busy}
+        onClose={() => {
+          setPreviewItem(null);
+          setPreviewData(null);
+          setPreviewError('');
+        }}
+        onOpenLocal={handleOpenLocalPath}
+        onOpenDrive={onOpenExternalUrl}
+        onPull={
+          previewItem?.canDownload
+            ? () => {
+                const target = previewItem;
+                setPreviewItem(null);
+                handleDownloadItem(target, false);
+              }
+            : undefined
+        }
+        onPush={
+          previewItem?.canUpload
+            ? () => {
+                const target = previewItem;
+                setPreviewItem(null);
+                handleUploadItem(target.key);
+              }
+            : undefined
+        }
+      />
 
       {/* Double-Check Validation & Action Modals */}
       <OBSRenameModal
@@ -1196,13 +1390,32 @@ export function OBSSyncView({
 
       <OBSTrashModal
         item={trashTarget}
+        items={trashBatch || undefined}
         busy={busy}
-        onClose={() => setTrashTarget(null)}
+        onClose={() => {
+          setTrashTarget(null);
+          setTrashBatch(null);
+        }}
         onConfirm={async (key, target) => {
           setBusy(true);
           try {
             const res = await onTrashItem(key, target);
+            setSelectedMap((prev) => {
+              const next = { ...prev };
+              delete next[key];
+              return next;
+            });
             applyActionFeedback(res, 'Moved file to Trash recoverably.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+        onConfirmBatch={async (keys, target) => {
+          setBusy(true);
+          try {
+            const res = await onTrashItems(keys, target);
+            setSelectedMap({});
+            applyActionFeedback(res, `Moved ${keys.length} item(s) to Trash recoverably.`);
           } finally {
             setBusy(false);
           }
@@ -1219,6 +1432,8 @@ export function OBSSyncView({
           if (!cur) return;
           if (cur.sourceAction === 'sync_open') {
             await handleSyncOpenClips(choices);
+          } else if (cur.sourceAction === 'push_local') {
+            await handlePushBatch(cur.itemKeys ?? [], choices, 'Pushed selected OBS updates with resolutions.');
           } else if (cur.sourceAction === 'upload_item' && cur.itemKey) {
             await handleUploadItem(cur.itemKey, choices[cur.itemKey] || 'skip');
           } else if (cur.sourceAction === 'upload_folder') {

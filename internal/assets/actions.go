@@ -1,7 +1,6 @@
 package assets
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -896,17 +895,15 @@ func (m *Manager) GetMigrationInfo(oldDriveFolderID string) MigrationInfo {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	roots := make([]string, 0, len(m.ledger.Entries))
 	for _, ent := range m.ledger.Entries {
-		if ent.DriveRootID == oldID {
-			info.EntryCount++
-		}
+		roots = append(roots, ent.DriveRootID)
 	}
-	prefix := oldID + "::"
+	pins := make([]string, 0, len(m.ledger.FolderPins))
 	for k := range m.ledger.FolderPins {
-		if strings.HasPrefix(k, prefix) {
-			info.PinCount++
-		}
+		pins = append(pins, k)
 	}
+	info.EntryCount, info.PinCount = sync2way.CountPinMigration(oldID, roots, pins)
 	info.HasData = info.EntryCount > 0 || info.PinCount > 0
 	return info
 }
@@ -1099,33 +1096,14 @@ func (m *Manager) downloadOneAsset(ctx context.Context, cli drive.Client, cfg Co
 }
 
 func (m *Manager) verifySyncedPairMatch(ctx context.Context, cli drive.Client, it AssetItem) (string, bool) {
-	if it.DriveFileID == "" || !it.LocalExists || !it.DriveExists || it.IsGoogleDoc {
+	if it.IsGoogleDoc {
 		return fmt.Sprintf("%s skipped: invalid synced state", it.FileName), false
 	}
-	st, err := os.Stat(it.LocalPath)
-	if err != nil {
-		return fmt.Sprintf("%s skipped: %v", it.FileName, err), false
-	}
-	if m.isPathBusy(it.LocalPath) {
-		return fmt.Sprintf("%s skipped: currently locked by another app", it.FileName), false
-	}
-	if st.Size() != it.DriveSizeBytes {
-		return fmt.Sprintf("%s skipped: local size (%d) differs from Drive (%d)", it.FileName, st.Size(), it.DriveSizeBytes), false
-	}
-	if it.PreviewKind == "text" {
-		localRaw, rErr := os.ReadFile(it.LocalPath)
-		if rErr != nil {
-			return fmt.Sprintf("%s skipped: read local failed: %v", it.FileName, rErr), false
-		}
-		remoteRaw, dErr := cli.ReadFile(ctx, it.DriveFileID)
-		if dErr != nil {
-			return fmt.Sprintf("%s skipped: read Drive failed: %v", it.FileName, dErr), false
-		}
-		if !bytes.Equal(localRaw, remoteRaw) {
-			return fmt.Sprintf("%s skipped: text contents differ between local and Drive", it.FileName), false
-		}
-	}
-	return "", true
+	return sync2way.VerifySyncedPair(
+		ctx, cli, it.LocalPath, it.FileName, it.DriveFileID, it.DriveSizeBytes,
+		it.LocalExists, it.DriveExists, it.PreviewKind == "text",
+		func(path string, _ os.FileInfo) bool { return m.isPathBusy(path) },
+	)
 }
 
 func (m *Manager) recordLedger(driveRootID, driveFolderID, driveFileID, relDir, fileName string, sizeBytes, modUnix int64) {

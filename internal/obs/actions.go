@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"short-flow/internal/cache"
 	"short-flow/internal/drive"
 	"short-flow/internal/sync2way"
 	"short-flow/internal/tasks"
@@ -471,6 +473,343 @@ func (m *Manager) DownloadFolder(
 	return ActionResult{State: finalState, Warnings: warnings}, nil
 }
 
+// PushItems uploads selected item keys (or all upload-eligible session items when itemKeys is empty) to Google Drive.
+func (m *Manager) PushItems(
+	ctx context.Context,
+	cli drive.Client,
+	cfg Config,
+	itemKeys []string,
+	resolutions map[string]ConflictResolution,
+	onState func(ScanState),
+) (ActionResult, error) {
+	if err := validateSyncConfig(cli, cfg); err != nil {
+		return ActionResult{}, err
+	}
+	live := m.ScanWithDrive(ctx, cli, cfg)
+	if live.ScanError != "" && !live.DriveScanned {
+		return ActionResult{State: live}, errors.New(live.ScanError)
+	}
+
+	wanted := map[string]bool{}
+	for _, k := range itemKeys {
+		wanted[k] = true
+	}
+
+	type targetEntry struct {
+		pin  FolderPin
+		item ClipItem
+	}
+	var targets []targetEntry
+	var warnings []string
+	var totalBytes int64
+
+	for _, grp := range live.Sessions {
+		if len(wanted) == 0 && (grp.Pin == PinLocalOnly || grp.Pin == PinDriveOnly) {
+			continue
+		}
+		for _, it := range grp.Items {
+			if len(wanted) > 0 && !wanted[it.Key] {
+				continue
+			}
+			if grp.Pin == PinLocalOnly {
+				warnings = append(warnings, fmt.Sprintf("%s skipped: folder %s is Local Only", it.FileName, grp.SessionDate))
+				continue
+			}
+			if it.IsActiveWriter {
+				warnings = append(warnings, fmt.Sprintf("%s skipped: currently written by OBS", it.FileName))
+				continue
+			}
+			if it.CanUpload {
+				targets = append(targets, targetEntry{pin: grp.Pin, item: it})
+				totalBytes += it.LocalSizeBytes
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return ActionResult{State: live, Warnings: warnings, Message: "No upload-eligible clips or notes found."}, nil
+	}
+
+	taskID, taskCtx := m.startTask(ctx, tasks.KindUpload, fmt.Sprintf("Pushing %d OBS item(s)", len(targets)))
+	dateFolders := make(map[string]drive.Item)
+	remoteChildren := make(map[string][]drive.Item)
+	var conflicts []ConflictItem
+	var doneBytes int64
+
+	for idx, entry := range targets {
+		it := entry.item
+		mode := ConflictAsk
+		if resolutions != nil {
+			mode = resolutions[it.Key]
+		}
+		conflict, warn, err := m.uploadOneItem(
+			taskCtx, cli, cfg, it, entry.pin, live.CurrentSessionDate,
+			mode, false, dateFolders, remoteChildren,
+			func(cur int64) {
+				if m.tracker != nil && taskID != "" {
+					m.tracker.UpdateProgress(taskID, calcPct(doneBytes+cur, totalBytes), fmt.Sprintf("[%d/%d] %s", idx+1, len(targets), it.FileName))
+				}
+			},
+		)
+		if err != nil {
+			m.failTask(taskID, err)
+			return ActionResult{State: m.ScanWithDrive(ctx, cli, cfg), Warnings: warnings}, err
+		}
+		if warn != "" {
+			warnings = append(warnings, warn)
+		}
+		if conflict != nil {
+			conflicts = append(conflicts, *conflict)
+		} else {
+			doneBytes += it.LocalSizeBytes
+		}
+	}
+
+	finalState := m.ScanWithDrive(ctx, cli, cfg)
+	if m.tracker != nil && taskID != "" {
+		m.tracker.Complete(taskID, fmt.Sprintf("Uploaded %d OBS item(s)", len(targets)-len(conflicts)))
+	}
+	if onState != nil {
+		onState(finalState)
+	}
+	res := ActionResult{State: finalState, Warnings: warnings, Conflicts: conflicts}
+	if len(conflicts) > 0 {
+		res.NeedsConfirm = true
+		res.ConfirmReason = "drive_collision"
+		res.Message = fmt.Sprintf("%d file(s) already exist on Drive with a different size", len(conflicts))
+	}
+	return res, nil
+}
+
+// PullItems downloads selected item keys (or all download-eligible items across sessions when itemKeys is empty).
+func (m *Manager) PullItems(
+	ctx context.Context,
+	cli drive.Client,
+	cfg Config,
+	confirmOverwrite bool,
+	itemKeys []string,
+	onState func(ScanState),
+) (ActionResult, error) {
+	if err := validateSyncConfig(cli, cfg); err != nil {
+		return ActionResult{}, err
+	}
+	live := m.ScanWithDrive(ctx, cli, cfg)
+	if live.ScanError != "" && !live.DriveScanned {
+		return ActionResult{State: live}, errors.New(live.ScanError)
+	}
+
+	wanted := map[string]bool{}
+	for _, k := range itemKeys {
+		wanted[k] = true
+	}
+
+	var targets []ClipItem
+	var warnings []string
+	overwriteCount := 0
+	for _, grp := range live.Sessions {
+		if len(wanted) == 0 && grp.Pin == PinDriveOnly {
+			continue
+		}
+		for _, it := range grp.Items {
+			if len(wanted) > 0 && !wanted[it.Key] {
+				continue
+			}
+			if !it.DriveExists || it.DriveFileID == "" {
+				continue
+			}
+			if it.IsActiveWriter {
+				warnings = append(warnings, fmt.Sprintf("%s skipped: currently written by OBS", it.FileName))
+				continue
+			}
+			if !it.LocalExists || it.Status == StatusModified || it.Status == StatusConflict {
+				targets = append(targets, it)
+				if it.LocalExists {
+					overwriteCount++
+				}
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return ActionResult{State: live, Warnings: warnings, Message: "No Drive updates to download."}, nil
+	}
+	if overwriteCount > 0 && !confirmOverwrite {
+		return ActionResult{
+			State:         live,
+			NeedsConfirm:  true,
+			ConfirmReason: "overwrite_local",
+			Message:       fmt.Sprintf("%d file(s) already exist locally with different sizes. Move existing local copies to Windows Recycle Bin and replace from Drive?", overwriteCount),
+		}, nil
+	}
+
+	taskID, taskCtx := m.startTask(ctx, tasks.KindCache, fmt.Sprintf("Pulling %d OBS item(s)", len(targets)))
+	for idx, it := range targets {
+		if m.tracker != nil && taskID != "" {
+			m.tracker.UpdateProgress(taskID, calcPct(int64(idx), int64(len(targets))), fmt.Sprintf("[%d/%d] %s", idx+1, len(targets), it.FileName))
+		}
+		if err := m.downloadOneItem(taskCtx, cli, cfg, it); err != nil {
+			m.failTask(taskID, err)
+			return ActionResult{State: m.ScanWithDrive(ctx, cli, cfg), Warnings: warnings}, err
+		}
+	}
+	if m.tracker != nil && taskID != "" {
+		m.tracker.Complete(taskID, fmt.Sprintf("Pulled %d OBS item(s)", len(targets)))
+	}
+	finalState := m.ScanWithDrive(ctx, cli, cfg)
+	if onState != nil {
+		onState(finalState)
+	}
+	return ActionResult{State: finalState, Warnings: warnings}, nil
+}
+
+// TrashItems recoverably moves multiple selected OBS items to Recycle Bin, Drive Trash, or both.
+func (m *Manager) TrashItems(
+	ctx context.Context,
+	cli drive.Client,
+	cfg Config,
+	itemKeys []string,
+	target TrashTarget,
+	onState func(ScanState),
+) (ActionResult, error) {
+	if target != TrashLocal && target != TrashDrive && target != TrashBoth {
+		return ActionResult{}, fmt.Errorf("invalid trash target %q", target)
+	}
+	wanted := map[string]bool{}
+	for _, k := range itemKeys {
+		wanted[k] = true
+	}
+	if len(wanted) == 0 {
+		return ActionResult{}, errors.New("no OBS items selected")
+	}
+
+	var live ScanState
+	if cli != nil && strings.TrimSpace(cfg.DriveFolderID) != "" {
+		live = m.ScanWithDrive(ctx, cli, cfg)
+		if live.ScanError != "" && !live.DriveScanned {
+			return ActionResult{State: live}, errors.New(live.ScanError)
+		}
+	} else {
+		live = m.Scan(cfg)
+	}
+
+	doLocal := target == TrashLocal || target == TrashBoth
+	doDrive := target == TrashDrive || target == TrashBoth
+	if doDrive && cli == nil {
+		return ActionResult{State: live}, errors.New("connect Google Drive before trashing Drive files")
+	}
+
+	var warnings []string
+	var removeLedger []string
+	for _, grp := range live.Sessions {
+		for _, it := range grp.Items {
+			if !wanted[it.Key] {
+				continue
+			}
+			if it.IsActiveWriter {
+				warnings = append(warnings, fmt.Sprintf("%s skipped: currently written by OBS", it.FileName))
+				continue
+			}
+			if doLocal && it.LocalExists {
+				if err := m.recycleItemPaths(it); err != nil {
+					warnings = append(warnings, fmt.Sprintf("%s local trash: %v", it.FileName, err))
+					continue
+				}
+			}
+			if doDrive && it.DriveExists && it.DriveFileID != "" {
+				if err := cli.TrashFile(ctx, it.DriveFileID); err != nil {
+					warnings = append(warnings, fmt.Sprintf("%s Drive trash: %v", it.FileName, err))
+					continue
+				}
+			}
+			removeLedger = append(removeLedger, it.Key)
+		}
+	}
+
+	if len(removeLedger) > 0 {
+		m.mu.Lock()
+		for _, k := range removeLedger {
+			delete(m.ledger.Entries, k)
+		}
+		_ = m.saveLedgerLocked()
+		m.mu.Unlock()
+	}
+
+	var finalState ScanState
+	if cli != nil && strings.TrimSpace(cfg.DriveFolderID) != "" {
+		finalState = m.ScanWithDrive(ctx, cli, cfg)
+	} else {
+		finalState = m.Scan(cfg)
+	}
+	if onState != nil {
+		onState(finalState)
+	}
+	return ActionResult{State: finalState, Warnings: warnings}, nil
+}
+
+// PreparePreview prepares inline text (time ranges) or cached loopback Range stream video preview for any OBS item.
+func (m *Manager) PreparePreview(
+	ctx context.Context,
+	cli drive.Client,
+	cfg Config,
+	itemKey string,
+) (PreviewData, error) {
+	var live ScanState
+	if cli != nil && strings.TrimSpace(cfg.DriveFolderID) != "" {
+		live = m.ScanWithDrive(ctx, cli, cfg)
+	} else {
+		live = m.Scan(cfg)
+	}
+	_, item, ok := findClipInState(live, itemKey)
+	if !ok {
+		return PreviewData{}, fmt.Errorf("OBS item %q no longer exists", itemKey)
+	}
+	pKind := "video"
+	if item.Kind == "notes" {
+		pKind = "text"
+	}
+	var reg sync2way.MediaRegistrar
+	if m.media != nil {
+		reg = m.media
+	}
+	res, err := sync2way.PreparePreview(ctx, cli, func(c context.Context, stage, fileID, fileName, modifiedAt string, sizeBytes int64, dl func(context.Context, string, io.Writer) error) (string, error) {
+		if m.cache == nil {
+			return "", errors.New("preview cache manager unavailable")
+		}
+		p, _, err := m.cache.EnsureCached(c, cache.Spec{
+			Stage: stage, ShortID: fileID, FileName: fileName, DriveFileID: fileID, ModifiedTime: modifiedAt, SizeBytes: sizeBytes,
+		}, dl, nil)
+		return p, err
+	}, reg, sync2way.PreviewRequest{
+		Stage:          "obs_preview",
+		MediaPrefix:    "obs",
+		Key:            item.Key,
+		FileName:       item.FileName,
+		PreviewKind:    pKind,
+		MimeType:       sync2way.DetectMimeType(item.FileName),
+		LocalExists:    item.LocalExists,
+		LocalPath:      item.SourcePath,
+		DriveExists:    item.DriveExists,
+		DriveFileID:    item.DriveFileID,
+		DriveSizeBytes: item.DriveSizeBytes,
+		DriveURL:       item.DriveURL,
+		ModifiedAt:     item.ModifiedAt,
+		SizeBytes:      item.SizeBytes,
+	})
+	if err != nil {
+		return PreviewData{}, err
+	}
+	return PreviewData{
+		Key:         res.Key,
+		FileName:    res.FileName,
+		PreviewKind: res.PreviewKind,
+		MimeType:    res.MimeType,
+		URL:         res.URL,
+		Text:        res.Text,
+		ZipEntries:  res.ZipEntries,
+		LocalPath:   res.LocalPath,
+		DriveURL:    res.DriveURL,
+		SizeBytes:   res.SizeBytes,
+	}, nil
+}
+
 // RenameItem validates collisions on BOTH Local and Drive first, renames locally, renames on Drive,
 // and rolls back the local rename automatically if the Drive rename fails.
 func (m *Manager) RenameItem(
@@ -777,17 +1116,15 @@ func (m *Manager) GetMigrationInfo(oldDriveFolderID string) MigrationInfo {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	roots := make([]string, 0, len(m.ledger.Entries))
 	for _, ent := range m.ledger.Entries {
-		if ent.DriveRootID == oldID {
-			info.EntryCount++
-		}
+		roots = append(roots, ent.DriveRootID)
 	}
-	prefix := oldID + "::"
+	pins := make([]string, 0, len(m.ledger.FolderPins))
 	for k := range m.ledger.FolderPins {
-		if strings.HasPrefix(k, prefix) {
-			info.PinCount++
-		}
+		pins = append(pins, k)
 	}
+	info.EntryCount, info.PinCount = sync2way.CountPinMigration(oldID, roots, pins)
 	info.HasData = info.EntryCount > 0 || info.PinCount > 0
 	return info
 }
@@ -1026,33 +1363,11 @@ func (m *Manager) TrashSyncedDrive(
 }
 
 func (m *Manager) verifySyncedPairMatch(ctx context.Context, cli drive.Client, it ClipItem) (string, bool) {
-	if it.DriveFileID == "" || !it.LocalExists || !it.DriveExists {
-		return fmt.Sprintf("%s skipped: missing on local or Drive", it.FileName), false
-	}
-	st, err := os.Stat(it.SourcePath)
-	if err != nil {
-		return fmt.Sprintf("%s skipped: %v", it.FileName, err), false
-	}
-	if m.isPathBusy(it.SourcePath, st, m.now()) {
-		return fmt.Sprintf("%s skipped: actively written by OBS", it.FileName), false
-	}
-	if st.Size() != it.DriveSizeBytes {
-		return fmt.Sprintf("%s skipped: local size (%d) differs from Drive (%d)", it.FileName, st.Size(), it.DriveSizeBytes), false
-	}
-	if it.Kind == "notes" {
-		localRaw, rErr := os.ReadFile(it.SourcePath)
-		if rErr != nil {
-			return fmt.Sprintf("%s skipped: read local failed: %v", it.FileName, rErr), false
-		}
-		remoteRaw, dErr := cli.ReadFile(ctx, it.DriveFileID)
-		if dErr != nil {
-			return fmt.Sprintf("%s skipped: verify Drive content failed: %v", it.FileName, dErr), false
-		}
-		if !bytes.Equal(localRaw, remoteRaw) {
-			return fmt.Sprintf("%s skipped: text contents differ between local and Drive", it.FileName), false
-		}
-	}
-	return "", true
+	return sync2way.VerifySyncedPair(
+		ctx, cli, it.SourcePath, it.FileName, it.DriveFileID, it.DriveSizeBytes,
+		it.LocalExists, it.DriveExists, it.Kind == "notes",
+		func(path string, st os.FileInfo) bool { return m.isPathBusy(path, st, m.now()) },
+	)
 }
 
 func (m *Manager) uploadOneItem(

@@ -1,16 +1,13 @@
 package assets
 
 import (
-	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"short-flow/internal/cache"
 	"short-flow/internal/drive"
 	"short-flow/internal/sync2way"
-	"strings"
 )
 
 // PreparePreview prepares inline preview content (text, zip entries, or loopback Range stream URL)
@@ -26,114 +23,48 @@ func (m *Manager) PreparePreview(
 	if !ok {
 		return PreviewData{}, fmt.Errorf("asset %q no longer exists", itemKey)
 	}
-
-	preview := PreviewData{
-		Key:         item.Key,
-		FileName:    item.FileName,
-		PreviewKind: item.PreviewKind,
-		MimeType:    item.MimeType,
-		DriveURL:    item.DriveURL,
-		SizeBytes:   item.SizeBytes,
+	var reg sync2way.MediaRegistrar
+	if m.media != nil {
+		reg = m.media
 	}
-	if item.IsGoogleDoc {
-		return preview, nil
-	}
-
-	if item.PreviewKind == "text" {
-		if item.LocalExists && item.LocalPath != "" {
-			txt, err := sync2way.ReadLocalTextPreview(item.LocalPath, 64*1024)
-			if err != nil {
-				return PreviewData{}, err
-			}
-			preview.Text = txt
-			preview.LocalPath = item.LocalPath
-			return preview, nil
+	res, err := sync2way.PreparePreview(ctx, cli, func(c context.Context, stage, fileID, fileName, modifiedAt string, sizeBytes int64, dl func(context.Context, string, io.Writer) error) (string, error) {
+		if m.cache == nil {
+			return "", errors.New("preview cache manager unavailable")
 		}
-		if item.DriveExists && item.DriveFileID != "" {
-			txt, err := sync2way.ReadRemoteTextPreview(ctx, cli, item.DriveFileID, 64*1024)
-			if err != nil {
-				return PreviewData{}, err
-			}
-			preview.Text = txt
-			return preview, nil
-		}
-	}
-
-	localPath, err := m.resolvePreviewLocalPath(ctx, cli, item)
+		p, _, err := m.cache.EnsureCached(c, cache.Spec{
+			Stage: stage, ShortID: fileID, FileName: fileName, DriveFileID: fileID, ModifiedTime: modifiedAt, SizeBytes: sizeBytes,
+		}, dl, nil)
+		return p, err
+	}, reg, sync2way.PreviewRequest{
+		Stage:          "assets_preview",
+		MediaPrefix:    "assets",
+		Key:            item.Key,
+		FileName:       item.FileName,
+		PreviewKind:    item.PreviewKind,
+		MimeType:       item.MimeType,
+		LocalExists:    item.LocalExists,
+		LocalPath:      item.LocalPath,
+		DriveExists:    item.DriveExists,
+		DriveFileID:    item.DriveFileID,
+		DriveSizeBytes: item.DriveSizeBytes,
+		DriveURL:       item.DriveURL,
+		ModifiedAt:     item.ModifiedAt,
+		SizeBytes:      item.SizeBytes,
+		IsGoogleDoc:    item.IsGoogleDoc,
+	})
 	if err != nil {
 		return PreviewData{}, err
 	}
-	preview.LocalPath = localPath
-
-	if item.PreviewKind == "zip" {
-		entries, zErr := listZipEntries(localPath, 200)
-		if zErr == nil {
-			preview.ZipEntries = entries
-		}
-		return preview, nil
-	}
-
-	if m.media != nil && (item.PreviewKind == "image" || item.PreviewKind == "video" || item.PreviewKind == "audio" || item.PreviewKind == "font" || item.PreviewKind == "pdf") {
-		mediaKey := "assets/" + strings.TrimLeft(item.Key, "/")
-		if item.DriveFileID != "" {
-			mediaKey = fmt.Sprintf("assets/%s/%s", item.DriveFileID, item.FileName)
-		}
-		preview.URL = m.media.Register(mediaKey, localPath)
-	}
-	return preview, nil
-}
-
-func (m *Manager) resolvePreviewLocalPath(ctx context.Context, cli drive.Client, item AssetItem) (string, error) {
-	if item.LocalExists && item.LocalPath != "" {
-		return item.LocalPath, nil
-	}
-	if !item.DriveExists || item.DriveFileID == "" {
-		return "", fmt.Errorf("%s has no local or Drive copy", item.FileName)
-	}
-	if cli == nil {
-		return "", errors.New("Google Drive client is not connected")
-	}
-	if m.cache == nil {
-		return "", errors.New("preview cache manager unavailable")
-	}
-	spec := cache.Spec{
-		Stage:        "assets_preview",
-		ShortID:      item.DriveFileID,
-		FileName:     filepath.Base(item.FileName),
-		DriveFileID:  item.DriveFileID,
-		ModifiedTime: item.ModifiedAt,
-		SizeBytes:    item.DriveSizeBytes,
-	}
-	cachedPath, _, err := m.cache.EnsureCached(
-		ctx,
-		spec,
-		func(dlCtx context.Context, fileID string, w io.Writer) error {
-			return cli.DownloadFile(dlCtx, fileID, w)
-		},
-		nil,
-	)
-	if err != nil {
-		return "", fmt.Errorf("cache remote preview for %s: %w", item.FileName, err)
-	}
-	return cachedPath, nil
-}
-
-func listZipEntries(zipPath string, maxCount int) ([]string, error) {
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return nil, err
-	}
-	defer zr.Close()
-	out := make([]string, 0, min(maxCount, len(zr.File)))
-	for i, f := range zr.File {
-		if i >= maxCount {
-			out = append(out, fmt.Sprintf("... and %d more item(s)", len(zr.File)-maxCount))
-			break
-		}
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		out = append(out, fmt.Sprintf("%s (%s)", f.Name, sync2way.FormatBytesShort(int64(f.UncompressedSize64))))
-	}
-	return out, nil
+	return PreviewData{
+		Key:         res.Key,
+		FileName:    res.FileName,
+		PreviewKind: res.PreviewKind,
+		MimeType:    res.MimeType,
+		URL:         res.URL,
+		Text:        res.Text,
+		ZipEntries:  res.ZipEntries,
+		LocalPath:   res.LocalPath,
+		DriveURL:    res.DriveURL,
+		SizeBytes:   res.SizeBytes,
+	}, nil
 }

@@ -1,6 +1,13 @@
 export type ThemeMode = 'light' | 'dark' | 'black' | 'purple';
 
-export type NavSection = 'obs' | 'assets' | 'setup' | 'drafts' | 'to_be_uploaded' | 'uploaded';
+export type NavSection =
+  | 'obs'
+  | 'assets'
+  | 'skills'
+  | 'setup'
+  | 'drafts'
+  | 'to_be_uploaded'
+  | 'uploaded';
 
 export type ShortStage =
   | 'draft_needs_review'
@@ -28,6 +35,11 @@ export interface Settings {
   assetsLocalDir?: string;
   assetsDriveFolderId?: string;
   assetsDriveFolderName?: string;
+  skillsDriveFolderId?: string;
+  skillsDriveFolderName?: string;
+  skillsIncludeEnv?: boolean;
+  skillsAutoManifest?: boolean;
+  skillsSources?: SkillSourceConfig[];
   autoCheckUpdates: boolean;
   sidebarCollapsed: boolean;
 }
@@ -59,11 +71,250 @@ export interface OAuthStatus {
 export interface SkillStatus {
   coreSkillPath: string;
   auditSkillPath: string;
+  maintainerSkillPath?: string;
   agentSkillPath: string;
   agentSkillInstalled: boolean;
   channelProfilePath: string;
   learningsPath: string;
   learningsCount: number;
+}
+
+export interface SkillSourceConfig {
+  id: string;
+  label: string;
+  agentType: string;
+  localDir: string;
+  enabled: boolean;
+  builtIn: boolean;
+}
+
+export interface SkillsConfig {
+  driveFolderId: string;
+  driveFolderName: string;
+  pipelineRootId?: string;
+  includeEnv: boolean;
+  autoManifest: boolean;
+  sources: SkillSourceConfig[];
+}
+
+export interface SkillCLIDependency {
+  command: string;
+  required: boolean;
+  installed: boolean;
+  resolvedPath?: string;
+  installHint?: string;
+  notes?: string;
+}
+
+export interface SkillCustomDependency {
+  id: string;
+  name: string;
+  localPath: string;
+  driveRelPath: string;
+  kind: 'file' | 'dir' | string;
+  restoreTarget?: string;
+  notes?: string;
+  skillKeys?: string[];
+  localExists: boolean;
+  driveExists: boolean;
+  localBytes: number;
+  driveBytes: number;
+  fileCount: number;
+  driveFolderId?: string;
+  driveUrl?: string;
+  status: OBSItemStatus | 'google_doc';
+}
+
+export interface SkillFileItem {
+  key: string;
+  skillKey: string;
+  relPath: string;
+  fileName: string;
+  previewKind: string;
+  mimeType: string;
+  localPath?: string;
+  localExists: boolean;
+  driveExists: boolean;
+  localSizeBytes: number;
+  driveSizeBytes: number;
+  sizeBytes: number;
+  modifiedAt: string;
+  modifiedUnix: number;
+  status: OBSItemStatus | 'google_doc';
+  driveFolderId?: string;
+  driveFileId?: string;
+  driveUrl?: string;
+  syncedAt?: string;
+}
+
+export interface SkillEntry {
+  key: string;
+  sourceId: string;
+  sourceLabel: string;
+  agentType: string;
+  skillName: string;
+  description?: string;
+  summary?: string;
+  localDir?: string;
+  localExists: boolean;
+  driveFolderId?: string;
+  driveUrl?: string;
+  pin: OBSFolderPin;
+  folderStatus: OBSFolderStatus;
+  outOfSyncCount: number;
+  localOnlyCount: number;
+  driveOnlyCount: number;
+  modifiedCount: number;
+  conflictCount: number;
+  syncedCount: number;
+  freeableLocalCount: number;
+  freeableLocalBytes: number;
+  freeableDriveCount: number;
+  freeableDriveBytes: number;
+  hasSkillMd: boolean;
+  cliDeps: SkillCLIDependency[];
+  missingCliCount: number;
+  customDepIds?: string[];
+  customDeps?: SkillCustomDependency[];
+  warnings?: string[];
+  analyzedAt?: string;
+  files: SkillFileItem[];
+}
+
+export interface SkillSourceState {
+  id: string;
+  label: string;
+  agentType: string;
+  localDir: string;
+  localExists: boolean;
+  enabled: boolean;
+  builtIn: boolean;
+  driveFolderId?: string;
+  driveUrl?: string;
+  skillCount: number;
+  outOfSyncCount: number;
+}
+
+export interface SkillsScanState {
+  config: SkillsConfig;
+  driveRootWarning?: string;
+  driveFolderUrl?: string;
+  sources: SkillSourceState[];
+  skills: SkillEntry[];
+  customDeps: SkillCustomDependency[];
+  totalSkillsCount: number;
+  outOfSyncCount: number;
+  syncedCount: number;
+  missingCliSkillsCount: number;
+  customDepsOutOfSync: number;
+  lastScannedAt?: string;
+  scanError?: string;
+}
+
+export interface SkillsConflictItem {
+  key: string;
+  skillKey: string;
+  relPath: string;
+  fileName: string;
+  localSizeBytes: number;
+  driveSizeBytes: number;
+  driveFileId: string;
+  reason: string;
+}
+
+export interface SkillsActionResult {
+  state: SkillsScanState;
+  needsConfirm?: boolean;
+  confirmReason?: string;
+  message?: string;
+  conflicts?: SkillsConflictItem[];
+  warnings?: string[];
+}
+
+export interface SkillPreviewData {
+  skillKey: string;
+  skillName: string;
+  sourceLabel: string;
+  agentType: string;
+  description?: string;
+  summary?: string;
+  fileKey: string;
+  fileName: string;
+  previewKind: string;
+  text?: string;
+  localPath?: string;
+  driveUrl?: string;
+  sizeBytes: number;
+  cliDeps: SkillCLIDependency[];
+  customDeps: SkillCustomDependency[];
+  warnings?: string[];
+}
+
+export interface SkillExportResult {
+  skillKey: string;
+  outputPath: string;
+  fileCount: number;
+  sizeBytes: number;
+}
+
+export interface SkillAnalyzeResult {
+  state: SkillsScanState;
+  analyzedCount: number;
+  summary?: string;
+  warnings?: string[];
+}
+
+export interface SkillInstallPlanRequest {
+  sourceSkillKey: string;
+  targetSourceId: string;
+  mode: 'ai_port' | 'direct';
+}
+
+export interface SkillInstallStagedFile {
+  relPath: string;
+  action: string;
+  note?: string;
+  sizeBytes: number;
+}
+
+export interface SkillInstallCustomDepChoice {
+  id: string;
+  name: string;
+  kind: string;
+  stagedPath?: string;
+  restoreTarget: string;
+  available: boolean;
+  selected: boolean;
+  targetExists: boolean;
+  notes?: string;
+}
+
+export interface SkillInstallPlan {
+  planId: string;
+  sourceSkillKey: string;
+  skillName: string;
+  fromAgentType: string;
+  toSourceId: string;
+  toAgentType: string;
+  mode: string;
+  targetDir: string;
+  targetExists: boolean;
+  stagedDir: string;
+  needsAdaptation: boolean;
+  adaptationSummary: string;
+  skillMdPreview?: string;
+  stagedFiles: SkillInstallStagedFile[];
+  customDeps: SkillInstallCustomDepChoice[];
+  cliDeps: SkillCLIDependency[];
+  warnings?: string[];
+  createdAt: string;
+}
+
+export interface SkillExecuteInstallRequest {
+  planId: string;
+  overwriteTarget: boolean;
+  selectedCustomDepIds: string[];
+  customDepTargets?: Record<string, string>;
 }
 
 export type TaskKind = 'sync' | 'cache' | 'upload' | 'agent' | 'update';
@@ -355,6 +606,8 @@ export interface OBSScanState {
   currentSessionDate: string;
   lastSyncedAt?: string;
   openRootCount: number;
+  pushLocalCount?: number;
+  pullDriveCount?: number;
   outOfSyncCount: number;
   localOnlyCount: number;
   driveOnlyCount: number;
@@ -573,6 +826,7 @@ export interface BootstrapState {
   brandBrain: BrandBrainState;
   obs: OBSScanState;
   assets: AssetsScanState;
+  skillsSync?: SkillsScanState;
   update?: UpdateInfo;
   tasks: TaskItem[];
   pipeline: PipelineSnapshot;

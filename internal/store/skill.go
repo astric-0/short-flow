@@ -57,6 +57,7 @@ type StylePreset struct {
 type SkillStatus struct {
 	CoreSkillPath       string `json:"coreSkillPath"`
 	AuditSkillPath      string `json:"auditSkillPath"`
+	MaintainerSkillPath string `json:"maintainerSkillPath"`
 	AgentSkillPath      string `json:"agentSkillPath"`
 	AgentSkillInstalled bool   `json:"agentSkillInstalled"`
 	ChannelProfilePath  string `json:"channelProfilePath"`
@@ -91,6 +92,10 @@ func (s *SkillStore) EnsureFiles() (SkillStatus, error) {
 	auditPath := filepath.Join(s.baseDir, "channel-audit", "SKILL.md")
 	if err := WriteAtomic(auditPath, []byte(skills.ChannelAuditSkill)); err != nil {
 		return SkillStatus{}, fmt.Errorf("sync channel-audit SKILL.md: %w", err)
+	}
+	maintainerPath := filepath.Join(s.baseDir, "skill-maintainer", "SKILL.md")
+	if err := WriteAtomic(maintainerPath, []byte(skills.SkillMaintainerSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("sync skill-maintainer SKILL.md: %w", err)
 	}
 
 	profilePath := filepath.Join(s.baseDir, "channel-profile.md")
@@ -136,6 +141,10 @@ func (s *SkillStore) InstallCoreToAgentDir() (SkillStatus, error) {
 	auditTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "short-flow-channel-audit", "SKILL.md")
 	if err := WriteAtomic(auditTarget, []byte(skills.ChannelAuditSkill)); err != nil {
 		return SkillStatus{}, fmt.Errorf("install channel-audit SKILL.md to %s: %w", auditTarget, err)
+	}
+	maintainerTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "short-flow-skill-maintainer", "SKILL.md")
+	if err := WriteAtomic(maintainerTarget, []byte(skills.SkillMaintainerSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("install skill-maintainer SKILL.md to %s: %w", maintainerTarget, err)
 	}
 	return s.Status(), nil
 }
@@ -495,6 +504,7 @@ func (s *SkillStore) Status() SkillStatus {
 	return SkillStatus{
 		CoreSkillPath:       filepath.Join(s.baseDir, "SKILL.md"),
 		AuditSkillPath:      filepath.Join(s.baseDir, "channel-audit", "SKILL.md"),
+		MaintainerSkillPath: filepath.Join(s.baseDir, "skill-maintainer", "SKILL.md"),
 		AgentSkillPath:      agentSkillPath,
 		AgentSkillInstalled: agentInstalled,
 		ChannelProfilePath:  filepath.Join(s.baseDir, "channel-profile.md"),

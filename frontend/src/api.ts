@@ -27,6 +27,15 @@ import type {
   PipelineSnapshot,
   PlaybackResult,
   Settings,
+  SkillAnalyzeResult,
+  SkillExecuteInstallRequest,
+  SkillExportResult,
+  SkillInstallPlan,
+  SkillInstallPlanRequest,
+  SkillPreviewData,
+  SkillsActionResult,
+  SkillSourceConfig,
+  SkillsScanState,
   SkillStatus,
   StylePreset,
   TaskItem,
@@ -202,6 +211,16 @@ export const api = {
     getApp().TrashOBSSyncedDrive(sessionDate, autoPinLocalOnly),
   readOBSNotePreview: (filePath: string, driveFileId: string): Promise<string> =>
     getApp().ReadOBSNotePreview(filePath, driveFileId),
+  pushOBSItems: (
+    itemKeys: string[],
+    resolutions: Record<string, OBSConflictResolution> | null
+  ): Promise<OBSActionResult> => getApp().PushOBSItems(itemKeys, resolutions),
+  pullOBSItems: (confirmOverwrite: boolean, itemKeys: string[]): Promise<OBSActionResult> =>
+    getApp().PullOBSItems(confirmOverwrite, itemKeys),
+  trashOBSItems: (itemKeys: string[], target: OBSTrashTarget): Promise<OBSActionResult> =>
+    getApp().TrashOBSItems(itemKeys, target),
+  prepareOBSPreview: (itemKey: string): Promise<AssetPreviewData> =>
+    getApp().PrepareOBSPreview(itemKey),
   getAssetsScanState: (): Promise<AssetsScanState> => getApp().GetAssetsScanState(),
   scanAssetsWithDrive: (): Promise<AssetsScanState> => getApp().ScanAssetsWithDrive(),
   pickAssetsLocalDir: (): Promise<AssetsScanState> => getApp().PickAssetsLocalDir(),
@@ -244,6 +263,65 @@ export const api = {
     getApp().TrashAssetsSyncedDrive(relPath, autoPinLocalOnly),
   prepareAssetPreview: (itemKey: string): Promise<AssetPreviewData> =>
     getApp().PrepareAssetPreview(itemKey),
+  getSkillsScanState: (): Promise<SkillsScanState> => getApp().GetSkillsScanState(),
+  scanSkillsWithDrive: (): Promise<SkillsScanState> => getApp().ScanSkillsWithDrive(),
+  saveSkillsConfig: (
+    driveFolderId: string,
+    driveFolderName: string,
+    includeEnv: boolean,
+    autoManifest: boolean,
+    sources: SkillSourceConfig[] | null
+  ): Promise<SkillsScanState> =>
+    getApp().SaveSkillsConfig(driveFolderId, driveFolderName, includeEnv, autoManifest, sources),
+  createPrivateSkillsDriveFolder: (folderName: string): Promise<DriveItem> =>
+    getApp().CreatePrivateSkillsDriveFolder(folderName),
+  pickLocalPath: (mode: 'file' | 'dir', title: string, defaultDir: string): Promise<string> =>
+    getApp().PickLocalPath(mode, title, defaultDir),
+  pickSkillSourceDir: (sourceId: string, customLabel: string): Promise<SkillsScanState> =>
+    getApp().PickSkillSourceDir(sourceId, customLabel),
+  removeCustomSkillSource: (sourceId: string): Promise<SkillsScanState> =>
+    getApp().RemoveCustomSkillSource(sourceId),
+  pushSkills: (
+    skillKeys: string[],
+    resolutions: Record<string, OBSConflictResolution> | null
+  ): Promise<SkillsActionResult> => getApp().PushSkills(skillKeys, resolutions),
+  pullSkills: (confirmOverwrite: boolean, skillKeys: string[]): Promise<SkillsActionResult> =>
+    getApp().PullSkills(confirmOverwrite, skillKeys),
+  setSkillPin: (
+    skillKey: string,
+    pin: OBSFolderPin,
+    confirmCleanup: boolean
+  ): Promise<SkillsActionResult> => getApp().SetSkillPin(skillKey, pin, confirmCleanup),
+  trashSkillFiles: (fileKeys: string[], target: OBSTrashTarget): Promise<SkillsActionResult> =>
+    getApp().TrashSkillFiles(fileKeys, target),
+  prepareSkillPreview: (skillKey: string, relFilePath: string): Promise<SkillPreviewData> =>
+    getApp().PrepareSkillPreview(skillKey, relFilePath),
+  exportSkillPack: (skillKey: string): Promise<SkillExportResult> =>
+    getApp().ExportSkillPack(skillKey),
+  linkSkillCustomDep: (
+    skillKey: string,
+    name: string,
+    localPath: string,
+    restoreTarget: string,
+    notes: string
+  ): Promise<SkillsScanState> =>
+    getApp().LinkSkillCustomDep(skillKey, name, localPath, restoreTarget, notes),
+  unlinkSkillCustomDep: (skillKey: string, depId: string): Promise<SkillsScanState> =>
+    getApp().UnlinkSkillCustomDep(skillKey, depId),
+  pushCustomDeps: (depIds: string[]): Promise<SkillsActionResult> =>
+    getApp().PushCustomDeps(depIds),
+  pullCustomDep: (
+    depId: string,
+    restoreTarget: string,
+    confirmOverwrite: boolean
+  ): Promise<SkillsActionResult> =>
+    getApp().PullCustomDep(depId, restoreTarget, confirmOverwrite),
+  analyzeSkillDependencies: (targetSkillKey: string): Promise<SkillAnalyzeResult> =>
+    getApp().AnalyzeSkillDependencies(targetSkillKey),
+  prepareSkillInstallPlan: (req: SkillInstallPlanRequest): Promise<SkillInstallPlan> =>
+    getApp().PrepareSkillInstallPlan(req),
+  executeSkillInstallPlan: (req: SkillExecuteInstallRequest): Promise<SkillsActionResult> =>
+    getApp().ExecuteSkillInstallPlan(req),
   openExternalUrl: (url: string): Promise<void> => getApp().OpenExternalURL(url),
   listTasks: (): Promise<TaskItem[]> => getApp().ListTasks(),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),

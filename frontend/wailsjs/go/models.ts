@@ -586,6 +586,7 @@ export namespace main {
 	    brandBrain: BrandBrainState;
 	    obs: obs.ScanState;
 	    assets: assets.ScanState;
+	    skillsSync: skillsync.ScanState;
 	    update: updater.UpdateInfo;
 	    tasks: tasks.Task[];
 	    pipeline: pipeline.Snapshot;
@@ -608,6 +609,7 @@ export namespace main {
 	        this.brandBrain = this.convertValues(source["brandBrain"], BrandBrainState);
 	        this.obs = this.convertValues(source["obs"], obs.ScanState);
 	        this.assets = this.convertValues(source["assets"], assets.ScanState);
+	        this.skillsSync = this.convertValues(source["skillsSync"], skillsync.ScanState);
 	        this.update = this.convertValues(source["update"], updater.UpdateInfo);
 	        this.tasks = this.convertValues(source["tasks"], tasks.Task);
 	        this.pipeline = this.convertValues(source["pipeline"], pipeline.Snapshot);
@@ -816,6 +818,8 @@ export namespace obs {
 	    currentSessionDate: string;
 	    lastSyncedAt?: string;
 	    openRootCount: number;
+	    pushLocalCount: number;
+	    pullDriveCount: number;
 	    outOfSyncCount: number;
 	    localOnlyCount: number;
 	    driveOnlyCount: number;
@@ -842,6 +846,8 @@ export namespace obs {
 	        this.currentSessionDate = source["currentSessionDate"];
 	        this.lastSyncedAt = source["lastSyncedAt"];
 	        this.openRootCount = source["openRootCount"];
+	        this.pushLocalCount = source["pushLocalCount"];
+	        this.pullDriveCount = source["pullDriveCount"];
 	        this.outOfSyncCount = source["outOfSyncCount"];
 	        this.localOnlyCount = source["localOnlyCount"];
 	        this.driveOnlyCount = source["driveOnlyCount"];
@@ -969,6 +975,36 @@ export namespace obs {
 	        this.entryCount = source["entryCount"];
 	        this.pinCount = source["pinCount"];
 	        this.hasData = source["hasData"];
+	    }
+	}
+	export class PreviewData {
+	    key: string;
+	    fileName: string;
+	    previewKind: string;
+	    mimeType: string;
+	    url?: string;
+	    text?: string;
+	    zipEntries?: string[];
+	    localPath?: string;
+	    driveUrl?: string;
+	    sizeBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewData(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.fileName = source["fileName"];
+	        this.previewKind = source["previewKind"];
+	        this.mimeType = source["mimeType"];
+	        this.url = source["url"];
+	        this.text = source["text"];
+	        this.zipEntries = source["zipEntries"];
+	        this.localPath = source["localPath"];
+	        this.driveUrl = source["driveUrl"];
+	        this.sizeBytes = source["sizeBytes"];
 	    }
 	}
 	
@@ -1286,6 +1322,671 @@ export namespace pipeline {
 
 }
 
+export namespace skillsync {
+	
+	export class ConflictItem {
+	    key: string;
+	    skillKey: string;
+	    relPath: string;
+	    fileName: string;
+	    localSizeBytes: number;
+	    driveSizeBytes: number;
+	    driveFileId: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConflictItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.skillKey = source["skillKey"];
+	        this.relPath = source["relPath"];
+	        this.fileName = source["fileName"];
+	        this.localSizeBytes = source["localSizeBytes"];
+	        this.driveSizeBytes = source["driveSizeBytes"];
+	        this.driveFileId = source["driveFileId"];
+	        this.reason = source["reason"];
+	    }
+	}
+	export class SkillFileItem {
+	    key: string;
+	    skillKey: string;
+	    relPath: string;
+	    fileName: string;
+	    previewKind: string;
+	    mimeType: string;
+	    localPath?: string;
+	    localExists: boolean;
+	    driveExists: boolean;
+	    localSizeBytes: number;
+	    driveSizeBytes: number;
+	    sizeBytes: number;
+	    modifiedAt: string;
+	    modifiedUnix: number;
+	    status: string;
+	    driveFolderId?: string;
+	    driveFileId?: string;
+	    driveUrl?: string;
+	    syncedAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SkillFileItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.skillKey = source["skillKey"];
+	        this.relPath = source["relPath"];
+	        this.fileName = source["fileName"];
+	        this.previewKind = source["previewKind"];
+	        this.mimeType = source["mimeType"];
+	        this.localPath = source["localPath"];
+	        this.localExists = source["localExists"];
+	        this.driveExists = source["driveExists"];
+	        this.localSizeBytes = source["localSizeBytes"];
+	        this.driveSizeBytes = source["driveSizeBytes"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.modifiedAt = source["modifiedAt"];
+	        this.modifiedUnix = source["modifiedUnix"];
+	        this.status = source["status"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveFileId = source["driveFileId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.syncedAt = source["syncedAt"];
+	    }
+	}
+	export class CustomDependency {
+	    id: string;
+	    name: string;
+	    localPath: string;
+	    driveRelPath: string;
+	    kind: string;
+	    restoreTarget?: string;
+	    notes?: string;
+	    skillKeys?: string[];
+	    localExists: boolean;
+	    driveExists: boolean;
+	    localBytes: number;
+	    driveBytes: number;
+	    fileCount: number;
+	    driveFolderId?: string;
+	    driveUrl?: string;
+	    status: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CustomDependency(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.localPath = source["localPath"];
+	        this.driveRelPath = source["driveRelPath"];
+	        this.kind = source["kind"];
+	        this.restoreTarget = source["restoreTarget"];
+	        this.notes = source["notes"];
+	        this.skillKeys = source["skillKeys"];
+	        this.localExists = source["localExists"];
+	        this.driveExists = source["driveExists"];
+	        this.localBytes = source["localBytes"];
+	        this.driveBytes = source["driveBytes"];
+	        this.fileCount = source["fileCount"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.status = source["status"];
+	    }
+	}
+	export class CLIDependency {
+	    command: string;
+	    required: boolean;
+	    installed: boolean;
+	    resolvedPath?: string;
+	    installHint?: string;
+	    notes?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CLIDependency(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.command = source["command"];
+	        this.required = source["required"];
+	        this.installed = source["installed"];
+	        this.resolvedPath = source["resolvedPath"];
+	        this.installHint = source["installHint"];
+	        this.notes = source["notes"];
+	    }
+	}
+	export class SkillEntry {
+	    key: string;
+	    sourceId: string;
+	    sourceLabel: string;
+	    agentType: string;
+	    skillName: string;
+	    description?: string;
+	    summary?: string;
+	    localDir?: string;
+	    localExists: boolean;
+	    driveFolderId?: string;
+	    driveUrl?: string;
+	    pin: string;
+	    folderStatus: string;
+	    outOfSyncCount: number;
+	    localOnlyCount: number;
+	    driveOnlyCount: number;
+	    modifiedCount: number;
+	    conflictCount: number;
+	    syncedCount: number;
+	    freeableLocalCount: number;
+	    freeableLocalBytes: number;
+	    freeableDriveCount: number;
+	    freeableDriveBytes: number;
+	    hasSkillMd: boolean;
+	    cliDeps: CLIDependency[];
+	    missingCliCount: number;
+	    customDepIds?: string[];
+	    customDeps?: CustomDependency[];
+	    warnings?: string[];
+	    analyzedAt?: string;
+	    files: SkillFileItem[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SkillEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.sourceId = source["sourceId"];
+	        this.sourceLabel = source["sourceLabel"];
+	        this.agentType = source["agentType"];
+	        this.skillName = source["skillName"];
+	        this.description = source["description"];
+	        this.summary = source["summary"];
+	        this.localDir = source["localDir"];
+	        this.localExists = source["localExists"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.pin = source["pin"];
+	        this.folderStatus = source["folderStatus"];
+	        this.outOfSyncCount = source["outOfSyncCount"];
+	        this.localOnlyCount = source["localOnlyCount"];
+	        this.driveOnlyCount = source["driveOnlyCount"];
+	        this.modifiedCount = source["modifiedCount"];
+	        this.conflictCount = source["conflictCount"];
+	        this.syncedCount = source["syncedCount"];
+	        this.freeableLocalCount = source["freeableLocalCount"];
+	        this.freeableLocalBytes = source["freeableLocalBytes"];
+	        this.freeableDriveCount = source["freeableDriveCount"];
+	        this.freeableDriveBytes = source["freeableDriveBytes"];
+	        this.hasSkillMd = source["hasSkillMd"];
+	        this.cliDeps = this.convertValues(source["cliDeps"], CLIDependency);
+	        this.missingCliCount = source["missingCliCount"];
+	        this.customDepIds = source["customDepIds"];
+	        this.customDeps = this.convertValues(source["customDeps"], CustomDependency);
+	        this.warnings = source["warnings"];
+	        this.analyzedAt = source["analyzedAt"];
+	        this.files = this.convertValues(source["files"], SkillFileItem);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class SkillSourceState {
+	    id: string;
+	    label: string;
+	    agentType: string;
+	    localDir: string;
+	    localExists: boolean;
+	    enabled: boolean;
+	    builtIn: boolean;
+	    driveFolderId?: string;
+	    driveUrl?: string;
+	    skillCount: number;
+	    outOfSyncCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SkillSourceState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.agentType = source["agentType"];
+	        this.localDir = source["localDir"];
+	        this.localExists = source["localExists"];
+	        this.enabled = source["enabled"];
+	        this.builtIn = source["builtIn"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.skillCount = source["skillCount"];
+	        this.outOfSyncCount = source["outOfSyncCount"];
+	    }
+	}
+	export class Config {
+	    driveFolderId: string;
+	    driveFolderName: string;
+	    pipelineRootId?: string;
+	    includeEnv: boolean;
+	    autoManifest: boolean;
+	    sources: store.SkillSourceConfig[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Config(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveFolderName = source["driveFolderName"];
+	        this.pipelineRootId = source["pipelineRootId"];
+	        this.includeEnv = source["includeEnv"];
+	        this.autoManifest = source["autoManifest"];
+	        this.sources = this.convertValues(source["sources"], store.SkillSourceConfig);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ScanState {
+	    config: Config;
+	    driveRootWarning?: string;
+	    driveFolderUrl?: string;
+	    sources: SkillSourceState[];
+	    skills: SkillEntry[];
+	    customDeps: CustomDependency[];
+	    totalSkillsCount: number;
+	    outOfSyncCount: number;
+	    syncedCount: number;
+	    missingCliSkillsCount: number;
+	    customDepsOutOfSync: number;
+	    lastScannedAt?: string;
+	    scanError?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ScanState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.config = this.convertValues(source["config"], Config);
+	        this.driveRootWarning = source["driveRootWarning"];
+	        this.driveFolderUrl = source["driveFolderUrl"];
+	        this.sources = this.convertValues(source["sources"], SkillSourceState);
+	        this.skills = this.convertValues(source["skills"], SkillEntry);
+	        this.customDeps = this.convertValues(source["customDeps"], CustomDependency);
+	        this.totalSkillsCount = source["totalSkillsCount"];
+	        this.outOfSyncCount = source["outOfSyncCount"];
+	        this.syncedCount = source["syncedCount"];
+	        this.missingCliSkillsCount = source["missingCliSkillsCount"];
+	        this.customDepsOutOfSync = source["customDepsOutOfSync"];
+	        this.lastScannedAt = source["lastScannedAt"];
+	        this.scanError = source["scanError"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ActionResult {
+	    state: ScanState;
+	    needsConfirm?: boolean;
+	    confirmReason?: string;
+	    message?: string;
+	    conflicts?: ConflictItem[];
+	    warnings?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ActionResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = this.convertValues(source["state"], ScanState);
+	        this.needsConfirm = source["needsConfirm"];
+	        this.confirmReason = source["confirmReason"];
+	        this.message = source["message"];
+	        this.conflicts = this.convertValues(source["conflicts"], ConflictItem);
+	        this.warnings = source["warnings"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class AnalyzeResult {
+	    state: ScanState;
+	    analyzedCount: number;
+	    summary?: string;
+	    warnings?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new AnalyzeResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = this.convertValues(source["state"], ScanState);
+	        this.analyzedCount = source["analyzedCount"];
+	        this.summary = source["summary"];
+	        this.warnings = source["warnings"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	
+	
+	export class ExecuteInstallRequest {
+	    planId: string;
+	    overwriteTarget: boolean;
+	    selectedCustomDepIds: string[];
+	    customDepTargets?: Record<string, string>;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExecuteInstallRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.planId = source["planId"];
+	        this.overwriteTarget = source["overwriteTarget"];
+	        this.selectedCustomDepIds = source["selectedCustomDepIds"];
+	        this.customDepTargets = source["customDepTargets"];
+	    }
+	}
+	export class ExportResult {
+	    skillKey: string;
+	    outputPath: string;
+	    fileCount: number;
+	    sizeBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.skillKey = source["skillKey"];
+	        this.outputPath = source["outputPath"];
+	        this.fileCount = source["fileCount"];
+	        this.sizeBytes = source["sizeBytes"];
+	    }
+	}
+	export class InstallCustomDepChoice {
+	    id: string;
+	    name: string;
+	    kind: string;
+	    stagedPath?: string;
+	    restoreTarget: string;
+	    available: boolean;
+	    selected: boolean;
+	    targetExists: boolean;
+	    notes?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new InstallCustomDepChoice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.kind = source["kind"];
+	        this.stagedPath = source["stagedPath"];
+	        this.restoreTarget = source["restoreTarget"];
+	        this.available = source["available"];
+	        this.selected = source["selected"];
+	        this.targetExists = source["targetExists"];
+	        this.notes = source["notes"];
+	    }
+	}
+	export class InstallStagedFile {
+	    relPath: string;
+	    action: string;
+	    note?: string;
+	    sizeBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new InstallStagedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.relPath = source["relPath"];
+	        this.action = source["action"];
+	        this.note = source["note"];
+	        this.sizeBytes = source["sizeBytes"];
+	    }
+	}
+	export class InstallPlan {
+	    planId: string;
+	    sourceSkillKey: string;
+	    skillName: string;
+	    fromAgentType: string;
+	    toSourceId: string;
+	    toAgentType: string;
+	    mode: string;
+	    targetDir: string;
+	    targetExists: boolean;
+	    stagedDir: string;
+	    needsAdaptation: boolean;
+	    adaptationSummary: string;
+	    skillMdPreview?: string;
+	    stagedFiles: InstallStagedFile[];
+	    customDeps: InstallCustomDepChoice[];
+	    cliDeps: CLIDependency[];
+	    warnings?: string[];
+	    createdAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new InstallPlan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.planId = source["planId"];
+	        this.sourceSkillKey = source["sourceSkillKey"];
+	        this.skillName = source["skillName"];
+	        this.fromAgentType = source["fromAgentType"];
+	        this.toSourceId = source["toSourceId"];
+	        this.toAgentType = source["toAgentType"];
+	        this.mode = source["mode"];
+	        this.targetDir = source["targetDir"];
+	        this.targetExists = source["targetExists"];
+	        this.stagedDir = source["stagedDir"];
+	        this.needsAdaptation = source["needsAdaptation"];
+	        this.adaptationSummary = source["adaptationSummary"];
+	        this.skillMdPreview = source["skillMdPreview"];
+	        this.stagedFiles = this.convertValues(source["stagedFiles"], InstallStagedFile);
+	        this.customDeps = this.convertValues(source["customDeps"], InstallCustomDepChoice);
+	        this.cliDeps = this.convertValues(source["cliDeps"], CLIDependency);
+	        this.warnings = source["warnings"];
+	        this.createdAt = source["createdAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class InstallPlanRequest {
+	    sourceSkillKey: string;
+	    targetSourceId: string;
+	    mode: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new InstallPlanRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceSkillKey = source["sourceSkillKey"];
+	        this.targetSourceId = source["targetSourceId"];
+	        this.mode = source["mode"];
+	    }
+	}
+	
+	export class PreviewData {
+	    skillKey: string;
+	    skillName: string;
+	    sourceLabel: string;
+	    agentType: string;
+	    description?: string;
+	    summary?: string;
+	    fileKey: string;
+	    fileName: string;
+	    previewKind: string;
+	    text?: string;
+	    localPath?: string;
+	    driveUrl?: string;
+	    sizeBytes: number;
+	    cliDeps: CLIDependency[];
+	    customDeps: CustomDependency[];
+	    warnings?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewData(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.skillKey = source["skillKey"];
+	        this.skillName = source["skillName"];
+	        this.sourceLabel = source["sourceLabel"];
+	        this.agentType = source["agentType"];
+	        this.description = source["description"];
+	        this.summary = source["summary"];
+	        this.fileKey = source["fileKey"];
+	        this.fileName = source["fileName"];
+	        this.previewKind = source["previewKind"];
+	        this.text = source["text"];
+	        this.localPath = source["localPath"];
+	        this.driveUrl = source["driveUrl"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.cliDeps = this.convertValues(source["cliDeps"], CLIDependency);
+	        this.customDeps = this.convertValues(source["customDeps"], CustomDependency);
+	        this.warnings = source["warnings"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	
+
+}
+
 export namespace store {
 	
 	export class AgentStatus {
@@ -1420,6 +2121,28 @@ export namespace store {
 	        this.tokenPath = source["tokenPath"];
 	    }
 	}
+	export class SkillSourceConfig {
+	    id: string;
+	    label: string;
+	    agentType: string;
+	    localDir: string;
+	    enabled: boolean;
+	    builtIn: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SkillSourceConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.agentType = source["agentType"];
+	        this.localDir = source["localDir"];
+	        this.enabled = source["enabled"];
+	        this.builtIn = source["builtIn"];
+	    }
+	}
 	export class Settings {
 	    theme: string;
 	    driveRootFolderId: string;
@@ -1438,6 +2161,11 @@ export namespace store {
 	    assetsLocalDir: string;
 	    assetsDriveFolderId: string;
 	    assetsDriveFolderName: string;
+	    skillsDriveFolderId: string;
+	    skillsDriveFolderName: string;
+	    skillsIncludeEnv: boolean;
+	    skillsAutoManifest: boolean;
+	    skillsSources: SkillSourceConfig[];
 	    autoCheckUpdates: boolean;
 	    sidebarCollapsed: boolean;
 	
@@ -1464,13 +2192,38 @@ export namespace store {
 	        this.assetsLocalDir = source["assetsLocalDir"];
 	        this.assetsDriveFolderId = source["assetsDriveFolderId"];
 	        this.assetsDriveFolderName = source["assetsDriveFolderName"];
+	        this.skillsDriveFolderId = source["skillsDriveFolderId"];
+	        this.skillsDriveFolderName = source["skillsDriveFolderName"];
+	        this.skillsIncludeEnv = source["skillsIncludeEnv"];
+	        this.skillsAutoManifest = source["skillsAutoManifest"];
+	        this.skillsSources = this.convertValues(source["skillsSources"], SkillSourceConfig);
 	        this.autoCheckUpdates = source["autoCheckUpdates"];
 	        this.sidebarCollapsed = source["sidebarCollapsed"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
+	
 	export class SkillStatus {
 	    coreSkillPath: string;
 	    auditSkillPath: string;
+	    maintainerSkillPath: string;
 	    agentSkillPath: string;
 	    agentSkillInstalled: boolean;
 	    channelProfilePath: string;
@@ -1485,6 +2238,7 @@ export namespace store {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.coreSkillPath = source["coreSkillPath"];
 	        this.auditSkillPath = source["auditSkillPath"];
+	        this.maintainerSkillPath = source["maintainerSkillPath"];
 	        this.agentSkillPath = source["agentSkillPath"];
 	        this.agentSkillInstalled = source["agentSkillInstalled"];
 	        this.channelProfilePath = source["channelProfilePath"];

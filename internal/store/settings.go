@@ -10,6 +10,16 @@ import (
 	"sync"
 )
 
+// SkillSourceConfig configures one local skill directory synced to Google Drive under <DriveSkillsRoot>/<ID>/.
+type SkillSourceConfig struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	AgentType string `json:"agentType"` // "agy" | "claude" | "gemini" | "copilot" | "agents" | "brand" | "custom"
+	LocalDir  string `json:"localDir"`
+	Enabled   bool   `json:"enabled"`
+	BuiltIn   bool   `json:"builtIn"`
+}
+
 // Settings holds persisted ShortFlow preferences and workspace bindings.
 type Settings struct {
 	Theme               string            `json:"theme"`
@@ -22,15 +32,54 @@ type Settings struct {
 	AgentEffort         string            `json:"agentEffort"`
 	AgentModels         map[string]string `json:"agentModels"`
 	ExtraContextDirs    []string          `json:"extraContextDirs"`
-	OBSLocalDir           string            `json:"obsLocalDir"`
-	OBSDriveFolderID      string            `json:"obsDriveFolderId"`
-	OBSDriveFolderName    string            `json:"obsDriveFolderName"`
-	OBSOrganizeLocal      bool              `json:"obsOrganizeLocal"`
-	AssetsLocalDir        string            `json:"assetsLocalDir"`
-	AssetsDriveFolderID   string            `json:"assetsDriveFolderId"`
-	AssetsDriveFolderName string            `json:"assetsDriveFolderName"`
-	AutoCheckUpdates      bool              `json:"autoCheckUpdates"`
-	SidebarCollapsed    bool              `json:"sidebarCollapsed"`
+	OBSLocalDir           string              `json:"obsLocalDir"`
+	OBSDriveFolderID      string              `json:"obsDriveFolderId"`
+	OBSDriveFolderName    string              `json:"obsDriveFolderName"`
+	OBSOrganizeLocal      bool                `json:"obsOrganizeLocal"`
+	AssetsLocalDir        string              `json:"assetsLocalDir"`
+	AssetsDriveFolderID   string              `json:"assetsDriveFolderId"`
+	AssetsDriveFolderName string              `json:"assetsDriveFolderName"`
+	SkillsDriveFolderID   string              `json:"skillsDriveFolderId"`
+	SkillsDriveFolderName string              `json:"skillsDriveFolderName"`
+	SkillsIncludeEnv      bool                `json:"skillsIncludeEnv"`
+	SkillsAutoManifest    bool                `json:"skillsAutoManifest"`
+	SkillsSources         []SkillSourceConfig `json:"skillsSources"`
+	AutoCheckUpdates      bool                `json:"autoCheckUpdates"`
+	SidebarCollapsed      bool                `json:"sidebarCollapsed"`
+}
+
+// DefaultSkillSources returns built-in local skill roots for supported AI agents and ShortFlow Brand Brain.
+func DefaultSkillSources(baseDir string) []SkillSourceConfig {
+	home, _ := os.UserHomeDir()
+	joinHome := func(parts ...string) string {
+		if strings.TrimSpace(home) == "" {
+			return ""
+		}
+		all := append([]string{home}, parts...)
+		return filepath.Join(all...)
+	}
+	dirExists := func(p string) bool {
+		if p == "" {
+			return false
+		}
+		st, err := os.Stat(p)
+		return err == nil && st.IsDir()
+	}
+	agyDir := joinHome(".gemini", "config", "skills")
+	claudeDir := joinHome(".claude", "skills")
+	geminiDir := joinHome(".gemini", "skills")
+	copilotDir := joinHome(".copilot", "skills")
+	agentsDir := joinHome(".agents", "skills")
+	brandDir := filepath.Join(baseDir, "skill")
+
+	return []SkillSourceConfig{
+		{ID: "agy", Label: "Antigravity (agy)", AgentType: "agy", LocalDir: agyDir, Enabled: true, BuiltIn: true},
+		{ID: "claude", Label: "Claude Code", AgentType: "claude", LocalDir: claudeDir, Enabled: dirExists(claudeDir), BuiltIn: true},
+		{ID: "gemini", Label: "Gemini CLI", AgentType: "gemini", LocalDir: geminiDir, Enabled: dirExists(geminiDir), BuiltIn: true},
+		{ID: "copilot", Label: "GitHub Copilot", AgentType: "copilot", LocalDir: copilotDir, Enabled: dirExists(copilotDir), BuiltIn: true},
+		{ID: "agents", Label: "Shared Agents (.agents)", AgentType: "agents", LocalDir: agentsDir, Enabled: dirExists(agentsDir), BuiltIn: true},
+		{ID: "shortflow-brand", Label: "ShortFlow Brand Brain", AgentType: "brand", LocalDir: brandDir, Enabled: true, BuiltIn: true},
+	}
 }
 
 // DefaultSettings returns baseline settings rooted under baseDir.
@@ -46,6 +95,8 @@ func DefaultSettings(baseDir string) Settings {
 		AgentModels:         map[string]string{},
 		ExtraContextDirs:    []string{},
 		OBSOrganizeLocal:    true,
+		SkillsAutoManifest:  true,
+		SkillsSources:       DefaultSkillSources(baseDir),
 		AutoCheckUpdates:    true,
 	}
 }
@@ -85,6 +136,9 @@ func NewSettingsStore(baseDir string) (*SettingsStore, error) {
 		if _, ok := rawKeys["obsOrganizeLocal"]; !ok {
 			loaded.OBSOrganizeLocal = true
 		}
+		if _, ok := rawKeys["skillsAutoManifest"]; !ok {
+			loaded.SkillsAutoManifest = true
+		}
 	}
 	st.settings = normalizeSettings(loaded, baseDir)
 	return st, nil
@@ -97,6 +151,7 @@ func (s *SettingsStore) Get() Settings {
 	out := s.settings
 	out.AgentModels = copyMap(s.settings.AgentModels)
 	out.ExtraContextDirs = append([]string{}, s.settings.ExtraContextDirs...)
+	out.SkillsSources = append([]SkillSourceConfig{}, s.settings.SkillsSources...)
 	return out
 }
 
@@ -112,6 +167,7 @@ func (s *SettingsStore) Save(next Settings) (Settings, error) {
 	out := s.settings
 	out.AgentModels = copyMap(s.settings.AgentModels)
 	out.ExtraContextDirs = append([]string{}, s.settings.ExtraContextDirs...)
+	out.SkillsSources = append([]SkillSourceConfig{}, s.settings.SkillsSources...)
 	return out, nil
 }
 
@@ -130,6 +186,7 @@ func (s *SettingsStore) SetCacheDir(dir string) (Settings, error) {
 	out := s.settings
 	out.AgentModels = copyMap(s.settings.AgentModels)
 	out.ExtraContextDirs = append([]string{}, s.settings.ExtraContextDirs...)
+	out.SkillsSources = append([]SkillSourceConfig{}, s.settings.SkillsSources...)
 	return out, nil
 }
 
@@ -185,7 +242,70 @@ func normalizeSettings(in Settings, baseDir string) Settings {
 		in.AssetsLocalDir = filepath.Clean(in.AssetsLocalDir)
 	}
 	in.ExtraContextDirs = cleanUniqueDirs(in.ExtraContextDirs)
+	in.SkillsSources = normalizeSkillSources(in.SkillsSources, baseDir)
 	return in
+}
+
+func normalizeSkillSources(in []SkillSourceConfig, baseDir string) []SkillSourceConfig {
+	defaults := DefaultSkillSources(baseDir)
+	byID := map[string]SkillSourceConfig{}
+	order := []string{}
+	if len(in) == 0 {
+		return defaults
+	}
+	for _, s := range in {
+		id := strings.ToLower(strings.TrimSpace(s.ID))
+		if id == "" {
+			continue
+		}
+		cleanDir := strings.TrimSpace(s.LocalDir)
+		if cleanDir != "" {
+			cleanDir = filepath.Clean(cleanDir)
+		}
+		if _, exists := byID[id]; !exists {
+			order = append(order, id)
+		}
+		byID[id] = SkillSourceConfig{
+			ID:        id,
+			Label:     strings.TrimSpace(s.Label),
+			AgentType: strings.ToLower(strings.TrimSpace(s.AgentType)),
+			LocalDir:  cleanDir,
+			Enabled:   s.Enabled,
+			BuiltIn:   s.BuiltIn,
+		}
+	}
+	for _, d := range defaults {
+		cur, ok := byID[d.ID]
+		if !ok {
+			order = append(order, d.ID)
+			byID[d.ID] = d
+			continue
+		}
+		if cur.Label == "" {
+			cur.Label = d.Label
+		}
+		if cur.AgentType == "" {
+			cur.AgentType = d.AgentType
+		}
+		if cur.LocalDir == "" {
+			cur.LocalDir = d.LocalDir
+		}
+		cur.BuiltIn = d.BuiltIn
+		byID[d.ID] = cur
+	}
+	out := make([]SkillSourceConfig, 0, len(order))
+	for _, id := range order {
+		if s, ok := byID[id]; ok {
+			if s.Label == "" {
+				s.Label = s.ID
+			}
+			if s.AgentType == "" {
+				s.AgentType = "custom"
+			}
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func cleanUniqueDirs(dirs []string) []string {

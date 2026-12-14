@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"short-flow/internal/cache"
 	"short-flow/internal/drive"
 	"short-flow/internal/logs"
+	"short-flow/internal/media"
 	"short-flow/internal/store"
 	"short-flow/internal/sync2way"
 	"short-flow/internal/tasks"
@@ -38,6 +40,8 @@ type Manager struct {
 	mu         sync.Mutex
 	ledgerPath string
 	ledger     ledgerDoc
+	cache      *cache.Manager
+	media      *media.Server
 	tracker    *tasks.Tracker
 	logger     *logs.Logger
 	now        func() time.Time
@@ -82,6 +86,14 @@ func NewManager(baseDir string, tracker *tasks.Tracker, logger *logs.Logger) (*M
 		m.ledger = doc
 	}
 	return m, nil
+}
+
+// ConfigureMedia injects optional cache and loopback Range media server for Drive-only clip previews.
+func (m *Manager) ConfigureMedia(cacheMgr *cache.Manager, mediaSrv *media.Server) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cache = cacheMgr
+	m.media = mediaSrv
 }
 
 // SessionDateForTime buckets timestamps into "YYYY-MM-DD" using a 4:00 AM rollover so late-night streams stay unified.
@@ -450,6 +462,12 @@ func (m *Manager) scanInternal(
 			if isOpenRootEligible(*it, rec, g.Pin, cfg.OrganizeLocal, currentSession) {
 				g.OpenRootCount++
 				state.OpenRootCount++
+			}
+			if g.Pin != PinLocalOnly && it.CanUpload {
+				state.PushLocalCount++
+			}
+			if g.Pin != PinDriveOnly && it.CanDownload {
+				state.PullDriveCount++
 			}
 		}
 

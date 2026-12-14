@@ -6,6 +6,7 @@ import { OBSSyncView } from './components/OBSSyncView';
 import { OnboardingView } from './components/OnboardingView';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { SkillsSyncView } from './components/SkillsSyncView';
 import { StagePreviewView } from './components/StagePreviewView';
 import { TitleBar } from './components/TitleBar';
 import { ToBeUploadedView } from './components/ToBeUploadedView';
@@ -27,6 +28,7 @@ import type {
   OBSTrashTarget,
   PipelineSnapshot,
   Settings,
+  SkillsScanState,
   SkillStatus,
   TaskItem,
   ThemeMode,
@@ -72,6 +74,7 @@ export function App() {
   const [connectingDrive, setConnectingDrive] = useState(false);
   const [obsScanning, setObsScanning] = useState(false);
   const [assetsScanning, setAssetsScanning] = useState(false);
+  const [skillsScanning, setSkillsScanning] = useState(false);
 
   const refreshBootstrap = useCallback(async () => {
     try {
@@ -148,6 +151,24 @@ export function App() {
           : prev
       );
     });
+    const unsubSkills = onWailsEvent<SkillsScanState>('shortflow:skills', (skillsSync) => {
+      setBoot((prev) =>
+        prev
+          ? {
+              ...prev,
+              skillsSync,
+              settings: {
+                ...prev.settings,
+                skillsDriveFolderId: skillsSync.config.driveFolderId,
+                skillsDriveFolderName: skillsSync.config.driveFolderName,
+                skillsIncludeEnv: skillsSync.config.includeEnv,
+                skillsAutoManifest: skillsSync.config.autoManifest,
+                skillsSources: skillsSync.config.sources,
+              },
+            }
+          : prev
+      );
+    });
     const unsubUpdate = onWailsEvent<UpdateInfo>('shortflow:update', (update) => {
       setBoot((prev) => (prev ? { ...prev, update } : prev));
     });
@@ -165,6 +186,7 @@ export function App() {
       if (typeof unsubActivity === 'function') unsubActivity();
       if (typeof unsubOBS === 'function') unsubOBS();
       if (typeof unsubAssets === 'function') unsubAssets();
+      if (typeof unsubSkills === 'function') unsubSkills();
       if (typeof unsubUpdate === 'function') unsubUpdate();
       if (typeof unsubCache === 'function') unsubCache();
       if (typeof unsubOAuth === 'function') unsubOAuth();
@@ -197,6 +219,13 @@ export function App() {
         .scanAssetsWithDrive()
         .catch(() => {})
         .finally(() => setAssetsScanning(false));
+    }
+    if (section === 'skills' && hasBootDrive) {
+      setSkillsScanning(true);
+      api
+        .scanSkillsWithDrive()
+        .catch(() => {})
+        .finally(() => setSkillsScanning(false));
     }
   }, [section, hasBootDrive]);
 
@@ -265,6 +294,8 @@ export function App() {
         api.scanOBSWithDrive().catch(() => {});
       } else if (section === 'assets') {
         api.scanAssetsWithDrive().catch(() => {});
+      } else if (section === 'skills') {
+        api.scanSkillsWithDrive().catch(() => {});
       }
     } finally {
       setConnectingDrive(false);
@@ -597,6 +628,30 @@ export function App() {
     applyAssetsScan(await api.createAssetsCategory(relPath));
   };
 
+  const applySkillsScan = (skillsSync: SkillsScanState) => {
+    setBoot((prev) =>
+      prev
+        ? {
+            ...prev,
+            skillsSync,
+            settings: {
+              ...prev.settings,
+              skillsDriveFolderId: skillsSync.config.driveFolderId,
+              skillsDriveFolderName: skillsSync.config.driveFolderName,
+              skillsIncludeEnv: skillsSync.config.includeEnv,
+              skillsAutoManifest: skillsSync.config.autoManifest,
+              skillsSources: skillsSync.config.sources,
+            },
+          }
+        : prev
+    );
+  };
+
+  const applySkillsActionResult = <T extends { state?: SkillsScanState }>(res: T): T => {
+    if (res?.state) applySkillsScan(res.state);
+    return res;
+  };
+
   const handleCheckForUpdates = async () => {
     setUpdateError('');
     setCheckingUpdate(true);
@@ -673,6 +728,7 @@ export function App() {
           pipeline={boot.pipeline}
           obs={boot.obs}
           assets={boot.assets}
+          skillsSync={boot.skillsSync}
         />
 
         <main className="flex-1 min-w-0 min-h-0 overflow-y-auto">
@@ -693,6 +749,16 @@ export function App() {
               onUploadFolder={handleUploadOBSFolder}
               onDownloadItem={handleDownloadOBSItem}
               onDownloadFolder={handleDownloadOBSFolder}
+              onPushItems={async (keys, res) =>
+                applyOBSActionResult(await api.pushOBSItems(keys, res))
+              }
+              onPullItems={async (confirm, keys) =>
+                applyOBSActionResult(await api.pullOBSItems(confirm, keys))
+              }
+              onTrashItems={async (keys, target) =>
+                applyOBSActionResult(await api.trashOBSItems(keys, target))
+              }
+              onPreparePreview={(key) => api.prepareOBSPreview(key)}
               onRenameItem={handleRenameOBSItem}
               onTrashItem={handleTrashOBSItem}
               onSetFolderPin={handleSetOBSFolderPin}
@@ -701,7 +767,6 @@ export function App() {
               onCancelTask={(id) => api.cancelTask(id)}
               onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
               onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
-              onReadNotePreview={(filePath, driveFileId) => api.readOBSNotePreview(filePath, driveFileId)}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
               onJumpToSetup={() => setSection('setup')}
@@ -750,6 +815,80 @@ export function App() {
               onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
               onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
               onOpenPath={(p) => api.openPath(p)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+              onJumpToSetup={() => setSection('setup')}
+            />
+          )}
+
+          {section === 'skills' && boot.skillsSync && (
+            <SkillsSyncView
+              scan={boot.skillsSync}
+              driveConnected={driveConnected}
+              scanning={skillsScanning}
+              tasks={boot.tasks}
+              onSaveConfig={async (driveFolderId, driveFolderName, includeEnv, autoManifest, sources) =>
+                applySkillsScan(
+                  await api.saveSkillsConfig(
+                    driveFolderId,
+                    driveFolderName,
+                    includeEnv,
+                    autoManifest,
+                    sources
+                  )
+                )
+              }
+              onCreatePrivateDriveFolder={(name) => api.createPrivateSkillsDriveFolder(name)}
+              onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
+              onCreateDriveFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
+              onPickLocalPath={(mode, title, defDir) => api.pickLocalPath(mode, title, defDir)}
+              onPickSkillSourceDir={async (sourceId, label) =>
+                applySkillsScan(await api.pickSkillSourceDir(sourceId, label))
+              }
+              onRemoveCustomSource={async (sourceId) =>
+                applySkillsScan(await api.removeCustomSkillSource(sourceId))
+              }
+              onRefreshScan={async () => applySkillsScan(await api.scanSkillsWithDrive())}
+              onPushSkills={async (keys, res) =>
+                applySkillsActionResult(await api.pushSkills(keys, res))
+              }
+              onPullSkills={async (confirm, keys) =>
+                applySkillsActionResult(await api.pullSkills(confirm, keys))
+              }
+              onSetSkillPin={async (skillKey, pin, confirm) =>
+                applySkillsActionResult(await api.setSkillPin(skillKey, pin, confirm))
+              }
+              onTrashFiles={async (keys, target) =>
+                applySkillsActionResult(await api.trashSkillFiles(keys, target))
+              }
+              onPreparePreview={(skillKey, relPath) =>
+                api.prepareSkillPreview(skillKey, relPath)
+              }
+              onExportSkillPack={(skillKey) => api.exportSkillPack(skillKey)}
+              onLinkCustomDep={async (skillKey, name, lp, rt, notes) =>
+                applySkillsScan(await api.linkSkillCustomDep(skillKey, name, lp, rt, notes))
+              }
+              onUnlinkCustomDep={async (skillKey, depId) =>
+                applySkillsScan(await api.unlinkSkillCustomDep(skillKey, depId))
+              }
+              onPushCustomDeps={async (depIds) =>
+                applySkillsActionResult(await api.pushCustomDeps(depIds))
+              }
+              onPullCustomDep={async (depId, restoreTarget, confirm) =>
+                applySkillsActionResult(await api.pullCustomDep(depId, restoreTarget, confirm))
+              }
+              onAnalyzeDependencies={async (targetSkillKey) => {
+                const res = await api.analyzeSkillDependencies(targetSkillKey);
+                if (res?.state) applySkillsScan(res.state);
+                return res;
+              }}
+              onPrepareInstallPlan={(req) => api.prepareSkillInstallPlan(req)}
+              onExecuteInstallPlan={async (req) =>
+                applySkillsActionResult(await api.executeSkillInstallPlan(req))
+              }
+              onCancelTask={async (id) => {
+                await api.cancelTask(id);
+              }}
+              onOpenLocalPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
               onJumpToSetup={() => setSection('setup')}
             />

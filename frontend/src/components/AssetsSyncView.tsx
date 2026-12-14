@@ -36,6 +36,7 @@ import {
 } from './AssetsModals';
 import { FolderMappingCard } from './FolderMappingCard';
 import { FolderPinPill } from './FolderPinPill';
+import { SyncBatchToolbar, SyncFilterBar } from './SyncSharedBars';
 import {
   formatBytes,
   OBSConfirmPromptModal,
@@ -1121,126 +1122,60 @@ export function AssetsSyncView({
       />
 
       {/* Filter Pills + Search */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          {(
-            [
-              { id: 'all', label: 'All Folders' },
-              { id: 'out_of_sync', label: `Out of Sync (${scan.outOfSyncCount ?? 0})` },
-              { id: 'drive_only', label: `Drive Only (${scan.driveOnlyCount ?? 0})` },
-              { id: 'local_only', label: `Local Only (${scan.localOnlyCount ?? 0})` },
-              { id: 'drafts_new', label: `New in Drafts (${scan.draftsNewDriveCount ?? 0})` },
-              { id: 'synced', label: `Synced (${scan.syncedCount ?? 0})` },
-            ] as { id: AssetsFilterTab; label: string }[]
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className="px-2.5 py-1 rounded-full border transition-colors"
-              style={{
-                background: filter === tab.id ? 'var(--accent-soft)' : 'var(--bg-card)',
-                borderColor: filter === tab.id ? 'var(--accent)' : 'var(--border-main)',
-                color: filter === tab.id ? 'var(--accent)' : 'var(--text-main)',
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="relative w-full sm:w-64">
-          <Search
-            size={12}
-            className="absolute left-2.5 top-1/2 -translate-y-1/2"
-            style={{ color: 'var(--text-muted)' }}
-          />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by file or category..."
-            className="w-full pl-7 pr-3 py-1.5 rounded-lg border outline-none text-[11px]"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          />
-        </div>
-      </div>
+      <SyncFilterBar
+        options={[
+          { id: 'all', label: 'All Folders' },
+          { id: 'out_of_sync', label: `Out of Sync (${scan.outOfSyncCount ?? 0})` },
+          { id: 'drive_only', label: `Drive Only (${scan.driveOnlyCount ?? 0})` },
+          { id: 'local_only', label: `Local Only (${scan.localOnlyCount ?? 0})` },
+          { id: 'drafts_new', label: `New in Drafts (${scan.draftsNewDriveCount ?? 0})` },
+          { id: 'synced', label: `Synced (${scan.syncedCount ?? 0})` },
+        ]}
+        activeFilter={filter}
+        onSelectFilter={setFilter}
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Filter by file or category..."
+      />
 
       {/* Multi-Select Batch Toolbar */}
-      {selectedItems.length > 0 && (
-        <div
-          className="rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2"
-          style={{ background: 'var(--accent-soft)', borderColor: 'var(--accent)' }}
-        >
-          <div className="flex items-center gap-2 font-semibold">
-            <CheckCircle2 size={14} style={{ color: 'var(--accent)' }} />
-            <span>{selectedItems.length} asset(s) selected</span>
+      <SyncBatchToolbar
+        selectedCount={selectedItems.length}
+        itemNoun="asset(s)"
+        busy={busy}
+        canPull={selectedItems.some((i) => i.canDownload) && driveConnected}
+        canPush={selectedItems.some((i) => i.canUpload) && driveConnected && Boolean(scan.driveFolderId)}
+        canTrash={selectedItems.some((i) => i.canTrash)}
+        onClear={() => setSelectedMap({})}
+        onPullSelected={() =>
+          handlePull(
+            selectedItems.filter((i) => i.canDownload).map((i) => i.key),
+            false,
+            'Pulled selected assets from Google Drive.'
+          )
+        }
+        onPushSelected={() =>
+          handlePush(
+            selectedItems.filter((i) => i.canUpload).map((i) => i.key),
+            null,
+            'Pushed selected assets to Google Drive.'
+          )
+        }
+        onTrashSelected={() => setTrashBatch(selectedItems.filter((i) => i.canTrash))}
+        extraActions={
+          selectedItems.some((i) => i.canCategorize) ? (
             <button
               type="button"
-              onClick={() => setSelectedMap({})}
-              className="text-[11px] underline font-normal opacity-80 hover:opacity-100"
+              disabled={busy}
+              onClick={() => setMoveTargets(selectedItems.filter((i) => i.canCategorize))}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] hover:opacity-90"
+              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
             >
-              Clear
+              <FolderInput size={11} /> Move to Category
             </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {selectedItems.some((i) => i.canCategorize) && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setMoveTargets(selectedItems.filter((i) => i.canCategorize))}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] hover:opacity-90"
-                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-              >
-                <FolderInput size={11} /> Move to Category
-              </button>
-            )}
-            {selectedItems.some((i) => i.canDownload) && driveConnected && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  handlePull(
-                    selectedItems.filter((i) => i.canDownload).map((i) => i.key),
-                    false,
-                    'Pulled selected assets from Google Drive.'
-                  )
-                }
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-500/40 bg-sky-500/15 text-sky-300 text-[11px]"
-              >
-                <Download size={11} /> Pull Selected
-              </button>
-            )}
-            {selectedItems.some((i) => i.canUpload) && driveConnected && scan.driveFolderId && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  handlePush(
-                    selectedItems.filter((i) => i.canUpload).map((i) => i.key),
-                    null,
-                    'Pushed selected assets to Google Drive.'
-                  )
-                }
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-white text-[11px]"
-                style={{ background: 'var(--accent)' }}
-              >
-                <Upload size={11} /> Push Selected
-              </button>
-            )}
-            {selectedItems.some((i) => i.canTrash) && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setTrashBatch(selectedItems.filter((i) => i.canTrash))}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-500/40 bg-rose-500/15 text-rose-300 text-[11px]"
-              >
-                <Trash2 size={11} /> Trash Selected
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+          ) : undefined
+        }
+      />
 
       {/* Alerts / Notices / Running Task */}
       {runningAssetsTask && (

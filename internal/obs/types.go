@@ -113,6 +113,8 @@ type ScanState struct {
 	CurrentSessionDate string         `json:"currentSessionDate"`
 	LastSyncedAt       string         `json:"lastSyncedAt,omitempty"`
 	OpenRootCount      int            `json:"openRootCount"`
+	PushLocalCount     int            `json:"pushLocalCount"`
+	PullDriveCount     int            `json:"pullDriveCount"`
 	OutOfSyncCount     int            `json:"outOfSyncCount"`
 	LocalOnlyCount     int            `json:"localOnlyCount"`
 	DriveOnlyCount     int            `json:"driveOnlyCount"`
@@ -184,4 +186,18 @@ type FreeUpResult struct {
 	FreedBytes  int64     `json:"freedBytes"`
 	PinnedDates []string  `json:"pinnedDates,omitempty"`
 	Warnings    []string  `json:"warnings,omitempty"`
+}
+
+// PreviewData supplies inline-preview content or local loopback stream URL for OBS notes or video clips.
+type PreviewData struct {
+	Key         string   `json:"key"`
+	FileName    string   `json:"fileName"`
+	PreviewKind string   `json:"previewKind"`
+	MimeType    string   `json:"mimeType"`
+	URL         string   `json:"url,omitempty"`
+	Text        string   `json:"text,omitempty"`
+	ZipEntries  []string `json:"zipEntries,omitempty"`
+	LocalPath   string   `json:"localPath,omitempty"`
+	DriveURL    string   `json:"driveUrl,omitempty"`
+	SizeBytes   int64    `json:"sizeBytes"`
 }

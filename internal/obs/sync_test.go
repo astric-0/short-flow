@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"short-flow/internal/cache"
 	"short-flow/internal/drive"
+	"short-flow/internal/media"
 	"short-flow/internal/tasks"
 	"sort"
 	"strings"
@@ -938,6 +940,65 @@ func TestOBSEdgeCasesMultiStreamCaseRenameTruncatedDLAndRootCollision(t *testing
 		if g.SessionDate == "2026-12-13" && (g.LocalOnlyCount != 2 || g.SyncedCount != 0) {
 			t.Fatalf("expected 2026-12-13 files to show LocalOnly after Drive folder deleted externally, got %+v", g)
 		}
+	}
+}
+
+func TestOBSBatchPushPullTrashAndPreview(t *testing.T) {
+	now := time.Date(2026, 12, 13, 18, 0, 0, 0, time.FixedZone("IST", 5*3600+1800))
+	mgr, obsDir, baseDir, _ := newTestOBSManager(t, now)
+	cacheMgr := cache.NewManager(filepath.Join(baseDir, "cache"))
+	mediaSrv, err := media.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mediaSrv.Close()
+	mgr.ConfigureMedia(cacheMgr, mediaSrv)
+
+	fd := newFakeOBSDrive()
+	dest, _ := fd.EnsureFolder(context.Background(), "root", "OBS-Root")
+	cfg := Config{LocalDir: obsDir, DriveFolderID: dest.ID, DriveFolderName: "OBS-Root", OrganizeLocal: true}
+
+	dayDir := filepath.Join(obsDir, "2026-12-12")
+	_ = os.MkdirAll(dayDir, 0o755)
+	_ = os.WriteFile(filepath.Join(dayDir, "clip1.mp4"), []byte("MP4BYTES_LOCAL"), 0o644)
+	_ = os.WriteFile(filepath.Join(dayDir, "ranges.txt"), []byte("00:10 - Highlight\n"), 0o644)
+	_ = os.Chtimes(filepath.Join(dayDir, "clip1.mp4"), now.Add(-1*time.Hour), now.Add(-1*time.Hour))
+	_ = os.Chtimes(filepath.Join(dayDir, "ranges.txt"), now.Add(-1*time.Hour), now.Add(-1*time.Hour))
+
+	d11, _ := fd.EnsureFolder(context.Background(), dest.ID, "2026-12-11")
+	_, _ = fd.UploadFile(context.Background(), d11.ID, "remote_clip.mp4", "video/mp4", bytesReader("REMOTE_VIDEO_BYTES"), 18, nil)
+
+	scan := mgr.ScanWithDrive(context.Background(), fd, cfg)
+	if scan.PushLocalCount != 2 || scan.PullDriveCount != 1 {
+		t.Fatalf("expected PushLocalCount=2 PullDriveCount=1, got %+v", scan)
+	}
+
+	// Global PushItems pushes both local items.
+	pushRes, err := mgr.PushItems(context.Background(), fd, cfg, nil, nil, nil)
+	if err != nil || pushRes.State.PushLocalCount != 0 {
+		t.Fatalf("PushItems failed: err=%v state=%+v", err, pushRes.State)
+	}
+
+	// Preview remote-only video (caches into cacheMgr & exposes URL) + local text notes.
+	vidPrev, err := mgr.PreparePreview(context.Background(), fd, cfg, "2026-12-11/remote_clip.mp4")
+	if err != nil || vidPrev.PreviewKind != "video" || vidPrev.URL == "" {
+		t.Fatalf("PreparePreview video failed: err=%v prev=%+v", err, vidPrev)
+	}
+	notePrev, err := mgr.PreparePreview(context.Background(), fd, cfg, "2026-12-12/ranges.txt")
+	if err != nil || notePrev.PreviewKind != "text" || !strings.Contains(notePrev.Text, "Highlight") {
+		t.Fatalf("PreparePreview notes failed: err=%v prev=%+v", err, notePrev)
+	}
+
+	// Global PullItems downloads remote_clip.mp4 cleanly.
+	pullRes, err := mgr.PullItems(context.Background(), fd, cfg, false, nil, nil)
+	if err != nil || pullRes.State.PullDriveCount != 0 {
+		t.Fatalf("PullItems failed: err=%v state=%+v", err, pullRes.State)
+	}
+
+	// Batch TrashItems removes multiple keys recoverably.
+	trashRes, err := mgr.TrashItems(context.Background(), fd, cfg, []string{"2026-12-12/clip1.mp4", "2026-12-12/ranges.txt"}, TrashBoth, nil)
+	if err != nil || len(trashRes.State.Sessions) != 1 {
+		t.Fatalf("TrashItems failed: err=%v sessions=%+v", err, trashRes.State.Sessions)
 	}
 }
 
