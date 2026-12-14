@@ -53,7 +53,7 @@ export function FolderMappingCard({
   return (
     <>
       <div
-        className="rounded-2xl border overflow-hidden"
+        className="rounded-2xl border overflow-hidden shrink-0"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div
@@ -68,7 +68,7 @@ export function FolderMappingCard({
           }}
           className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95"
           style={{
-            background: expanded ? 'var(--bg-sidebar)' : 'transparent',
+            background: 'var(--bg-sidebar)',
             borderBottom: expanded ? '1px solid var(--border-main)' : 'none',
           }}
         >
@@ -98,9 +98,9 @@ export function FolderMappingCard({
               <button
                 type="button"
                 onClick={() => onOpenLocalPath(localDir)}
-                className="p-1 rounded border hover:opacity-85"
+                className="p-1.5 rounded-lg border hover:opacity-85"
                 style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                title="Open Local Folder"
+                title="Open Local Folder: Open mapped directory in Explorer"
               >
                 <FolderOpen size={12} />
               </button>
@@ -111,9 +111,9 @@ export function FolderMappingCard({
                 onClick={() =>
                   onOpenExternalUrl(`https://drive.google.com/drive/folders/${driveFolderId}`)
                 }
-                className="p-1 rounded border hover:opacity-85"
+                className="p-1.5 rounded-lg border hover:opacity-85"
                 style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                title="Open Mapped Folder in Google Drive"
+                title="Open Drive Folder: Open mapped folder in Google Drive"
               >
                 <ExternalLink size={12} />
               </button>

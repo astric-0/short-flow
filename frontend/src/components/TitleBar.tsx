@@ -146,12 +146,15 @@ export function TitleBar({
         />
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-xs font-semibold tracking-tight">ShortFlow</span>
-          <span
-            className="text-[10px] px-1.5 py-0.5 rounded border opacity-70"
+          <button
+            type="button"
+            onClick={onOpenUpdate}
+            className="text-[10px] px-1.5 py-0.5 rounded border opacity-75 hover:opacity-100 transition-opacity"
             style={{ borderColor: 'var(--border-main)' }}
+            title={`App Version (v${version}): Click to check for updates or view release info`}
           >
             v{version}
-          </span>
+          </button>
         </div>
 
         {oauth.needsReconnect && onReconnectDrive ? (
@@ -159,22 +162,29 @@ export function TitleBar({
             type="button"
             disabled={connectingDrive}
             onClick={onReconnectDrive}
-            className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full border border-amber-500/50 bg-amber-500/15 text-amber-300 font-medium hover:opacity-90 disabled:opacity-50"
+            className="flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 font-medium hover:opacity-90 disabled:opacity-50"
             title={
-              oauth.authError ||
-              'Google Drive authorization expired — click to sign in again in browser (keeps all folders and settings)'
+              oauth.authError
+                ? `Reconnect Drive: ${oauth.authError}`
+                : 'Reconnect Drive: Google Drive authorization expired — click to sign in again'
             }
           >
-            <RefreshCw size={11} className={connectingDrive ? 'animate-spin shrink-0' : 'shrink-0'} />
-            <span>{connectingDrive ? 'Reconnecting...' : 'Reconnect Drive'}</span>
+            <RefreshCw size={12} className={connectingDrive ? 'animate-spin shrink-0' : 'shrink-0'} />
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
           </button>
         ) : (
           <button
             type="button"
             onClick={onJumpToSetup}
-            className="hidden sm:flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-full border hover:opacity-85 transition-opacity"
+            className="hidden sm:flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-lg border hover:opacity-85 transition-opacity"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-            title="Google Drive setup & folder status"
+            title={`Google Drive: ${
+              driveConnected
+                ? `Connected to ${driveRootName} (click for Setup & Drive)`
+                : oauth.hasClientSecret
+                  ? 'Sign in needed (click to connect Drive)'
+                  : 'Setup needed (click to import client_secret.json)'
+            }`}
           >
             <span
               className={`w-2 h-2 rounded-full ${
@@ -186,12 +196,12 @@ export function TitleBar({
               }`}
             />
             <Cloud size={12} style={{ color: 'var(--text-muted)' }} />
-            <span className="truncate max-w-[140px]">
+            <span className="truncate max-w-[120px]">
               {driveConnected
                 ? driveRootName
                 : oauth.hasClientSecret
-                  ? 'Connect Drive'
-                  : 'Setup Needed'}
+                  ? 'Connect'
+                  : 'Setup'}
             </span>
           </button>
         )}
@@ -207,7 +217,7 @@ export function TitleBar({
             background: running.length > 0 ? 'var(--accent-soft)' : 'var(--bg-card)',
             borderColor: running.length > 0 ? 'var(--accent)' : 'var(--border-main)',
           }}
-          title="Background tasks (Drive sync, video cache, agent runs)"
+          title="Background Tasks: View active Drive syncs, video downloads, and AI runs"
         >
           {lead ? (
             <>
@@ -293,10 +303,10 @@ export function TitleBar({
                         <button
                           type="button"
                           onClick={() => onCancelTask(t.id)}
-                          className="text-[10px] px-1.5 py-0.5 rounded border hover:opacity-80 text-rose-400 shrink-0"
-                          style={{ borderColor: 'var(--border-main)' }}
+                          className="p-1 rounded-lg hover:bg-white/[0.08] text-rose-400 shrink-0 transition-colors"
+                          title="Cancel Task: Stop this background operation"
                         >
-                          Cancel
+                          <X size={11} />
                         </button>
                       )}
                     </div>
@@ -334,24 +344,22 @@ export function TitleBar({
             <button
               type="button"
               onClick={onOpenUpload}
-              className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-white hover:opacity-90"
+              className="flex items-center justify-center px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-white hover:opacity-90"
               style={{ background: 'var(--accent)' }}
-              title="Upload local videos or assets to any Google Drive folder"
+              title="Upload: Upload local videos or assets to any Google Drive folder"
             >
               <Upload size={12} />
-              <span className="hidden lg:inline">Upload</span>
             </button>
 
             <button
               type="button"
               disabled={syncing}
               onClick={onSyncDrive}
-              className="flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] hover:opacity-85 disabled:opacity-50"
+              className="flex items-center justify-center px-2.5 py-1.5 rounded-lg border text-[11px] hover:opacity-85 disabled:opacity-50"
               style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-              title="Sync folders and cuts from Google Drive"
+              title="Sync Pipeline: Refresh Shorts, Drafts, and To Be Uploaded folders from Google Drive"
             >
               <RefreshCw size={12} className={syncing ? 'animate-spin' : ''} />
-              <span className="hidden lg:inline">Sync</span>
             </button>
           </>
         )}
@@ -359,12 +367,13 @@ export function TitleBar({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] hover:opacity-85"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] hover:opacity-85"
           style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          title="Configure local AI agent (agy / claude / gemini / custom)"
+          title={`Active AI Agent: ${activeAgent?.id || 'agy'} (${
+            activeAgent?.available ? 'ready on PATH' : 'not found'
+          }) — click to configure`}
         >
           <Bot size={12} style={{ color: 'var(--accent)' }} />
-          <span>{activeAgent?.id || 'agy'}</span>
           <span
             className={`w-1.5 h-1.5 rounded-full ${
               activeAgent?.available ? 'bg-emerald-400' : 'bg-amber-400'
@@ -376,19 +385,19 @@ export function TitleBar({
           <button
             type="button"
             onClick={onOpenUpdate}
-            className="flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium text-emerald-300 bg-emerald-500/15 border-emerald-500/40 hover:opacity-90"
-            title={`New release ${update.tagName || update.latestVersion} available — click to review & install`}
+            className="flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-medium text-emerald-300 bg-emerald-500/15 border-emerald-500/40 hover:opacity-90"
+            title={`App Update (${update.tagName || `v${update.latestVersion}`}): Click to review and install new release`}
           >
             <ArrowUpCircle size={12} />
-            <span className="hidden md:inline">Update {update.tagName || `v${update.latestVersion}`}</span>
+            <span className="tabular-nums">({update.tagName || `v${update.latestVersion}`})</span>
           </button>
         )}
 
         <button
           type="button"
           onClick={onCycleTheme}
-          className="p-1.5 rounded-md hover:opacity-75"
-          title={`Theme: ${theme} (click to cycle)`}
+          className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+          title={`Theme (${theme}): Click to cycle Dark / Black / Purple / Light`}
         >
           {renderThemeIcon()}
         </button>
@@ -398,24 +407,24 @@ export function TitleBar({
         <button
           type="button"
           onClick={onMinimize}
-          className="p-1.5 rounded-md hover:opacity-75"
-          title="Minimize"
+          className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+          title="Minimize: Minimize window to taskbar"
         >
           <Minus size={13} />
         </button>
         <button
           type="button"
           onClick={onToggleMaximize}
-          className="p-1.5 rounded-md hover:opacity-75"
-          title="Maximize / Restore"
+          className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+          title="Maximize / Restore: Toggle full window size"
         >
           <Square size={11} />
         </button>
         <button
           type="button"
           onClick={onClose}
-          className="p-1.5 rounded-md hover:bg-rose-500/20 hover:text-rose-400"
-          title="Close"
+          className="p-1.5 rounded-lg hover:bg-rose-500/20 hover:text-rose-400 transition-colors"
+          title="Close: Exit ShortFlow"
         >
           <X size={13} />
         </button>

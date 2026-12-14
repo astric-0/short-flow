@@ -6,17 +6,17 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
+  CloudOff,
   Download,
   ExternalLink,
   Eye,
   FolderOpen,
   FolderPlus,
+  FolderSearch,
   HardDrive,
   Link2,
   PackageCheck,
   Plus,
-  RefreshCw,
-  Search,
   Sparkles,
   Square,
   Terminal,
@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { DriveFolderBrowser, type DriveBreadcrumb } from './DriveFolderBrowser';
 import { FolderPinPill } from './FolderPinPill';
+import { SyncFilterBar, SyncPageHeader, SyncRowMenu } from './SyncSharedBars';
 import {
   formatBytes,
   OBSConfirmPromptModal,
@@ -36,6 +37,7 @@ import {
   type SyncItemLike,
 } from './OBSModals';
 import {
+  formatCustomDepStatus,
   LinkCustomDepModal,
   SkillInstallModal,
   SkillPreviewDrawer,
@@ -101,6 +103,7 @@ interface SkillsSyncViewProps {
     notes: string
   ) => Promise<void>;
   onUnlinkCustomDep: (skillKey: string, depId: string) => Promise<void>;
+  onRelocateCustomDep: (depID: string, newLocalPath: string) => Promise<void>;
   onPushCustomDeps: (depIDs: string[]) => Promise<SkillsActionResult>;
   onPullCustomDep: (
     depId: string,
@@ -138,6 +141,7 @@ export function SkillsSyncView({
   onExportSkillPack,
   onLinkCustomDep,
   onUnlinkCustomDep,
+  onRelocateCustomDep,
   onPushCustomDeps,
   onPullCustomDep,
   onAnalyzeDependencies,
@@ -163,6 +167,7 @@ export function SkillsSyncView({
   const [errMsg, setErrMsg] = useState('');
 
   const [search, setSearch] = useState('');
+  const [activeTab, setActiveTab] = useState<'skills' | 'deps'>('skills');
   const [filterStatus, setFilterStatus] = useState<'all' | 'out_of_sync' | 'missing_cli'>('all');
   const [filterSource, setFilterSource] = useState<string>('all');
   const [expandedSkills, setExpandedSkills] = useState<Record<string, boolean>>({});
@@ -185,6 +190,14 @@ export function SkillsSyncView({
   const isBusy = Boolean(busyMsg) || Boolean(activeTask);
   const latestActivity =
     maintainerActivity.length > 0 ? maintainerActivity[maintainerActivity.length - 1] : null;
+  const unindexedSkillsCount = useMemo(
+    () => (scan.skills ?? []).filter((s) => s.agentType !== 'brand' && !s.analyzedAt).length,
+    [scan.skills]
+  );
+  const customDepsPushCount = useMemo(
+    () => (scan.customDeps ?? []).filter((cd) => cd.localExists && cd.status !== 'synced').length,
+    [scan.customDeps]
+  );
 
   const filteredSkills = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -352,6 +365,14 @@ export function SkillsSyncView({
     if (res.message) setStatusMsg(res.message);
   };
 
+  const handleRelocateDep = async (dep: SkillCustomDependency) => {
+    const mode = dep.kind === 'dir' ? 'dir' : 'file';
+    const picked = await onPickLocalPath(mode, `Relocate ${dep.name}`, '');
+    if (!picked) return;
+    await runAction(`Relocating ${dep.name}...`, () => onRelocateCustomDep(dep.id, picked));
+    setStatusMsg(`Relocated ${dep.name} -> ${picked}`);
+  };
+
   const handleOpenPreview = async (sk: SkillEntry, relFilePath = '') => {
     const data = await runAction('Loading skill preview...', () =>
       onPreparePreview(sk.key, relFilePath)
@@ -360,74 +381,43 @@ export function SkillsSyncView({
   };
 
   return (
-    <div className="sf-view-enter max-w-6xl mx-auto p-5 space-y-4 text-xs">
-      {scanning && <div className="sf-net-bar" />}
+    <div className="h-full overflow-y-auto text-xs">
+      {scanning && <div className="sf-net-bar sticky top-0 z-20" />}
+      <div className="p-5 space-y-4">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-base font-semibold flex items-center gap-2">
-            <Boxes size={18} style={{ color: 'var(--accent)' }} />
-            <span>Skills Sync &amp; AI Maintainer</span>
-            <span
-              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                scan.driveScanned
-                  ? 'bg-emerald-500/15 text-emerald-400'
-                  : 'bg-amber-500/15 text-amber-400'
-              }`}
-            >
-              {scan.driveScanned ? 'Live Local ↔ Drive' : 'Offline Local Scan'}
-            </span>
-          </h1>
-          <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Sync custom AI agent skills (Antigravity, Claude, Gemini, Copilot, .agents) &amp; Brand Brain to private Drive, inspect dependencies, export packs, or AI-port across agents.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={isBusy || scanning}
-            onClick={() => runAction('Scanning local & Drive skills...', onRefreshScan)}
-            className="px-3 py-1.5 rounded-lg border flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          >
-            <RefreshCw size={12} className={scanning ? 'animate-spin' : ''} />
-            Rescan
-          </button>
-
-          <button
-            type="button"
-            disabled={!driveConnected || !isMapped || isBusy || (scan.pushLocalCount ?? 0) === 0}
-            onClick={() => handlePush([])}
-            className="px-3 py-1.5 rounded-lg border flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-            title="Upload local/modified skill files and custom dependencies to Drive"
-          >
-            <Upload size={12} /> ↑ Push ({scan.pushLocalCount ?? 0})
-          </button>
-
-          <button
-            type="button"
-            disabled={!driveConnected || !isMapped || isBusy || (scan.pullDriveCount ?? 0) === 0}
-            onClick={() => handlePull([], false)}
-            className="px-3 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
-            title="Download Drive updates to local agent directories"
-          >
-            <Download size={12} /> ↓ Pull ({scan.pullDriveCount ?? 0})
-          </button>
-
+      <SyncPageHeader
+        icon={<Boxes size={18} />}
+        title="Skills Sync & AI Maintainer"
+        subtitle="Sync custom AI agent skills (Antigravity, Claude, Gemini, Copilot, .agents) & Brand Brain to private Drive, inspect dependencies, export packs, or AI-port across agents."
+        driveScanned={scan.driveScanned}
+        refreshing={scanning}
+        rescanDisabled={isBusy || scanning}
+        rescanTitle="Rescan: Refresh local skills, custom deps, and Google Drive state"
+        onRescan={() => runAction('Scanning local & Drive skills...', onRefreshScan)}
+        runningTask={activeTask}
+        onCancelTask={onCancelTask}
+        pullCount={scan.pullDriveCount ?? 0}
+        pullDisabled={!driveConnected || !isMapped || isBusy || (scan.pullDriveCount ?? 0) === 0}
+        pullTitle="Pull Drive: Download Drive skill updates to local agent directories"
+        onPull={() => handlePull([], false)}
+        pushCount={scan.pushLocalCount ?? 0}
+        pushDisabled={!driveConnected || !isMapped || isBusy || (scan.pushLocalCount ?? 0) === 0}
+        pushTitle="Push Local: Upload local/modified skill files and custom dependencies to Drive"
+        onPush={() => handlePush([])}
+        secondaryActions={
           <button
             type="button"
             disabled={isBusy}
             onClick={() => handleAnalyze('unindexed')}
-            className="px-3 py-1.5 rounded-lg text-white font-semibold flex items-center gap-1.5 hover:opacity-90 disabled:opacity-45"
-            style={{ background: 'var(--accent)' }}
-            title="Run bundled short-flow-skill-maintainer skill on unanalyzed skills"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-45"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            title="AI Analyze Unindexed: Run bundled Maintainer AI on uninspected skills to extract CLI and custom dependencies"
           >
-            <Sparkles size={12} /> AI Analyze Unindexed
+            <Sparkles size={12} style={{ color: 'var(--accent)' }} />
+            <span className="tabular-nums">({unindexedSkillsCount})</span>
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Private Drive Warning if nested in shared ShortFlow root */}
       {scan.driveRootWarning && (
@@ -465,7 +455,7 @@ export function SkillsSyncView({
           }}
           className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95"
           style={{
-            background: mappingOpen ? 'var(--bg-sidebar)' : 'transparent',
+            background: 'var(--bg-sidebar)',
             borderBottom: mappingOpen ? '1px solid var(--border-main)' : 'none',
           }}
         >
@@ -590,7 +580,7 @@ export function SkillsSyncView({
           }}
           className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95"
           style={{
-            background: sourcesOpen ? 'var(--bg-sidebar)' : 'transparent',
+            background: 'var(--bg-sidebar)',
             borderBottom: sourcesOpen ? '1px solid var(--border-main)' : 'none',
           }}
         >
@@ -752,7 +742,7 @@ export function SkillsSyncView({
               className="rounded-xl border px-3 py-2 flex items-center gap-2"
               style={{ background: 'var(--bg-card)', borderColor: 'var(--accent)' }}
             >
-              <RefreshCw size={12} className="animate-spin" style={{ color: 'var(--accent)' }} />
+              <Sparkles size={12} className="animate-pulse shrink-0" style={{ color: 'var(--accent)' }} />
               <span>{busyMsg}</span>
             </div>
           )}
@@ -769,515 +759,669 @@ export function SkillsSyncView({
         </div>
       )}
 
-      {/* Search & Filters */}
+      {/* Sub-Tabs: Skills vs Custom Deps */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="relative flex-1 min-w-[200px] max-w-md">
-          <Search
-            size={13}
-            className="absolute left-2.5 top-1/2 -translate-y-1/2"
-            style={{ color: 'var(--text-muted)' }}
-          />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter skills, CLI deps, or descriptions..."
-            className="w-full pl-8 pr-3 py-1.5 rounded-lg border text-xs"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          />
+        <div
+          className="inline-flex rounded-xl border p-1 gap-1"
+          style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-main)' }}
+        >
+          <button
+            type="button"
+            onClick={() => setActiveTab('skills')}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
+            style={{
+              background: activeTab === 'skills' ? 'var(--bg-card)' : 'transparent',
+              color: activeTab === 'skills' ? 'var(--accent)' : 'var(--text-muted)',
+            }}
+          >
+            <Boxes size={13} />
+            <span>Skills ({scan.totalSkillsCount})</span>
+            {scan.outOfSyncCount > 0 && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-300">
+                {scan.outOfSyncCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('deps')}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
+            style={{
+              background: activeTab === 'deps' ? 'var(--bg-card)' : 'transparent',
+              color: activeTab === 'deps' ? 'var(--accent)' : 'var(--text-muted)',
+            }}
+          >
+            <Link2 size={13} />
+            <span>Custom Deps ({scan.customDeps?.length ?? 0})</span>
+            {scan.customDepsOutOfSync > 0 && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-300">
+                {scan.customDepsOutOfSync}
+              </span>
+            )}
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            value={filterSource}
-            onChange={(e) => setFilterSource(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg border text-[11px]"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        {activeTab === 'deps' && driveConnected && isMapped && (scan.customDeps?.length ?? 0) > 0 && (
+          <button
+            type="button"
+            disabled={isBusy || customDepsPushCount === 0}
+            onClick={() =>
+              runAction('Backing up pending custom dependencies...', () => onPushCustomDeps([]))
+            }
+            title="Backup Custom Deps: Upload pending local custom scripts & dependency folders to Drive _custom-deps/"
+            className="px-2.5 py-1.5 rounded-lg border flex items-center gap-1 text-[11px] font-medium hover:opacity-85 disabled:opacity-45"
+            style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
           >
-            <option value="all">All Sources ({scan.totalSkillsCount})</option>
-            {scan.sources.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label} ({s.skillCount})
-              </option>
-            ))}
-          </select>
-
-          {(['all', 'out_of_sync', 'missing_cli'] as const).map((f) => {
-            const active = filterStatus === f;
-            const lbl =
-              f === 'all'
-                ? 'All'
-                : f === 'out_of_sync'
-                  ? `Out of Sync (${scan.outOfSyncCount})`
-                  : `Missing CLI (${scan.missingCliSkillsCount})`;
-            return (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setFilterStatus(f)}
-                className="px-2.5 py-1 rounded-lg border text-[11px]"
-                style={{
-                  background: active ? 'var(--accent-soft)' : 'var(--bg-card)',
-                  borderColor: active ? 'var(--accent)' : 'var(--border-main)',
-                  color: active ? 'var(--accent)' : 'var(--text-main)',
-                }}
-              >
-                {lbl}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Skills Accordion List */}
-      <div className="space-y-2">
-        {filteredSkills.length === 0 ? (
-          <div
-            className="rounded-2xl border p-8 text-center"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
-          >
-            No skills match your active sources or filter. Enable agent folders above or click Rescan.
-          </div>
-        ) : (
-          filteredSkills.map((sk) => {
-            const expanded = Boolean(expandedSkills[sk.key]);
-            const canPush = sk.localOnlyCount + sk.modifiedCount + sk.conflictCount > 0;
-            const canPull =
-              Boolean(sk.localDir) &&
-              sk.driveOnlyCount + sk.modifiedCount + sk.conflictCount > 0;
-
-            return (
-              <div
-                key={sk.key}
-                className="rounded-2xl border overflow-hidden"
-                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-              >
-                {/* Skill Row Header */}
-                <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedSkills((prev) => ({ ...prev, [sk.key]: !expanded }))
-                      }
-                      className="p-0.5 rounded hover:opacity-75 mt-0.5"
-                    >
-                      {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                    </button>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-[13px]">{sk.skillName}</span>
-                        <span
-                          className="text-[10px] px-1.5 py-0.5 rounded border"
-                          style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)', color: 'var(--text-muted)' }}
-                        >
-                          {sk.sourceLabel || sk.sourceId}
-                        </span>
-                        {sk.folderStatus === 'synced' && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-                            Synced ({sk.syncedCount})
-                          </span>
-                        )}
-                        {sk.folderStatus === 'out_of_sync' && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-medium">
-                            {sk.outOfSyncCount} pending
-                          </span>
-                        )}
-                        {sk.cliDeps.map((d, idx) => (
-                          <span
-                            key={`${d.command}-${idx}`}
-                            title={d.installed ? `Installed: ${d.resolvedPath}` : d.installHint || 'Not found on PATH'}
-                            className={`text-[10px] px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${
-                              d.installed
-                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                                : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                            }`}
-                          >
-                            <Terminal size={9} />
-                            {d.command}
-                            {d.installed ? ' ✓' : ' !'}
-                          </span>
-                        ))}
-                        {(sk.customDeps?.length ?? 0) > 0 && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 bg-sky-500/10 text-sky-300 inline-flex items-center gap-1">
-                            <Link2 size={9} />
-                            {sk.customDeps!.length} custom dep(s)
-                          </span>
-                        )}
-                      </div>
-
-                      {(sk.summary || sk.description) && (
-                        <div
-                          className="text-[11px] mt-0.5 line-clamp-1"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          {sk.summary || sk.description}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <FolderPinPill
-                      effectivePin={sk.pin}
-                      disabled={isBusy}
-                      onChange={(pin) => handlePinChange(sk, pin)}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => handleOpenPreview(sk)}
-                      className="px-2 py-1 rounded-lg border flex items-center gap-1 hover:opacity-85"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                      title="Preview SKILL.md, files & dependencies"
-                    >
-                      <Eye size={11} /> Preview
-                    </button>
-
-                    {sk.agentType !== 'brand' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleAnalyze(sk.key)}
-                        className="px-2 py-1 rounded-lg border flex items-center gap-1 hover:opacity-85 disabled:opacity-45"
-                        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                        title="Run Maintainer AI to inspect CLI & custom dependencies"
-                      >
-                        <Sparkles size={11} /> AI Deps
-                      </button>
-                    )}
-
-                    {driveConnected && isMapped && canPush && sk.pin !== 'local_only' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handlePush([sk.key])}
-                        className="px-2 py-1 rounded-lg border flex items-center gap-1 text-emerald-300 border-emerald-500/40 hover:opacity-85 disabled:opacity-45"
-                      >
-                        <Upload size={11} /> Push
-                      </button>
-                    )}
-
-                    {driveConnected && isMapped && canPull && sk.pin !== 'drive_only' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handlePull([sk.key], false)}
-                        className="px-2 py-1 rounded-lg border flex items-center gap-1 text-sky-300 border-sky-500/40 hover:opacity-85 disabled:opacity-45"
-                      >
-                        <Download size={11} /> Pull
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleExport(sk)}
-                      className="px-2 py-1 rounded-lg border flex items-center gap-1 hover:opacity-85 disabled:opacity-45"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                      title="Export portable .zip Skill Pack (files + custom deps + manifest)"
-                    >
-                      <Archive size={11} /> Export
-                    </button>
-
-                    {sk.agentType !== 'brand' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => setInstallSkill(sk)}
-                        className="px-2.5 py-1 rounded-lg text-white font-semibold flex items-center gap-1 hover:opacity-90 disabled:opacity-45"
-                        style={{ background: 'var(--accent)' }}
-                        title="Install onto this system or port to another AI agent via Maintainer AI"
-                      >
-                        <PackageCheck size={11} /> Install…
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Expanded Files & Dependencies Detail */}
-                {expanded && (
-                  <div
-                    className="border-t px-4 py-3 space-y-3"
-                    style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <div className="flex flex-wrap items-center gap-2" style={{ color: 'var(--text-muted)' }}>
-                        {sk.localDir && (
-                          sk.localExists ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenLocalPath(sk.localDir!)}
-                              className="flex items-center gap-1 hover:underline"
-                            >
-                              <HardDrive size={11} /> {sk.localDir}
-                            </button>
-                          ) : (
-                            <span className="flex items-center gap-1 opacity-70">
-                              <HardDrive size={11} /> {sk.localDir} (not on disk yet)
-                            </span>
-                          )
-                        )}
-                        {sk.pin !== 'local_only' && sk.driveUrl && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenExternalUrl(sk.driveUrl!)}
-                            className="flex items-center gap-1 hover:underline"
-                          >
-                            <Cloud size={11} /> Open Drive Folder
-                          </button>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => setLinkDepSkill(sk)}
-                        className="px-2 py-1 rounded border flex items-center gap-1 hover:opacity-85 disabled:opacity-45"
-                        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                      >
-                        <Link2 size={11} /> Link Custom Dependency…
-                      </button>
-                    </div>
-
-                    {/* Linked Custom Deps inside Skill */}
-                    {(sk.customDeps?.length ?? 0) > 0 && (
-                      <div className="space-y-1">
-                        <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
-                          Linked Custom Dependencies
-                        </div>
-                        <div className="space-y-1">
-                          {sk.customDeps!.map((cd) => (
-                            <div
-                              key={cd.id}
-                              className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px]"
-                              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                            >
-                              <div className="min-w-0">
-                                <span className="font-medium">{cd.name}</span>{' '}
-                                <span className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                  {cd.localPath || cd.restoreTarget}
-                                </span>
-                                {cd.notes && (
-                                  <span className="ml-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                    — {cd.notes}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] opacity-80">{cd.status}</span>
-                                {driveConnected && isMapped && cd.localExists && (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() =>
-                                      runAction(`Backing up ${cd.name}...`, () => onPushCustomDeps([cd.id]))
-                                    }
-                                    className="px-1.5 py-0.5 rounded border text-[10px] disabled:opacity-45"
-                                    style={{ borderColor: 'var(--border-main)' }}
-                                  >
-                                    Backup
-                                  </button>
-                                )}
-                                {driveConnected && isMapped && cd.driveExists && (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handlePullDep(cd)}
-                                    className="px-1.5 py-0.5 rounded border text-[10px] disabled:opacity-45"
-                                    style={{ borderColor: 'var(--border-main)' }}
-                                  >
-                                    Restore
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() =>
-                                    runAction(`Unlinking ${cd.name}...`, () => onUnlinkCustomDep(sk.key, cd.id))
-                                  }
-                                  className="px-1.5 py-0.5 rounded border text-[10px] text-rose-300 border-rose-500/40 disabled:opacity-45"
-                                >
-                                  Unlink
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Skill Files */}
-                    <div className="space-y-1">
-                      <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
-                        Files ({sk.files.length})
-                      </div>
-                      <div className="divide-y rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}>
-                        {sk.files.map((f) => (
-                          <div
-                            key={f.key}
-                            className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]"
-                          >
-                            <div className="min-w-0 flex items-center gap-2">
-                              <span className="font-mono truncate">{f.relPath}</span>
-                              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                {formatBytes(f.sizeBytes)}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span
-                                className={`text-[10px] px-1.5 py-0.5 rounded ${
-                                  f.status === 'synced'
-                                    ? 'bg-emerald-500/15 text-emerald-300'
-                                    : f.status === 'local_only'
-                                      ? 'bg-amber-500/15 text-amber-300'
-                                      : f.status === 'drive_only'
-                                        ? 'bg-sky-500/15 text-sky-300'
-                                        : 'bg-rose-500/15 text-rose-300'
-                                }`}
-                              >
-                                {f.status}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenPreview(sk, f.relPath)}
-                                className="p-1 rounded hover:opacity-75"
-                                title="Preview file"
-                              >
-                                <Eye size={12} />
-                              </button>
-                              {(f.localExists || (f.driveExists && driveConnected)) && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setTrashModal({
-                                      key: f.key,
-                                      fileName: f.relPath,
-                                      localExists: f.localExists,
-                                      driveExists: f.driveExists,
-                                      sizeBytes: f.sizeBytes,
-                                    })
-                                  }
-                                  className="p-1 rounded text-rose-300 hover:opacity-75"
-                                  title="Move to Trash"
-                                >
-                                  <Trash2 size={12} />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })
+            <Upload size={12} />
+            <span className="tabular-nums">({customDepsPushCount})</span>
+          </button>
         )}
       </div>
 
-      {/* Custom Dependencies Backup Panel */}
-      {(scan.customDeps?.length ?? 0) > 0 && (
+      {activeTab === 'skills' && (
+        <>
+          <SyncFilterBar
+            options={[
+              { id: 'all', label: 'All' },
+              { id: 'out_of_sync', label: `Out of Sync (${scan.outOfSyncCount})` },
+              { id: 'missing_cli', label: `Missing CLI (${scan.missingCliSkillsCount})` },
+            ]}
+            activeFilter={filterStatus}
+            onSelectFilter={setFilterStatus}
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Filter skills, CLI deps, or descriptions..."
+            trailingExtra={
+              <select
+                value={filterSource}
+                onChange={(e) => setFilterSource(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border text-[11px]"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+              >
+                <option value="all">All Sources ({scan.totalSkillsCount})</option>
+                {scan.sources.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label} ({s.skillCount})
+                  </option>
+                ))}
+              </select>
+            }
+          />
+
+          {/* Skills Accordion List */}
+          <div className="space-y-2.5">
+            {filteredSkills.length === 0 ? (
+              <div
+                className="rounded-2xl border p-8 text-center"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+              >
+                No skills match your active sources or filter. Enable agent folders above or click Rescan.
+              </div>
+            ) : (
+              filteredSkills.map((sk) => {
+                const expanded = Boolean(expandedSkills[sk.key]);
+                const pushCount = sk.localOnlyCount + sk.modifiedCount + sk.conflictCount;
+                const pullCount = sk.driveOnlyCount + sk.modifiedCount + sk.conflictCount;
+                const canPush = pushCount > 0;
+                const canPull = Boolean(sk.localDir) && pullCount > 0;
+
+                return (
+                  <div
+                    key={sk.key}
+                    className="rounded-2xl border"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  >
+                    {/* Skill Row Header */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() =>
+                        setExpandedSkills((prev) => ({ ...prev, [sk.key]: !expanded }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setExpandedSkills((prev) => ({ ...prev, [sk.key]: !expanded }));
+                        }
+                      }}
+                      className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none hover:opacity-95 ${
+                        expanded ? 'rounded-t-2xl' : 'rounded-2xl'
+                      }`}
+                      style={{
+                        background: 'var(--bg-sidebar)',
+                        borderBottom: expanded ? '1px solid var(--border-main)' : 'none',
+                      }}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <span className="mt-0.5 opacity-80">
+                          {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                        </span>
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenPreview(sk);
+                              }}
+                              className="font-semibold text-[13px] text-left hover:underline"
+                              title="Preview SKILL.md, files & dependencies"
+                            >
+                              {sk.skillName}
+                            </button>
+                            <span
+                              className="text-[10px] px-2 py-0.5 rounded-full border"
+                              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)', color: 'var(--text-muted)' }}
+                            >
+                              {sk.sourceLabel || sk.sourceId}
+                            </span>
+                            {sk.folderStatus === 'synced' && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-300">
+                                Synced ({sk.syncedCount})
+                              </span>
+                            )}
+                            {sk.folderStatus === 'out_of_sync' && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-amber-500/15 text-amber-300">
+                                {sk.outOfSyncCount} pending
+                              </span>
+                            )}
+                            {sk.folderStatus === 'drive_only' && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-sky-500/15 text-sky-300">
+                                Drive Only
+                              </span>
+                            )}
+                            {sk.folderStatus === 'local_only' && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-purple-500/15 text-purple-300">
+                                Local Only
+                              </span>
+                            )}
+                            {sk.cliDeps.map((d, idx) => (
+                              <span
+                                key={`${d.command}-${idx}`}
+                                title={d.installed ? `Installed: ${d.resolvedPath}` : d.installHint || 'Not found on PATH'}
+                                className={`text-[10px] px-1.5 py-0.5 rounded-full border inline-flex items-center gap-1 ${
+                                  d.installed
+                                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                                    : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                                }`}
+                              >
+                                <Terminal size={9} />
+                                {d.command}
+                                {d.installed ? ' ✓' : ' !'}
+                              </span>
+                            ))}
+                            {(sk.customDeps?.length ?? 0) > 0 && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full border border-sky-500/40 bg-sky-500/10 text-sky-300 inline-flex items-center gap-1">
+                                <Link2 size={9} />
+                                {sk.customDeps!.length} dep(s)
+                              </span>
+                            )}
+                          </div>
+
+                          {(sk.summary || sk.description) && (
+                            <div
+                              className="text-[11px] mt-0.5 line-clamp-1"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {sk.summary || sk.description}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Focused Row Controls + Overflow Menu */}
+                      <div
+                        className="flex flex-wrap items-center gap-1.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {driveConnected && isMapped && canPull && sk.pin !== 'drive_only' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handlePull([sk.key], false)}
+                            title="Pull Skill: Download Drive updates for this skill"
+                            className="px-2 py-1 rounded-lg border flex items-center gap-1 text-sky-300 border-sky-500/40 bg-sky-500/10 text-[10px] font-medium hover:opacity-85 disabled:opacity-45"
+                          >
+                            <Download size={10} />
+                            <span className="tabular-nums">({pullCount})</span>
+                          </button>
+                        )}
+
+                        {driveConnected && isMapped && canPush && sk.pin !== 'local_only' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handlePush([sk.key])}
+                            title="Push Skill: Upload local changes for this skill to Drive"
+                            className="px-2 py-1 rounded-lg flex items-center gap-1 text-white text-[10px] font-medium hover:opacity-90 disabled:opacity-45"
+                            style={{ background: 'var(--accent)' }}
+                          >
+                            <Upload size={10} />
+                            <span className="tabular-nums">({pushCount})</span>
+                          </button>
+                        )}
+
+                        <FolderPinPill
+                          effectivePin={sk.pin}
+                          disabled={isBusy}
+                          onChange={(pin) => handlePinChange(sk, pin)}
+                        />
+
+                        {sk.agentType !== 'brand' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setInstallSkill(sk)}
+                            className="p-1.5 rounded-lg border flex items-center justify-center hover:opacity-85 disabled:opacity-45"
+                            style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                            title="Install / AI Port: Install or adapt this skill onto another AI agent"
+                          >
+                            <PackageCheck size={12} style={{ color: 'var(--accent)' }} />
+                          </button>
+                        )}
+
+                        <SyncRowMenu
+                          disabled={isBusy}
+                          title="Skill Actions: Preview files, inspect AI deps, export pack, link custom dep, or open folders"
+                          items={[
+                            {
+                              label: 'Preview SKILL.md & Files',
+                              icon: <Eye size={12} />,
+                              onClick: () => handleOpenPreview(sk),
+                            },
+                            {
+                              label: 'AI Inspect Dependencies',
+                              icon: <Sparkles size={12} />,
+                              disabled: isBusy,
+                              hidden: sk.agentType === 'brand',
+                              onClick: () => handleAnalyze(sk.key),
+                            },
+                            {
+                              label: 'Export Skill Pack (.zip)',
+                              icon: <Archive size={12} />,
+                              disabled: isBusy,
+                              onClick: () => handleExport(sk),
+                            },
+                            {
+                              label: 'Link Custom Dependency…',
+                              icon: <Link2 size={12} />,
+                              disabled: isBusy,
+                              onClick: () => setLinkDepSkill(sk),
+                            },
+                            {
+                              label: 'Open Local Folder',
+                              icon: <FolderOpen size={12} />,
+                              hidden: !sk.localDir || !sk.localExists,
+                              onClick: () => onOpenLocalPath(sk.localDir!),
+                            },
+                            {
+                              label: 'Open Drive Folder',
+                              icon: <ExternalLink size={12} />,
+                              hidden: sk.pin === 'local_only' || !sk.driveUrl,
+                              onClick: () => onOpenExternalUrl(sk.driveUrl!),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Expanded Files & Dependencies Detail */}
+                    {expanded && (
+                      <div
+                        className="border-t rounded-b-2xl px-4 py-3 space-y-3"
+                        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-3" style={{ color: 'var(--text-muted)' }}>
+                            {sk.localDir && (
+                              sk.localExists ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenLocalPath(sk.localDir!)}
+                                  className="flex items-center gap-1 hover:underline"
+                                >
+                                  <HardDrive size={11} /> {sk.localDir}
+                                </button>
+                              ) : (
+                                <span className="flex items-center gap-1 opacity-70">
+                                  <HardDrive size={11} /> {sk.localDir} (not on disk yet)
+                                </span>
+                              )
+                            )}
+                            {sk.pin !== 'local_only' && sk.driveUrl && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenExternalUrl(sk.driveUrl!)}
+                                className="flex items-center gap-1 hover:underline"
+                              >
+                                <Cloud size={11} /> Open Drive Folder
+                              </button>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setLinkDepSkill(sk)}
+                            className="px-2.5 py-1 rounded-lg hover:bg-white/[0.08] flex items-center gap-1 disabled:opacity-45 transition-colors"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <Link2 size={11} /> Link Custom Dependency…
+                          </button>
+                        </div>
+
+                        {/* Linked Custom Deps inside Skill */}
+                        {(sk.customDeps?.length ?? 0) > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                              Linked Custom Dependencies
+                            </div>
+                            <div className="space-y-1">
+                              {sk.customDeps!.map((cd) => {
+                                const st = formatCustomDepStatus(cd);
+                                return (
+                                  <div
+                                    key={cd.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-[11px]"
+                                    style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="font-medium">{cd.name}</span>{' '}
+                                      <span className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                        {cd.localPath || cd.restoreTarget}
+                                      </span>
+                                      {cd.notes && (
+                                        <span className="ml-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                          — {cd.notes}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${st.cls}`}>
+                                        {st.label}
+                                      </span>
+                                      {driveConnected && isMapped && cd.localExists && (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() =>
+                                            runAction(`Backing up ${cd.name}...`, () => onPushCustomDeps([cd.id]))
+                                          }
+                                          className="px-2 py-1 rounded-lg hover:bg-white/[0.08] text-[10px] disabled:opacity-45"
+                                        >
+                                          Backup
+                                        </button>
+                                      )}
+                                      {driveConnected && isMapped && cd.driveExists && (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() => handlePullDep(cd)}
+                                          className="px-2 py-1 rounded-lg hover:bg-white/[0.08] text-[10px] disabled:opacity-45"
+                                        >
+                                          Restore
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleRelocateDep(cd)}
+                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-medium hover:opacity-85 disabled:opacity-45 cursor-pointer ${
+                                          !cd.localExists
+                                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                                            : 'hover:bg-white/[0.08]'
+                                        }`}
+                                        style={
+                                          cd.localExists
+                                            ? { borderColor: 'var(--border-main)', background: 'var(--bg-card)' }
+                                            : undefined
+                                        }
+                                        title="Relocate Path: Pick the new local file or folder path for this dependency"
+                                      >
+                                        <FolderSearch size={11} /> Relocate
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() =>
+                                          runAction(`Unlinking ${cd.name}...`, () => onUnlinkCustomDep(sk.key, cd.id))
+                                        }
+                                        className="px-2 py-1 rounded-lg text-[10px] text-rose-300 hover:bg-white/[0.08] disabled:opacity-45"
+                                      >
+                                        Unlink
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Skill Files */}
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                            Files ({sk.files.length})
+                          </div>
+                          <div className="divide-y rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}>
+                            {sk.files.map((f) => {
+                              const statusLabel =
+                                f.status === 'synced'
+                                  ? 'Synced'
+                                  : f.status === 'local_only'
+                                    ? 'Local Only'
+                                    : f.status === 'drive_only'
+                                      ? 'Drive Only'
+                                      : f.status === 'modified'
+                                        ? 'Modified'
+                                        : f.status === 'conflict'
+                                          ? 'Conflict'
+                                          : 'Google Doc';
+                              const statusCls =
+                                f.status === 'synced'
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : f.status === 'local_only'
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : f.status === 'drive_only'
+                                      ? 'bg-sky-500/15 text-sky-300'
+                                      : 'bg-rose-500/15 text-rose-300';
+                              return (
+                                <div
+                                  key={f.key}
+                                  className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] hover:bg-white/[0.02]"
+                                >
+                                  <div className="min-w-0 flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenPreview(sk, f.relPath)}
+                                      className="font-mono text-left truncate hover:underline"
+                                      title={`Preview ${f.relPath}`}
+                                    >
+                                      {f.relPath}
+                                    </button>
+                                    <span className="text-[10px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+                                      {formatBytes(f.sizeBytes)}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span className="inline-flex items-center gap-1 text-[10px]">
+                                      <span className={f.localExists ? 'text-emerald-400' : 'opacity-35'} title={f.localExists ? 'Present on Local' : 'Not on Local'}>
+                                        <HardDrive size={11} />
+                                      </span>
+                                      <span className={f.driveExists ? 'text-sky-400' : 'opacity-35'} title={f.driveExists ? 'Present on Drive' : 'Not on Drive'}>
+                                        {f.driveExists ? <Cloud size={11} /> : <CloudOff size={11} />}
+                                      </span>
+                                    </span>
+                                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${statusCls}`}>
+                                      {statusLabel}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenPreview(sk, f.relPath)}
+                                      className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+                                      style={{ color: 'var(--text-muted)' }}
+                                      title="Preview file"
+                                    >
+                                      <Eye size={12} />
+                                    </button>
+                                    {(f.localExists || (f.driveExists && driveConnected)) && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setTrashModal({
+                                            key: f.key,
+                                            fileName: f.relPath,
+                                            localExists: f.localExists,
+                                            driveExists: f.driveExists,
+                                            sizeBytes: f.sizeBytes,
+                                          })
+                                        }
+                                        className="p-1.5 rounded-lg text-rose-300 hover:bg-white/[0.08] transition-colors"
+                                        title="Move to Trash"
+                                      >
+                                        <Trash2 size={12} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Custom Dependencies Backup Tab */}
+      {activeTab === 'deps' && (
+        (scan.customDeps?.length ?? 0) === 0 ? (
+          <div
+            className="rounded-2xl border p-8 text-center space-y-2"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+          >
+            <Link2 size={24} className="mx-auto opacity-70" style={{ color: 'var(--accent)' }} />
+            <div className="font-semibold text-sm" style={{ color: 'var(--text-main)' }}>
+              No Custom Script or Folder Dependencies Mapped Yet
+            </div>
+            <p className="text-[11px] max-w-md mx-auto">
+              Run <strong>AI Analyze Unindexed</strong> or link external scripts/folders manually inside any skill to back them up under <code>_custom-deps/</code>.
+            </p>
+          </div>
+        ) : (
         <div
           className="rounded-2xl border p-4 space-y-2.5"
           style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="font-semibold text-[13px] flex items-center gap-1.5">
-                <Link2 size={14} style={{ color: 'var(--accent)' }} />
-                <span>Custom Script &amp; Folder Dependencies (_custom-deps/)</span>
-              </div>
-              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                External commands and helper folders linked to your skills (e.g. C:\Commands scripts).
-              </div>
-            </div>
-            {driveConnected && isMapped && (
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() =>
-                  runAction('Backing up all custom dependencies...', () => onPushCustomDeps([]))
-                }
-                className="px-3 py-1.5 rounded-lg border flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
-                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-              >
-                <Upload size={12} /> Backup All Custom Deps
-              </button>
-            )}
+          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            External commands and helper folders linked to your skills (e.g. <code>C:\Commands</code> scripts) backed up under <code>_custom-deps/</code>.
           </div>
 
           <div className="space-y-1.5">
-            {scan.customDeps.map((cd) => (
-              <div
-                key={cd.id}
-                className="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
-                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 font-medium">
-                    <span>{cd.name}</span>
-                    <span className="text-[10px] opacity-75">({cd.kind})</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded ${
-                        cd.status === 'synced'
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-amber-500/15 text-amber-300'
-                      }`}
-                    >
-                      {cd.status}
-                    </span>
+            {scan.customDeps.map((cd) => {
+              const st = formatCustomDepStatus(cd);
+              return (
+                <div
+                  key={cd.id}
+                  className="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 font-medium">
+                      <span>{cd.name}</span>
+                      <span className="text-[10px] opacity-75">({cd.kind})</span>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${st.cls}`}>
+                        {st.label}
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-mono truncate" style={{ color: 'var(--text-muted)' }}>
+                      Local: {cd.localPath || cd.restoreTarget || '—'}
+                      {cd.skillKeys && cd.skillKeys.length > 0 && (
+                        <> · Linked: {cd.skillKeys.join(', ')}</>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-[10px] font-mono truncate" style={{ color: 'var(--text-muted)' }}>
-                    Local: {cd.localPath || cd.restoreTarget || '—'}
-                    {cd.skillKeys && cd.skillKeys.length > 0 && (
-                      <> · Linked: {cd.skillKeys.join(', ')}</>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {cd.localExists && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenLocalPath(cd.localPath)}
+                        className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+                        style={{ color: 'var(--text-muted)' }}
+                        title="Open in Explorer"
+                      >
+                        <FolderOpen size={12} />
+                      </button>
+                    )}
+                    {driveConnected && isMapped && cd.localExists && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          runAction(`Backing up ${cd.name}...`, () => onPushCustomDeps([cd.id]))
+                        }
+                        className="px-2.5 py-1 rounded-lg border text-[10px] font-medium hover:opacity-85 disabled:opacity-45"
+                        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                      >
+                        Push
+                      </button>
+                    )}
+                    {driveConnected && isMapped && cd.driveExists && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handlePullDep(cd)}
+                        className="px-2.5 py-1 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px] font-medium hover:opacity-85 disabled:opacity-45 cursor-pointer"
+                        title="Restore to PC: Download this backed-up dependency from Google Drive to your PC"
+                      >
+                        Restore to PC
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleRelocateDep(cd)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-medium hover:opacity-85 disabled:opacity-45 cursor-pointer ${
+                        !cd.localExists
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                          : ''
+                      }`}
+                      style={
+                        cd.localExists
+                          ? { borderColor: 'var(--border-main)', background: 'var(--bg-card)' }
+                          : undefined
+                      }
+                      title="Relocate Path: Pick the new local file or folder path for this dependency"
+                    >
+                      <FolderSearch size={11} /> Relocate Path…
+                    </button>
+                    {(!cd.driveExists || (cd.skillKeys?.length ?? 0) > 0) && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          runAction(`Removing ${cd.name}...`, () => onUnlinkCustomDep('', cd.id))
+                        }
+                        className="px-2 py-1 rounded-lg text-[10px] text-rose-300 hover:bg-white/[0.08] disabled:opacity-45 transition-colors"
+                        title="Remove custom dependency link from Skills manifest (files on disk & Drive stay untouched)"
+                      >
+                        Unlink
+                      </button>
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {cd.localExists && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenLocalPath(cd.localPath)}
-                      className="p-1 rounded border hover:opacity-80"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                    >
-                      <FolderOpen size={11} />
-                    </button>
-                  )}
-                  {driveConnected && isMapped && cd.localExists && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() =>
-                        runAction(`Backing up ${cd.name}...`, () => onPushCustomDeps([cd.id]))
-                      }
-                      className="px-2 py-1 rounded border text-[10px] hover:opacity-85 disabled:opacity-45"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                    >
-                      Push
-                    </button>
-                  )}
-                  {driveConnected && isMapped && cd.driveExists && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handlePullDep(cd)}
-                      className="px-2 py-1 rounded border text-[10px] hover:opacity-85 disabled:opacity-45"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                    >
-                      Restore to PC
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
+        )
       )}
 
       {/* Drive Folder Browser Modal */}
@@ -1433,6 +1577,7 @@ export function SkillsSyncView({
           }}
         />
       )}
+      </div>
     </div>
   );
 }

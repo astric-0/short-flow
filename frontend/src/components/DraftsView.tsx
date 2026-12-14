@@ -21,6 +21,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { RenameModal } from './RenameModal';
+import { useVideoScrubKeys } from '../hooks/useVideoScrubKeys';
 import type {
   FeedbackNote,
   FeedbackResult,
@@ -210,27 +211,7 @@ export function DraftsView({
   }, [activeDraft?.shortId, selectedVersion, onEnsurePlayable]);
 
   // Keyboard shortcuts for review scrubbing when not typing inside inputs.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      const vid = videoRef.current;
-      if (!vid) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (vid.paused) vid.play();
-        else vid.pause();
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        vid.currentTime = Math.max(0, vid.currentTime - 5);
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        vid.currentTime = Math.min(vid.duration || vid.currentTime + 5, vid.currentTime + 5);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  useVideoScrubKeys(videoRef, Boolean(activeDraft));
 
   const handleAddTimestampNote = () => {
     const sec = Math.floor(videoRef.current?.currentTime ?? currentTime);
@@ -565,9 +546,9 @@ export function DraftsView({
                 <button
                   type="button"
                   onClick={() => setRenameOpen(true)}
-                  className="p-1 rounded border hover:opacity-85 shrink-0"
+                  className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
                   style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                  title="Rename Short title, folder slug, or video filename"
+                  title="Rename Short: Change display title, folder slug, or video filename"
                 >
                   <Pencil size={12} />
                 </button>
@@ -610,9 +591,9 @@ export function DraftsView({
                       );
                       setSplitPromptOpen((o) => !o);
                     }}
-                    className="flex items-center gap-1 px-2 py-1 rounded-lg border text-xs hover:opacity-85"
+                    className="flex items-center justify-center p-1.5 rounded-lg border text-xs hover:opacity-85"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                    title="Split this cut out into its own separate Short folder"
+                    title="Split Cut: Separate this cut into its own separate Short folder"
                   >
                     <Scissors size={12} />
                   </button>
@@ -632,11 +613,12 @@ export function DraftsView({
                       setSubmitting(false);
                     }
                   }}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium hover:opacity-85 disabled:opacity-50"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-50"
                   style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                  title="Upload a local cut directly as the next version"
+                  title={`Upload Next Version (v${(activeDraft.latestVersion || 0) + 1}): Upload a local video cut as the next version`}
                 >
-                  <Upload size={12} /> + v{(activeDraft.latestVersion || 0) + 1}
+                  <Upload size={12} />
+                  <span className="tabular-nums">(v{(activeDraft.latestVersion || 0) + 1})</span>
                 </button>
 
                 {playback?.localPath && (
@@ -645,9 +627,9 @@ export function DraftsView({
                     onClick={() => onOpenPath(playback.localPath)}
                     className="p-1.5 rounded-lg border hover:opacity-85"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                    title="Show cached video file in Explorer"
+                    title="Show in Explorer: Open cached video location in Explorer"
                   >
-                    <FolderOpen size={13} />
+                    <FolderOpen size={12} />
                   </button>
                 )}
 
@@ -657,9 +639,9 @@ export function DraftsView({
                     onClick={() => onOpenExternalUrl(activeDraft.driveFolderUrl!)}
                     className="p-1.5 rounded-lg border hover:opacity-85"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                    title="Open Short folder in Google Drive"
+                    title="Open Drive Folder: View this Short's folder in Google Drive"
                   >
-                    <ExternalLink size={13} />
+                    <ExternalLink size={12} />
                   </button>
                 )}
               </div>

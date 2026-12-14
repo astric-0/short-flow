@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Download,
@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { RenameModal } from './RenameModal';
+import { useVideoScrubKeys } from '../hooks/useVideoScrubKeys';
 import type { PlaybackResult, ShortState } from '../types';
 
 interface StagePreviewViewProps {
@@ -47,6 +48,8 @@ export function StagePreviewView({
   const [playback, setPlayback] = useState<PlaybackResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useVideoScrubKeys(videoRef, Boolean(playback && !loading && !err));
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -220,9 +223,9 @@ export function StagePreviewView({
                     <button
                       type="button"
                       onClick={() => setRenameOpen(true)}
-                      className="p-1 rounded border hover:opacity-85 shrink-0"
+                      className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
                       style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                      title="Rename Short title, folder slug, or video filename"
+                      title="Rename Short: Change display title, folder slug, or video filename"
                     >
                       <Pencil size={12} />
                     </button>
@@ -237,21 +240,22 @@ export function StagePreviewView({
                   <button
                     type="button"
                     onClick={() => onOpenPath(playback.localPath)}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-85"
+                    className="p-1.5 rounded-lg border hover:opacity-85"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                    title="Show cached file in Explorer"
+                    title="Show in Explorer: Reveal cached video file in Windows Explorer"
                   >
-                    <FolderOpen size={13} /> Show in Explorer
+                    <FolderOpen size={12} />
                   </button>
                 )}
                 {activeItem.driveFolderUrl && (
                   <button
                     type="button"
                     onClick={() => onOpenExternalUrl(activeItem.driveFolderUrl!)}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-85"
+                    className="p-1.5 rounded-lg border hover:opacity-85"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                    title="Open Drive Folder: View archived Short folder in Google Drive"
                   >
-                    <ExternalLink size={13} /> Drive
+                    <ExternalLink size={12} />
                   </button>
                 )}
               </div>
@@ -270,6 +274,7 @@ export function StagePreviewView({
               {!loading && err && <div className="text-xs text-rose-300 p-4">{err}</div>}
               {!loading && !err && playback && (
                 <video
+                  ref={videoRef}
                   key={playback.url}
                   src={playback.url}
                   controls

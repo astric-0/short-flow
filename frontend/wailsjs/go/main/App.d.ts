@@ -150,6 +150,8 @@ export function ReadChannelProfile():Promise<string>;
 
 export function ReloadAgents():Promise<Array<store.AgentStatus>>;
 
+export function RelocateSkillCustomDep(arg1:string,arg2:string):Promise<skillsync.ScanState>;
+
 export function RemoveCustomSkillSource(arg1:string):Promise<skillsync.ScanState>;
 
 export function RenameAssetItem(arg1:string,arg2:string):Promise<assets.ActionResult>;

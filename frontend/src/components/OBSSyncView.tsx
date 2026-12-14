@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
   Clock,
   Cloud,
   CloudOff,
@@ -13,10 +14,9 @@ import {
   Eye,
   FileText,
   Film,
+  FolderInput,
   FolderOpen,
   HardDrive,
-  RefreshCw,
-  Square,
   Trash2,
   Upload,
   Video,
@@ -24,7 +24,7 @@ import {
 import { FilePreviewDrawer, type FilePreviewPayload } from './FilePreviewDrawer';
 import { FolderMappingCard } from './FolderMappingCard';
 import { FolderPinPill } from './FolderPinPill';
-import { SyncBatchToolbar, SyncFilterBar } from './SyncSharedBars';
+import { SyncBatchToolbar, SyncFilterBar, SyncPageHeader, SyncRowMenu } from './SyncSharedBars';
 import {
   formatBytes,
   OBSConfirmPromptModal,
@@ -692,131 +692,74 @@ export function OBSSyncView({
   const isRefreshing = scanning || rescanning;
 
   return (
-    <div className="h-full flex flex-col p-5 gap-4 overflow-y-auto text-xs">
-      {isRefreshing && <div className="sf-net-bar shrink-0" />}
+    <div className="h-full overflow-y-auto text-xs">
+      {isRefreshing && <div className="sf-net-bar sticky top-0 z-20" />}
+      <div className="p-5 space-y-4">
       {/* Header + Sync Action */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-          >
-            <Video size={18} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold">OBS Replay Buffer Sync</h1>
-              <span
-                className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                  scan.driveScanned
-                    ? 'bg-emerald-500/15 text-emerald-400'
-                    : 'bg-amber-500/15 text-amber-400'
-                }`}
-              >
-                {scan.driveScanned ? 'Live Local ↔ Drive' : 'Offline Local Scan'}
-              </span>
-              {isRefreshing && (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 animate-pulse">
-                  Checking Drive...
-                </span>
-              )}
-            </div>
-            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              2-way manual Local ↔ Drive diff manager · 4:00 AM stream day rollover · safe active-writer guard
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={busy || isRefreshing || Boolean(runningOBSTask)}
-            onClick={handleRescan}
-            title="Refresh local folder & Google Drive differences"
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          >
-            <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} /> Rescan
-          </button>
-
-          {(scan.freeableLocalCount ?? 0) > 0 && (
+      <SyncPageHeader
+        icon={<Video size={18} />}
+        title="OBS Replay Buffer Sync"
+        subtitle="2-way manual Local ↔ Drive diff manager · 4:00 AM stream day rollover · safe active-writer guard"
+        driveScanned={scan.driveScanned}
+        refreshing={isRefreshing}
+        rescanDisabled={busy || isRefreshing || Boolean(runningOBSTask)}
+        rescanTitle="Rescan: Refresh local OBS folder and Google Drive differences"
+        onRescan={handleRescan}
+        runningTask={runningOBSTask}
+        onCancelTask={onCancelTask}
+        pullCount={scan.pullDriveCount ?? 0}
+        pullDisabled={
+          busy ||
+          !driveConnected ||
+          !scan.localDir ||
+          !scan.driveFolderId ||
+          (scan.pullDriveCount ?? 0) === 0
+        }
+        pullTitle="Pull Drive: Download all missing or updated Drive clips and notes across sessions"
+        onPull={() =>
+          handlePullBatch([], false, 'Pulled missing/updated clips & notes from Drive.')
+        }
+        pushCount={scan.pushLocalCount ?? 0}
+        pushDisabled={
+          busy ||
+          !driveConnected ||
+          !scan.localDir ||
+          !scan.driveFolderId ||
+          (scan.pushLocalCount ?? 0) === 0
+        }
+        pushTitle="Push Local: Upload all local-only or modified session clips and notes to Drive"
+        onPush={() =>
+          handlePushBatch([], null, 'Pushed all local-only & modified clips/notes to Drive.')
+        }
+        secondaryActions={
+          (scan.freeableLocalCount ?? 0) > 0 ? (
             <button
               type="button"
               disabled={busy || !driveConnected || Boolean(runningOBSTask)}
               onClick={() => promptFreeUpLocal()}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45 text-sky-300"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-45 text-sky-300"
               style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-              title="Move verified-synced local copies to Windows Recycle Bin while keeping Google Drive copies (skips Local Only folders and today's live .txt)"
+              title="Free Up Local: Move verified-synced local copies to Recycle Bin while keeping Google Drive copies (skips Local Only folders and today's live .txt)"
             >
-              <Trash2 size={13} />
-              Free Up Local ({formatBytes(scan.freeableLocalBytes ?? 0)})
+              <Trash2 size={12} />
+              <span className="tabular-nums">({formatBytes(scan.freeableLocalBytes ?? 0)})</span>
             </button>
-          )}
-
-          {!runningOBSTask ? (
-            <>
-              <button
-                type="button"
-                disabled={
-                  busy ||
-                  !driveConnected ||
-                  !scan.localDir ||
-                  !scan.driveFolderId ||
-                  (scan.pullDriveCount ?? 0) === 0
-                }
-                onClick={() =>
-                  handlePullBatch([], false, 'Pulled missing/updated clips & notes from Drive.')
-                }
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 font-semibold hover:opacity-90 disabled:opacity-45"
-                title="Download all missing or updated Drive clips/notes across session folders"
-              >
-                <Download size={13} />
-                ↓ Pull Drive ({scan.pullDriveCount ?? 0})
-              </button>
-
-              <button
-                type="button"
-                disabled={
-                  busy ||
-                  !driveConnected ||
-                  !scan.localDir ||
-                  !scan.driveFolderId ||
-                  (scan.pushLocalCount ?? 0) === 0
-                }
-                onClick={() =>
-                  handlePushBatch([], null, 'Pushed all local-only & modified clips/notes to Drive.')
-                }
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border font-semibold hover:opacity-90 disabled:opacity-45"
-                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                title="Upload all local-only or modified session clips & notes to Drive"
-              >
-                <Upload size={13} />
-                ↑ Push Local ({scan.pushLocalCount ?? 0})
-              </button>
-
-              <button
-                type="button"
-                disabled={busy || !driveConnected || !scan.localDir || !scan.driveFolderId || openRootCount === 0}
-                onClick={() => handleSyncOpenClips(null)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-white font-semibold hover:opacity-90 disabled:opacity-45"
-                style={{ background: 'var(--accent)' }}
-                title="Processes only loose unorganized files sitting at your OBS root folder"
-              >
-                <Upload size={13} />
-                {openRootCount > 0 ? `Sync Open Clips (${openRootCount})` : 'Sync Open Clips (0)'}
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onCancelTask(runningOBSTask.id)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:opacity-90"
-            >
-              <Square size={12} /> Stop ({runningOBSTask.progress >= 0 ? `${runningOBSTask.progress}%` : '...'})
-            </button>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+        extraPrimary={
+          <button
+            type="button"
+            disabled={busy || !driveConnected || !scan.localDir || !scan.driveFolderId || openRootCount === 0}
+            onClick={() => handleSyncOpenClips(null)}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-white text-[11px] font-semibold hover:opacity-90 disabled:opacity-45"
+            style={{ background: 'var(--accent)' }}
+            title="Sync Open Clips: Organize loose root OBS clips & notes into date folders and upload to Drive"
+          >
+            <FolderInput size={12} />
+            <span className="tabular-nums">({openRootCount})</span>
+          </button>
+        }
+      />
 
       {/* Collapsible Folder <-> Drive Mapping Setup Card */}
       <FolderMappingCard
@@ -922,41 +865,41 @@ export function OBSSyncView({
       {/* Filter Bar & Merged Session List */}
       {(scan.localDir || scan.driveFolderId) && (
         <div className="flex flex-col gap-3 flex-1 min-h-0">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex-1 min-w-[280px]">
-              <SyncFilterBar
-                options={[
-                  { id: 'all', label: 'All Files' },
-                  { id: 'out_of_sync', label: `Out of Sync (${scan.outOfSyncCount ?? 0})` },
-                  { id: 'local_only', label: `Local Only (${scan.localOnlyCount ?? 0})` },
-                  { id: 'drive_only', label: `Drive Only (${scan.driveOnlyCount ?? 0})` },
-                  { id: 'synced', label: `Synced (${scan.syncedCount ?? 0})` },
-                ]}
-                activeFilter={filter}
-                onSelectFilter={setFilter}
-                search={search}
-                onSearchChange={setSearch}
-                searchPlaceholder="Search clips or dates..."
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                const next: Record<string, boolean> = {};
-                const allOpen = filteredSessions.every(
-                  (g) => expandedOverrides[g.sessionDate] ?? g.autoExpanded
-                );
-                filteredSessions.forEach((g) => {
-                  next[g.sessionDate] = !allOpen;
-                });
-                setExpandedOverrides(next);
-              }}
-              className="px-2.5 py-1.5 rounded-lg border text-[11px] hover:opacity-85 shrink-0"
-              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-            >
-              Toggle All
-            </button>
-          </div>
+          <SyncFilterBar
+            options={[
+              { id: 'all', label: 'All Files' },
+              { id: 'out_of_sync', label: `Out of Sync (${scan.outOfSyncCount ?? 0})` },
+              { id: 'local_only', label: `Local Only (${scan.localOnlyCount ?? 0})` },
+              { id: 'drive_only', label: `Drive Only (${scan.driveOnlyCount ?? 0})` },
+              { id: 'synced', label: `Synced (${scan.syncedCount ?? 0})` },
+            ]}
+            activeFilter={filter}
+            onSelectFilter={setFilter}
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search clips or dates..."
+            trailingExtra={
+              <button
+                type="button"
+                onClick={() => {
+                  const next: Record<string, boolean> = {};
+                  const allOpen = filteredSessions.every(
+                    (g) => expandedOverrides[g.sessionDate] ?? g.autoExpanded
+                  );
+                  filteredSessions.forEach((g) => {
+                    next[g.sessionDate] = !allOpen;
+                  });
+                  setExpandedOverrides(next);
+                }}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] hover:opacity-85 shrink-0"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                title="Toggle All Sessions: Expand or collapse every date folder"
+              >
+                <ChevronsUpDown size={12} />
+                <span className="tabular-nums">({filteredSessions.length})</span>
+              </button>
+            }
+          />
 
           <SyncBatchToolbar
             selectedCount={selectedItems.length}
@@ -995,15 +938,15 @@ export function OBSSyncView({
                 {filteredSessions.map((grp) => {
                   const isExpanded = expandedOverrides[grp.sessionDate] ?? grp.autoExpanded;
                   const fBadge = FOLDER_BADGE[grp.folderStatus] ?? FOLDER_BADGE.synced;
-                  const canUploadFolder =
-                    grp.pin !== 'local_only' && grp.items.some((it) => it.canUpload);
-                  const canDownloadFolder =
-                    grp.pin !== 'drive_only' && grp.items.some((it) => it.canDownload);
+                  const pushFolderCount = grp.items.filter((it) => it.canUpload).length;
+                  const pullFolderCount = grp.items.filter((it) => it.canDownload).length;
+                  const canUploadFolder = grp.pin !== 'local_only' && pushFolderCount > 0;
+                  const canDownloadFolder = grp.pin !== 'drive_only' && pullFolderCount > 0;
 
                   return (
                     <div
                       key={grp.sessionDate}
-                      className="rounded-2xl border overflow-hidden"
+                      className="rounded-2xl border"
                       style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
                     >
                       {/* Collapsible Session Header */}
@@ -1017,7 +960,9 @@ export function OBSSyncView({
                             toggleGroupExpand(grp);
                           }
                         }}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 cursor-pointer select-none hover:opacity-95"
+                        className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 cursor-pointer select-none hover:opacity-95 ${
+                          isExpanded ? 'rounded-t-2xl' : 'rounded-2xl'
+                        }`}
                         style={{
                           background: 'var(--bg-sidebar)',
                           borderBottom: isExpanded ? '1px solid var(--border-main)' : 'none',
@@ -1077,53 +1022,29 @@ export function OBSSyncView({
                           className="flex flex-wrap items-center gap-1.5 text-[11px]"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {canUploadFolder && (
-                            <button
-                              type="button"
-                              disabled={busy || !driveConnected}
-                              onClick={() => handleUploadFolder(grp.sessionDate)}
-                              className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85 disabled:opacity-45"
-                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                              title="Upload local-only/modified files in this folder"
-                            >
-                              <Upload size={10} /> Upload
-                            </button>
-                          )}
                           {canDownloadFolder && (
                             <button
                               type="button"
                               disabled={busy || !driveConnected}
                               onClick={() => handleDownloadFolder(grp.sessionDate, false)}
-                              className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85 disabled:opacity-45"
-                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                              title="Download missing Drive files locally"
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px] font-medium hover:opacity-90 disabled:opacity-45"
+                              title="Pull Session: Download missing or updated Drive files in this date folder"
                             >
-                              <Download size={10} /> Download
+                              <Download size={10} />
+                              <span className="tabular-nums">({pullFolderCount})</span>
                             </button>
                           )}
-
-                          {grp.pin !== 'local_only' && (grp.freeableLocalCount ?? 0) > 0 && (
+                          {canUploadFolder && (
                             <button
                               type="button"
                               disabled={busy || !driveConnected}
-                              onClick={() => promptFreeUpLocal(grp)}
-                              className="flex items-center gap-1 px-2 py-0.5 rounded border text-sky-300 hover:opacity-85 disabled:opacity-45"
-                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                              title="Recycle synced local copies in this folder (keep on Drive)"
+                              onClick={() => handleUploadFolder(grp.sessionDate)}
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-white text-[10px] font-medium hover:opacity-90 disabled:opacity-45"
+                              style={{ background: 'var(--accent)' }}
+                              title="Push Session: Upload local-only or modified files in this date folder"
                             >
-                              <Trash2 size={10} /> Free Local ({formatBytes(grp.freeableLocalBytes)})
-                            </button>
-                          )}
-                          {grp.pin !== 'drive_only' && (grp.freeableDriveCount ?? 0) > 0 && (
-                            <button
-                              type="button"
-                              disabled={busy || !driveConnected}
-                              onClick={() => promptTrashDrive(grp)}
-                              className="flex items-center gap-1 px-2 py-0.5 rounded border text-purple-300 hover:opacity-85 disabled:opacity-45"
-                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                              title="Move synced Drive copies in this folder to Drive Trash (keep Local Only)"
-                            >
-                              <CloudOff size={10} /> Trash Drive ({grp.freeableDriveCount})
+                              <Upload size={10} />
+                              <span className="tabular-nums">({pushFolderCount})</span>
                             </button>
                           )}
 
@@ -1133,23 +1054,39 @@ export function OBSSyncView({
                             onChange={(nextPin) => handlePinFolderClick(grp, nextPin)}
                           />
 
-                          {grp.pin !== 'local_only' && grp.driveUrl && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenExternalUrl(grp.driveUrl!)}
-                              className="flex items-center gap-1 px-2 py-0.5 rounded border hover:opacity-85"
-                              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                              title="Open Day Folder in Google Drive"
-                            >
-                              <ExternalLink size={10} /> Drive
-                            </button>
-                          )}
+                          <SyncRowMenu
+                            disabled={busy}
+                            title="Session Actions: Free local space, trash Drive copies, or open Drive folder"
+                            items={[
+                              {
+                                label: `Free Up Local (${formatBytes(grp.freeableLocalBytes)})`,
+                                icon: <Trash2 size={12} className="text-sky-300" />,
+                                disabled: busy || !driveConnected,
+                                hidden: grp.pin === 'local_only' || (grp.freeableLocalCount ?? 0) === 0,
+                                onClick: () => promptFreeUpLocal(grp),
+                              },
+                              {
+                                label: `Trash Drive Copies (${grp.freeableDriveCount})`,
+                                icon: <CloudOff size={12} className="text-purple-300" />,
+                                disabled: busy || !driveConnected,
+                                danger: true,
+                                hidden: grp.pin === 'drive_only' || (grp.freeableDriveCount ?? 0) === 0,
+                                onClick: () => promptTrashDrive(grp),
+                              },
+                              {
+                                label: 'Open Day Folder in Drive',
+                                icon: <ExternalLink size={12} />,
+                                hidden: grp.pin === 'local_only' || !grp.driveUrl,
+                                onClick: () => onOpenExternalUrl(grp.driveUrl!),
+                              },
+                            ]}
+                          />
                         </div>
                       </div>
 
                       {/* Expanded Merged Files List */}
                       {isExpanded && (
-                        <div className="divide-y" style={{ borderColor: 'var(--border-main)' }}>
+                        <div className="divide-y rounded-b-2xl overflow-hidden" style={{ borderColor: 'var(--border-main)' }}>
                           {grp.items.map((it) => {
                             const badge = ITEM_STATUS_BADGE[it.status] ?? ITEM_STATUS_BADGE.local_only;
                             return (
@@ -1176,7 +1113,14 @@ export function OBSSyncView({
                                     <Film size={14} style={{ color: 'var(--accent)' }} className="shrink-0" />
                                   )}
                                   <div className="min-w-0">
-                                    <div className="font-medium truncate">{it.fileName}</div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenPreview(it)}
+                                      className="font-medium text-left truncate hover:underline"
+                                      title={it.kind === 'notes' ? 'Read Time Ranges' : 'Preview Video Clip'}
+                                    >
+                                      {it.fileName}
+                                    </button>
                                     <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
                                       {it.localExists && it.driveExists
                                         ? `Local: ${formatBytes(it.localSizeBytes)} · Drive: ${formatBytes(it.driveSizeBytes)}${
@@ -1226,23 +1170,21 @@ export function OBSSyncView({
                                   <button
                                     type="button"
                                     onClick={() => handleOpenPreview(it)}
-                                    className="px-2 py-0.5 rounded border text-[10px] flex items-center gap-1 hover:opacity-85"
-                                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                    className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+                                    style={{ color: 'var(--text-muted)' }}
                                     title={it.kind === 'notes' ? 'Read Time Ranges' : 'Preview Video Clip'}
                                   >
-                                    <Eye size={10} />
-                                    {it.kind === 'notes' ? 'Read Ranges' : 'Preview'}
+                                    <Eye size={12} />
                                   </button>
 
                                   {grp.pin !== 'local_only' && it.driveExists && it.driveUrl && (
                                     <button
                                       type="button"
                                       onClick={() => onOpenExternalUrl(it.driveUrl!)}
-                                      className="p-1 rounded border text-sky-300 hover:opacity-85"
-                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      className="p-1.5 rounded-lg text-sky-300 hover:bg-white/[0.08] transition-colors"
                                       title="Open in Google Drive"
                                     >
-                                      <ExternalLink size={11} />
+                                      <ExternalLink size={12} />
                                     </button>
                                   )}
 
@@ -1251,11 +1193,10 @@ export function OBSSyncView({
                                       type="button"
                                       disabled={busy || !driveConnected}
                                       onClick={() => handleUploadItem(it.key)}
-                                      className="p-1 rounded border text-amber-300 hover:opacity-85 disabled:opacity-45"
-                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      className="p-1.5 rounded-lg text-amber-300 hover:bg-white/[0.08] disabled:opacity-45 transition-colors"
                                       title="Upload to Google Drive"
                                     >
-                                      <Upload size={11} />
+                                      <Upload size={12} />
                                     </button>
                                   )}
 
@@ -1264,11 +1205,10 @@ export function OBSSyncView({
                                       type="button"
                                       disabled={busy || !driveConnected}
                                       onClick={() => handleDownloadItem(it, false)}
-                                      className="p-1 rounded border text-sky-300 hover:opacity-85 disabled:opacity-45"
-                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      className="p-1.5 rounded-lg text-sky-300 hover:bg-white/[0.08] disabled:opacity-45 transition-colors"
                                       title="Download from Google Drive to Local Folder"
                                     >
-                                      <Download size={11} />
+                                      <Download size={12} />
                                     </button>
                                   )}
 
@@ -1277,11 +1217,11 @@ export function OBSSyncView({
                                       type="button"
                                       disabled={busy}
                                       onClick={() => setRenameTarget(it)}
-                                      className="p-1 rounded border hover:opacity-85 disabled:opacity-45"
-                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      className="p-1.5 rounded-lg hover:bg-white/[0.08] disabled:opacity-45 transition-colors"
+                                      style={{ color: 'var(--text-muted)' }}
                                       title="Rename file across Local & Drive"
                                     >
-                                      <Edit3 size={11} />
+                                      <Edit3 size={12} />
                                     </button>
                                   )}
 
@@ -1290,11 +1230,10 @@ export function OBSSyncView({
                                       type="button"
                                       disabled={busy}
                                       onClick={() => setTrashTarget(it)}
-                                      className="p-1 rounded border text-rose-400 hover:opacity-85 disabled:opacity-45"
-                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      className="p-1.5 rounded-lg text-rose-400 hover:bg-white/[0.08] disabled:opacity-45 transition-colors"
                                       title="Move to Recycle Bin / Google Drive Trash"
                                     >
-                                      <Trash2 size={11} />
+                                      <Trash2 size={12} />
                                     </button>
                                   )}
 
@@ -1302,11 +1241,11 @@ export function OBSSyncView({
                                     <button
                                       type="button"
                                       onClick={() => handleOpenLocalPath(it.sourcePath!)}
-                                      className="p-1 rounded border hover:opacity-85"
-                                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                                      className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+                                      style={{ color: 'var(--text-muted)' }}
                                       title="Show local file in Explorer"
                                     >
-                                      <FolderOpen size={11} />
+                                      <FolderOpen size={12} />
                                     </button>
                                   )}
                                 </div>
@@ -1490,6 +1429,7 @@ export function OBSSyncView({
           }
         }}
       />
+      </div>
     </div>
   );
 }

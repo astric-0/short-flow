@@ -292,6 +292,8 @@ export const api = {
     getApp().LinkSkillCustomDep(skillKey, name, localPath, restoreTarget, notes),
   unlinkSkillCustomDep: (skillKey: string, depId: string): Promise<SkillsScanState> =>
     getApp().UnlinkSkillCustomDep(skillKey, depId),
+  relocateSkillCustomDep: (depId: string, newLocalPath: string): Promise<SkillsScanState> =>
+    getApp().RelocateSkillCustomDep(depId, newLocalPath),
   pushCustomDeps: (depIds: string[]): Promise<SkillsActionResult> =>
     getApp().PushCustomDeps(depIds),
   pullCustomDep: (

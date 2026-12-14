@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -20,8 +21,6 @@ import {
   Layers,
   Music,
   Pin,
-  RefreshCw,
-  Square,
   Trash2,
   Type as TypeIcon,
   Upload,
@@ -34,7 +33,7 @@ import {
 } from './AssetsModals';
 import { FolderMappingCard } from './FolderMappingCard';
 import { FolderPinPill } from './FolderPinPill';
-import { SyncBatchToolbar, SyncFilterBar } from './SyncSharedBars';
+import { SyncBatchToolbar, SyncFilterBar, SyncPageHeader, SyncRowMenu } from './SyncSharedBars';
 import {
   formatBytes,
   OBSConfirmPromptModal,
@@ -582,7 +581,7 @@ export function AssetsSyncView({
     return (
       <div
         key={grp.relPath}
-        className="rounded-2xl border overflow-hidden"
+        className="rounded-2xl border"
         style={{
           background: 'var(--bg-card)',
           borderColor:
@@ -602,7 +601,9 @@ export function AssetsSyncView({
               toggleGroupExpand(grp);
             }
           }}
-          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95"
+          className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95 ${
+            isExpanded ? 'rounded-t-2xl' : 'rounded-2xl'
+          }`}
           style={{
             background: 'var(--bg-sidebar)',
             borderBottom: isExpanded ? '1px solid var(--border-main)' : 'none',
@@ -668,38 +669,16 @@ export function AssetsSyncView({
                     return next;
                   });
                 }}
-                className="px-2 py-1 rounded border text-[10px] hover:opacity-85"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                title={
+                  allGroupSelected
+                    ? 'Unselect All: Clear batch selection in this category'
+                    : 'Select All: Select all items in this category'
+                }
+                className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white/[0.08] text-[10px] transition-colors"
+                style={{ color: allGroupSelected ? 'var(--accent)' : 'var(--text-muted)' }}
               >
-                {allGroupSelected ? 'Unselect All' : 'Select All'}
-              </button>
-            )}
-
-            {grp.relPath !== '.' &&
-              scan.localDir &&
-              (grp.localExists ?? grp.items.some((i) => i.localExists)) && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleOpenLocalPath(`${scan.localDir}\\${grp.relPath.replace(/\//g, '\\')}`)
-                  }
-                  className="p-1 rounded border hover:opacity-85"
-                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                  title="Open Category in Explorer"
-                >
-                  <FolderOpen size={12} />
-                </button>
-              )}
-
-            {grp.effectivePin !== 'local_only' && grp.driveUrl && (
-              <button
-                type="button"
-                onClick={() => onOpenExternalUrl(grp.driveUrl!)}
-                className="p-1 rounded border hover:opacity-85"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                title="Open Folder in Google Drive"
-              >
-                <ExternalLink size={12} />
+                <CheckSquare size={11} />
+                <span className="tabular-nums">({groupItemKeys.length})</span>
               </button>
             )}
 
@@ -710,9 +689,11 @@ export function AssetsSyncView({
                 onClick={() =>
                   handlePull(pullKeys, false, `Pulled ${pullKeys.length} file(s) from "${grp.relPath}".`)
                 }
-                className="flex items-center gap-1 px-2 py-1 rounded border border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px] hover:opacity-90"
+                title="Pull Category: Download missing or updated Drive files in this category"
+                className="flex items-center gap-1 px-2 py-1 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px] font-medium hover:opacity-90"
               >
-                <Download size={10} /> Pull ({pullKeys.length})
+                <Download size={10} />
+                <span className="tabular-nums">({pullKeys.length})</span>
               </button>
             )}
 
@@ -726,38 +707,14 @@ export function AssetsSyncView({
                   onClick={() =>
                     handlePush(pushKeys, null, `Pushed ${pushKeys.length} file(s) from "${grp.relPath}".`)
                   }
-                  className="flex items-center gap-1 px-2 py-1 rounded text-white text-[10px] font-medium hover:opacity-90"
+                  title="Push Category: Upload local changes in this category to Google Drive"
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg text-white text-[10px] font-medium hover:opacity-90"
                   style={{ background: 'var(--accent)' }}
                 >
-                  <Upload size={10} /> Push ({pushKeys.length})
+                  <Upload size={10} />
+                  <span className="tabular-nums">({pushKeys.length})</span>
                 </button>
               )}
-
-            {canPin && grp.effectivePin !== 'local_only' && grp.freeableLocalCount > 0 && driveConnected && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => promptFreeUpLocal(grp.relPath)}
-                className="px-2 py-1 rounded border text-[10px] text-sky-300 hover:opacity-85"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                title="Remove verified-synced local copies to free disk space"
-              >
-                Free Local ({formatBytes(grp.freeableLocalBytes)})
-              </button>
-            )}
-
-            {canPin && grp.effectivePin !== 'drive_only' && grp.freeableDriveCount > 0 && driveConnected && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => promptTrashSyncedDrive(grp.relPath)}
-                className="px-2 py-1 rounded border text-[10px] text-rose-300 hover:opacity-85"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                title="Trash synced Google Drive copies while keeping local files"
-              >
-                Trash Drive ({grp.freeableDriveCount})
-              </button>
-            )}
 
             {canPin && (
               <FolderPinPill
@@ -767,11 +724,49 @@ export function AssetsSyncView({
                 onChange={(nextPin) => handleChangePin(grp, nextPin)}
               />
             )}
+
+            <SyncRowMenu
+              disabled={busy}
+              title="Category Actions: Free local space, trash Drive copies, or open folders"
+              items={[
+                {
+                  label: `Free Local (${formatBytes(grp.freeableLocalBytes)})`,
+                  icon: <Trash2 size={12} className="text-sky-300" />,
+                  disabled: busy || !driveConnected,
+                  hidden: !canPin || grp.effectivePin === 'local_only' || grp.freeableLocalCount === 0,
+                  onClick: () => promptFreeUpLocal(grp.relPath),
+                },
+                {
+                  label: `Trash Drive (${grp.freeableDriveCount})`,
+                  icon: <Trash2 size={12} className="text-rose-300" />,
+                  disabled: busy || !driveConnected,
+                  danger: true,
+                  hidden: !canPin || grp.effectivePin === 'drive_only' || grp.freeableDriveCount === 0,
+                  onClick: () => promptTrashSyncedDrive(grp.relPath),
+                },
+                {
+                  label: 'Open Category in Explorer',
+                  icon: <FolderOpen size={12} />,
+                  hidden:
+                    grp.relPath === '.' ||
+                    !scan.localDir ||
+                    !(grp.localExists ?? grp.items.some((i) => i.localExists)),
+                  onClick: () =>
+                    handleOpenLocalPath(`${scan.localDir}\\${grp.relPath.replace(/\//g, '\\')}`),
+                },
+                {
+                  label: 'Open Folder in Drive',
+                  icon: <ExternalLink size={12} />,
+                  hidden: grp.effectivePin === 'local_only' || !grp.driveUrl,
+                  onClick: () => onOpenExternalUrl(grp.driveUrl!),
+                },
+              ]}
+            />
           </div>
         </div>
 
         {isExpanded && (
-          <div className="divide-y" style={{ borderColor: 'var(--border-main)' }}>
+          <div className="divide-y rounded-b-2xl overflow-hidden" style={{ borderColor: 'var(--border-main)' }}>
             {grp.items.length === 0 ? (
               <div className="px-4 py-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 Empty category folder — move or drop assets here anytime.
@@ -849,14 +844,13 @@ export function AssetsSyncView({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1 shrink-0">
                       {it.isGoogleDoc ? (
                         it.driveUrl && (
                           <button
                             type="button"
                             onClick={() => onOpenExternalUrl(it.driveUrl!)}
-                            className="flex items-center gap-1 px-2 py-1 rounded border text-[10px] text-teal-300 hover:opacity-85"
-                            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] text-teal-300 hover:bg-white/[0.08] transition-colors"
                             title="Open Google Workspace document in browser"
                           >
                             <ExternalLink size={11} /> Open Doc
@@ -866,11 +860,11 @@ export function AssetsSyncView({
                         <button
                           type="button"
                           onClick={() => handleOpenPreview(it)}
-                          className="flex items-center gap-1 px-2 py-1 rounded border text-[10px] hover:opacity-85"
-                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+                          style={{ color: 'var(--text-muted)' }}
                           title="Preview Asset"
                         >
-                          <Eye size={11} /> Preview
+                          <Eye size={12} />
                         </button>
                       )}
 
@@ -879,7 +873,7 @@ export function AssetsSyncView({
                           type="button"
                           disabled={busy}
                           onClick={() => setMoveTargets([it])}
-                          className="flex items-center gap-1 px-2 py-1 rounded border text-[10px] hover:opacity-85"
+                          className="flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] hover:opacity-85"
                           style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                           title="Move to Category"
                         >
@@ -894,7 +888,7 @@ export function AssetsSyncView({
                           onClick={() =>
                             handlePull([it.key], false, `Pulled "${it.fileName}" from Google Drive.`)
                           }
-                          className="flex items-center gap-1 px-2 py-1 rounded border border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px] hover:opacity-90"
+                          className="flex items-center gap-1 px-2 py-1 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px] hover:opacity-90"
                         >
                           <Download size={10} /> Pull
                         </button>
@@ -907,7 +901,7 @@ export function AssetsSyncView({
                           onClick={() =>
                             handlePush([it.key], null, `Pushed "${it.fileName}" to Google Drive.`)
                           }
-                          className="flex items-center gap-1 px-2 py-1 rounded text-white text-[10px] hover:opacity-90"
+                          className="flex items-center gap-1 px-2 py-1 rounded-lg text-white text-[10px] hover:opacity-90"
                           style={{ background: 'var(--accent)' }}
                         >
                           <Upload size={10} /> Push
@@ -918,11 +912,11 @@ export function AssetsSyncView({
                         <button
                           type="button"
                           onClick={() => handleOpenLocalPath(it.localPath!)}
-                          className="p-1 rounded border hover:opacity-85"
-                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+                          style={{ color: 'var(--text-muted)' }}
                           title="Open File with Default App"
                         >
-                          <FolderOpen size={11} />
+                          <FolderOpen size={12} />
                         </button>
                       )}
 
@@ -933,11 +927,10 @@ export function AssetsSyncView({
                           <button
                             type="button"
                             onClick={() => onOpenExternalUrl(it.driveUrl!)}
-                            className="p-1 rounded border text-sky-300 hover:opacity-85"
-                            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                            className="p-1.5 rounded-lg text-sky-300 hover:bg-white/[0.08] transition-colors"
                             title="Open File in Google Drive"
                           >
-                            <ExternalLink size={11} />
+                            <ExternalLink size={12} />
                           </button>
                         )}
 
@@ -946,11 +939,11 @@ export function AssetsSyncView({
                           type="button"
                           disabled={busy}
                           onClick={() => setRenameTarget(it)}
-                          className="p-1 rounded border hover:opacity-85"
-                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          className="p-1.5 rounded-lg hover:bg-white/[0.08] transition-colors"
+                          style={{ color: 'var(--text-muted)' }}
                           title="Rename File (2-Way Atomic)"
                         >
-                          <Edit3 size={11} />
+                          <Edit3 size={12} />
                         </button>
                       )}
 
@@ -959,11 +952,10 @@ export function AssetsSyncView({
                           type="button"
                           disabled={busy}
                           onClick={() => setTrashSingle(it)}
-                          className="p-1 rounded border text-rose-400 hover:opacity-85"
-                          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                          className="p-1.5 rounded-lg text-rose-400 hover:bg-white/[0.08] transition-colors"
                           title="Move to Recycle Bin / Drive Trash"
                         >
-                          <Trash2 size={11} />
+                          <Trash2 size={12} />
                         </button>
                       )}
                     </div>
@@ -980,126 +972,72 @@ export function AssetsSyncView({
   const isRefreshing = scanning || rescanning;
 
   return (
-    <div className="h-full flex flex-col p-5 gap-4 overflow-y-auto text-xs">
-      {isRefreshing && <div className="sf-net-bar shrink-0" />}
+    <div className="h-full overflow-y-auto text-xs">
+      {isRefreshing && <div className="sf-net-bar sticky top-0 z-20" />}
+      <div className="p-5 space-y-4">
       {/* Header + Top Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-          >
-            <Layers size={18} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold">Assets Library Sync</h1>
-              <span
-                className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                  scan.driveScanned
-                    ? 'bg-emerald-500/15 text-emerald-400'
-                    : 'bg-amber-500/15 text-amber-400'
-                }`}
+      <SyncPageHeader
+        icon={<Layers size={18} />}
+        title="Assets Library Sync"
+        subtitle="Nested category tree · drafts/ team gateway · Drive Source of Truth on Pull · universal preview"
+        driveScanned={scan.driveScanned}
+        refreshing={isRefreshing}
+        rescanDisabled={busy || isRefreshing || Boolean(runningAssetsTask)}
+        rescanTitle="Rescan: Refresh local asset tree and Google Drive folders"
+        onRescan={handleRescan}
+        runningTask={runningAssetsTask}
+        onCancelTask={onCancelTask}
+        pullCount={scan.pullDriveCount ?? 0}
+        pullDisabled={
+          busy ||
+          !driveConnected ||
+          !scan.localDir ||
+          !scan.driveFolderId ||
+          (scan.pullDriveCount ?? 0) === 0
+        }
+        pullTitle="Pull Drive: Download missing or updated assets (Drive Source of Truth)"
+        onPull={() =>
+          handlePull([], false, 'Pulled Drive changes cleanly (Google Drive Source of Truth).')
+        }
+        pushCount={scan.pushLocalCount ?? 0}
+        pushDisabled={
+          busy ||
+          !driveConnected ||
+          !scan.localDir ||
+          !scan.driveFolderId ||
+          (scan.pushLocalCount ?? 0) === 0
+        }
+        pushTitle="Push Local: Upload local-only or modified assets to Google Drive"
+        onPush={() => handlePush([], null, 'Pushed local assets to Google Drive.')}
+        secondaryActions={
+          <>
+            {(scan.freeableLocalCount ?? 0) > 0 && (
+              <button
+                type="button"
+                disabled={busy || !driveConnected || Boolean(runningAssetsTask)}
+                onClick={() => promptFreeUpLocal('')}
+                title="Free Up Local: Move verified-synced local category copies to Recycle Bin while keeping Google Drive copies"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-45 text-sky-300"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
               >
-                {scan.driveScanned ? 'Live Local ↔ Drive' : 'Offline Local Scan'}
-              </span>
-              {isRefreshing && (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 animate-pulse">
-                  Checking Drive...
-                </span>
-              )}
-            </div>
-            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Nested category tree · drafts/ team gateway · Drive Source of Truth on Pull · universal preview
-            </p>
-          </div>
-        </div>
+                <Trash2 size={12} />
+                <span className="tabular-nums">({formatBytes(scan.freeableLocalBytes ?? 0)})</span>
+              </button>
+            )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={busy || isRefreshing || Boolean(runningAssetsTask)}
-            onClick={handleRescan}
-            title="Rescan local asset tree and Google Drive folders"
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          >
-            <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} /> Rescan
-          </button>
-
-          {(scan.freeableLocalCount ?? 0) > 0 && (
             <button
               type="button"
-              disabled={busy || !driveConnected || Boolean(runningAssetsTask)}
-              onClick={() => promptFreeUpLocal('')}
-              title="Move verified-synced local category copies to Recycle Bin while keeping Google Drive copies"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45 text-sky-300"
+              disabled={busy || !scan.localDir || Boolean(runningAssetsTask)}
+              onClick={() => setNewCategoryOpen(true)}
+              title="New Category: Create a new category or nested subfolder"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-45"
               style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
             >
-              <Trash2 size={13} />
-              Free Up Local ({formatBytes(scan.freeableLocalBytes ?? 0)})
+              <FolderPlus size={12} />
             </button>
-          )}
-
-          <button
-            type="button"
-            disabled={busy || !scan.localDir || Boolean(runningAssetsTask)}
-            onClick={() => setNewCategoryOpen(true)}
-            title="Create a new category or nested subfolder"
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border hover:opacity-85 disabled:opacity-45"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          >
-            <FolderPlus size={13} /> New Category
-          </button>
-
-          {!runningAssetsTask ? (
-            <>
-              <button
-                type="button"
-                disabled={
-                  busy ||
-                  !driveConnected ||
-                  !scan.localDir ||
-                  !scan.driveFolderId ||
-                  (scan.pullDriveCount ?? 0) === 0
-                }
-                onClick={() =>
-                  handlePull([], false, 'Pulled Drive changes cleanly (Google Drive Source of Truth).')
-                }
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 font-semibold hover:opacity-90 disabled:opacity-45"
-              >
-                <Download size={13} />
-                ↓ Pull Drive ({scan.pullDriveCount ?? 0})
-              </button>
-
-              <button
-                type="button"
-                disabled={
-                  busy ||
-                  !driveConnected ||
-                  !scan.localDir ||
-                  !scan.driveFolderId ||
-                  (scan.pushLocalCount ?? 0) === 0
-                }
-                onClick={() => handlePush([], null, 'Pushed local assets to Google Drive.')}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-white font-semibold hover:opacity-90 disabled:opacity-45"
-                style={{ background: 'var(--accent)' }}
-              >
-                <Upload size={13} />
-                ↑ Push Local ({scan.pushLocalCount ?? 0})
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onCancelTask(runningAssetsTask.id)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:opacity-90"
-            >
-              <Square size={12} /> Stop ({runningAssetsTask.progress >= 0 ? `${runningAssetsTask.progress}%` : '...'})
-            </button>
-          )}
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* Collapsible Folder <-> Drive Mapping Setup Card */}
       <FolderMappingCard
@@ -1445,6 +1383,7 @@ export function AssetsSyncView({
           }
         }}
       />
+      </div>
     </div>
   );
 }

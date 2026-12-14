@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type {
   AgentActivityEvent,
+  SkillCustomDependency,
   SkillEntry,
   SkillExecuteInstallRequest,
   SkillInstallPlan,
@@ -23,6 +24,26 @@ import type {
   SkillsActionResult,
 } from '../types';
 import { formatBytes } from './OBSModals';
+
+export function formatCustomDepStatus(cd: SkillCustomDependency): { label: string; cls: string } {
+  switch (cd.status) {
+    case 'synced':
+      return { label: 'Synced', cls: 'bg-emerald-500/15 text-emerald-300' };
+    case 'local_only':
+      return { label: 'PC only · Not backed up', cls: 'bg-amber-500/15 text-amber-300' };
+    case 'drive_only':
+      return { label: 'Drive only · Not on PC', cls: 'bg-sky-500/15 text-sky-300' };
+    case 'modified':
+      return { label: 'Modified · Needs sync', cls: 'bg-amber-500/15 text-amber-300' };
+    case 'conflict':
+      if (!cd.localExists && !cd.driveExists) {
+        return { label: 'Missing on PC & Drive', cls: 'bg-rose-500/15 text-rose-300' };
+      }
+      return { label: 'Conflict', cls: 'bg-rose-500/15 text-rose-300' };
+    default:
+      return { label: cd.status, cls: 'bg-amber-500/15 text-amber-300' };
+  }
+}
 
 interface SkillPreviewDrawerProps {
   preview: SkillPreviewData | null;
@@ -156,21 +177,24 @@ export function SkillPreviewDrawer({
                 <div className="space-y-1">
                   <div className="text-[11px] font-semibold">Custom Local Dependencies</div>
                   <div className="space-y-1">
-                    {preview.customDeps.map((cd) => (
-                      <div
-                        key={cd.id}
-                        className="flex items-center justify-between gap-2 text-[10px] px-2 py-1 rounded border"
-                        style={{ borderColor: 'var(--border-main)' }}
-                      >
-                        <div className="min-w-0">
-                          <span className="font-medium">{cd.name}</span>{' '}
-                          <span className="font-mono truncate" style={{ color: 'var(--text-muted)' }}>
-                            {cd.localPath || cd.restoreTarget}
-                          </span>
+                    {preview.customDeps.map((cd) => {
+                      const st = formatCustomDepStatus(cd);
+                      return (
+                        <div
+                          key={cd.id}
+                          className="flex items-center justify-between gap-2 text-[10px] px-2 py-1 rounded border"
+                          style={{ borderColor: 'var(--border-main)' }}
+                        >
+                          <div className="min-w-0">
+                            <span className="font-medium">{cd.name}</span>{' '}
+                            <span className="font-mono truncate" style={{ color: 'var(--text-muted)' }}>
+                              {cd.localPath || cd.restoreTarget}
+                            </span>
+                          </div>
+                          <span className={`shrink-0 px-1.5 py-0.5 rounded ${st.cls}`}>{st.label}</span>
                         </div>
-                        <span className="shrink-0 opacity-80">{cd.status}</span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

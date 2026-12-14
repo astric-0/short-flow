@@ -19,14 +19,16 @@ Input `context.json` gives you:
 - `outputPath`: where you MUST write JSON cleanly
 
 ### What to Inspect
-1. Read `SKILL.md` and any files in `scripts/`, `resources/`, or the skill root.
+1. Read `SKILL.md` and any files in `scripts/`, `resources/`, or the skill root. `context.json` also provides `trackedSkillRoots` (your synced agent skill folders) and `existingCustomDeps` (already-registered custom dependencies).
 2. Separate dependencies strictly into two categories:
    - **`cliDeps`** (system binaries, runtimes, or package-managed CLIs that live on `PATH`, e.g. `git`, `gh`, `ffmpeg`, `yt-dlp`, `python`, `node`, `npm`, `pnpm`, `go`, `winget`, `uv`):
      - `command`: exact executable name on `PATH` (e.g. `"ffmpeg"`, `"gh"`, `"yt-dlp"`).
      - `required`: `true` if core execution fails without it, `false` if optional helper.
      - `installHint`: short concrete install command for Windows (e.g. `"winget install Gyan.FFmpeg"`, `"pip install yt-dlp"`).
      - `notes`: brief 1-line why the skill uses it.
-   - **`customDeps`** (user-owned scripts, commands, helpers, templates, or folders **outside** `skillDir` referenced by the skill — e.g. `C:\Commands\foo.ps1`, `C:\Commands\foo.cmd`, `C:\Code\Skill-Kit\shared\scripts\helper.ps1`, `~\.gemini\...` helper files):
+   - **`customDeps`** (user-owned scripts, commands, helpers, templates, or folders **strictly outside** `skillDir` AND **outside** any `trackedSkillRoots` — e.g. `C:\Commands\foo.ps1`, `C:\Commands\foo.cmd`, `C:\Code\Skill-Kit\shared\scripts\helper.ps1`):
+     - **Do NOT add sibling skills inside `trackedSkillRoots` as `customDeps`** — ShortFlow already syncs every skill inside tracked agent folders automatically (instead mention sibling skill dependencies in `warnings[]`).
+     - **Reuse matching `existingCustomDeps` IDs** when this skill uses the same path/folder instead of inventing a duplicate ID.
      - `id`: short lowercase slug (e.g. `"foo-cmd"`, `"shared-audit-script"`).
      - `name`: readable label.
      - `localPath`: exact resolved local path if discoverable on disk (expand `%USERPROFILE%` / `~` if unambiguous, otherwise preserve exact path mentioned).

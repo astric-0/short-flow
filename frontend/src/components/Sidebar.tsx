@@ -67,7 +67,7 @@ export function Sidebar({
   const toBeUploadedCount = pipeline?.toBeUploaded?.length ?? 0;
   const uploadedCount = pipeline?.uploaded?.length ?? 0;
 
-  const primaryItems: SidebarNavItem[] = [
+  const syncItems: SidebarNavItem[] = [
     {
       id: 'obs',
       label: 'OBS Clips',
@@ -89,6 +89,9 @@ export function Sidebar({
       hasAlert: skillsPending > 0,
       icon: <Boxes size={16} />,
     },
+  ];
+
+  const pipelineItems: SidebarNavItem[] = [
     {
       id: 'drafts',
       label: 'Drafts',
@@ -140,15 +143,22 @@ export function Sidebar({
             : `Switch to ${item.label}`
         }
         className={`relative w-full flex items-center ${
-          collapsed ? 'justify-center p-2.5' : 'justify-between gap-2 px-2.5 py-2'
+          collapsed ? 'justify-center h-9 px-0' : 'justify-between gap-2 px-2.5 py-2'
         } rounded-lg text-xs transition-colors border text-left`}
         style={{
           background: active ? 'var(--bg-card)' : 'transparent',
           borderColor: active ? 'var(--border-main)' : 'transparent',
         }}
       >
-        <span className="flex items-center gap-2 font-medium min-w-0">
-          <span style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}>
+        <span
+          className={`flex items-center font-medium min-w-0 ${
+            collapsed ? 'justify-center' : 'gap-2'
+          }`}
+        >
+          <span
+            className="shrink-0 flex items-center justify-center"
+            style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
+          >
             {item.icon}
           </span>
           {!collapsed && <span className="truncate">{item.label}</span>}
@@ -183,23 +193,23 @@ export function Sidebar({
   return (
     <aside
       className={`${
-        collapsed ? 'w-14 px-2 py-2.5' : 'w-60 p-3'
+        collapsed ? 'w-16 px-2 py-2.5' : 'w-60 p-3'
       } border-r flex flex-col justify-between shrink-0 transition-all duration-150`}
       style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-main)' }}
     >
-      {/* Top: Pipeline Queue Stages */}
-      <div className="space-y-1.5">
+      {/* Top: Grouped Vertical Pill Navigation */}
+      <div className="space-y-2.5">
         <div
           className={`flex items-center ${
-            collapsed ? 'justify-center' : 'justify-between px-2'
-          } pb-1`}
+            collapsed ? 'justify-center' : 'justify-between px-1.5'
+          }`}
         >
           {!collapsed && (
             <span
               className="text-[10px] font-semibold uppercase tracking-wider"
               style={{ color: 'var(--text-muted)' }}
             >
-              Pipeline
+              Sync &amp; Backups
             </span>
           )}
           <button
@@ -213,7 +223,31 @@ export function Sidebar({
           </button>
         </div>
 
-        {primaryItems.map(renderNavButton)}
+        <div
+          className="rounded-xl border p-1 space-y-0.5"
+          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+          title={collapsed ? 'Sync & Backups (OBS Clips, Assets, Skills)' : undefined}
+        >
+          {syncItems.map(renderNavButton)}
+        </div>
+
+        <div className="space-y-1">
+          {!collapsed && (
+            <div
+              className="px-1.5 text-[10px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Shorts Pipeline
+            </div>
+          )}
+          <div
+            className="rounded-xl border p-1 space-y-0.5"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+            title={collapsed ? 'Shorts Pipeline (Drafts, To Be Uploaded, Uploaded)' : undefined}
+          >
+            {pipelineItems.map(renderNavButton)}
+          </div>
+        </div>
       </div>
 
       {/* Bottom Left: Setup & Drive, Settings, and Readiness Status */}
@@ -226,7 +260,7 @@ export function Sidebar({
             onClick={onOpenSettings}
             title={collapsed ? 'Settings' : undefined}
             className={`w-full flex items-center ${
-              collapsed ? 'justify-center p-2.5' : 'gap-2 px-2.5 py-2'
+              collapsed ? 'justify-center h-9 px-0' : 'gap-2 px-2.5 py-2'
             } rounded-lg text-xs transition-colors border text-left hover:opacity-85`}
             style={{
               background: 'transparent',

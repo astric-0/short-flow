@@ -153,8 +153,18 @@ func (m *Manager) PushSkills(
 	totalSteps := len(uploadFiles) + len(pushDeps)
 	doneSteps := 0
 
+	saveCheckpoint := func() {
+		m.mu.Lock()
+		m.ledger.LastSyncedAt = m.now().UTC().Format(time.RFC3339)
+		_ = m.saveLedgerLocked()
+		m.mu.Unlock()
+	}
+
 	for _, f := range uploadFiles {
 		if taskCtx.Err() != nil {
+			if doneSteps > 0 {
+				saveCheckpoint()
+			}
 			return ActionResult{State: m.Scan(ctx, cli, cfg)}, failTask(taskCtx.Err())
 		}
 		sk := skillByKey[f.SkillKey]
@@ -190,6 +200,9 @@ func (m *Manager) PushSkills(
 		}
 		targetFolderID, err := sync2way.EnsureNestedDriveFolder(taskCtx, cli, skillBaseFolderID, subRelDir)
 		if err != nil {
+			if doneSteps > 0 {
+				saveCheckpoint()
+			}
 			return ActionResult{State: m.Scan(ctx, cli, cfg)}, failTask(err)
 		}
 
@@ -212,6 +225,9 @@ func (m *Manager) PushSkills(
 		replaceExisting := f.DriveExists && ((f.Status == StatusConflict && mode == ConflictReplace) || f.Status == StatusModified)
 		uploaded, err := sync2way.UploadOrReplaceLocalFile(taskCtx, cli, targetFolderID, uploadName, f.MimeType, f.LocalPath, f.DriveFileID, replaceExisting, nil)
 		if err != nil {
+			if doneSteps > 0 {
+				saveCheckpoint()
+			}
 			return ActionResult{State: m.Scan(ctx, cli, cfg)}, failTask(err)
 		}
 
@@ -236,22 +252,31 @@ func (m *Manager) PushSkills(
 		}
 		m.mu.Unlock()
 		doneSteps++
+		if len(uploadFiles) > 0 && doneSteps == len(uploadFiles) {
+			saveCheckpoint()
+		}
 	}
 
-	for _, cd := range pushDeps {
+	for i, cd := range pushDeps {
 		if taskCtx.Err() != nil {
+			if doneSteps > 0 {
+				saveCheckpoint()
+			}
 			return ActionResult{State: m.Scan(ctx, cli, cfg)}, failTask(taskCtx.Err())
 		}
+		if m.tracker != nil && taskID != "" {
+			pct := (doneSteps * 100) / maxInt(1, totalSteps)
+			m.tracker.UpdateProgress(taskID, pct, fmt.Sprintf("Backing up custom dep %s (%d/%d)...", cd.Name, i+1, len(pushDeps)))
+		}
 		if err := m.pushCustomDepFiles(taskCtx, cli, cfg, cd); err != nil {
+			saveCheckpoint()
 			return ActionResult{State: m.Scan(ctx, cli, cfg)}, failTask(err)
 		}
+		saveCheckpoint()
 		doneSteps++
 	}
 
-	m.mu.Lock()
-	m.ledger.LastSyncedAt = m.now().UTC().Format(time.RFC3339)
-	_ = m.saveLedgerLocked()
-	m.mu.Unlock()
+	saveCheckpoint()
 
 	updated := m.Scan(ctx, cli, cfg)
 	if cfg.AutoManifest {
@@ -794,6 +819,9 @@ func (m *Manager) LinkCustomDep(skillKey string, dep CustomDepRecord) (manifestD
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if existingID := m.findMatchingDepIDLocked(cleanPath); existingID != "" {
+		dep.ID = existingID
+	}
 	existing := m.manifest.CustomDeps[dep.ID]
 	skillSet := map[string]bool{}
 	for _, s := range existing.SkillKeys {
@@ -822,7 +850,50 @@ func (m *Manager) LinkCustomDep(skillKey string, dep CustomDepRecord) (manifestD
 	return m.manifest, nil
 }
 
-// PushCustomDeps uploads one or all mapped custom dependencies to <DriveSkillsRoot>/_custom-deps/<id>/.
+// RelocateCustomDep updates an existing custom dependency's local and restore paths in place
+// while preserving its ID, Drive backup association, and linked skill keys.
+func (m *Manager) RelocateCustomDep(depID, newLocalPath string) (manifestDoc, error) {
+	idTrim := strings.TrimSpace(depID)
+	if idTrim == "" {
+		return manifestDoc{}, errors.New("custom dependency ID is required")
+	}
+	cleanPath := strings.TrimSpace(newLocalPath)
+	if cleanPath == "" {
+		return manifestDoc{}, errors.New("new local path is required")
+	}
+	cleanPath = filepath.Clean(cleanPath)
+	st, err := os.Stat(cleanPath)
+	if err != nil {
+		return manifestDoc{}, fmt.Errorf("custom dependency path %s: %w", cleanPath, err)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := idTrim
+	dep, ok := m.manifest.CustomDeps[key]
+	if !ok {
+		key = SanitizeSlug(idTrim)
+		dep, ok = m.manifest.CustomDeps[key]
+	}
+	if !ok {
+		return manifestDoc{}, fmt.Errorf("custom dependency %q is not registered", depID)
+	}
+
+	if st.IsDir() {
+		dep.Kind = "dir"
+	} else {
+		dep.Kind = "file"
+	}
+	dep.LocalPath = cleanPath
+	dep.RestoreTarget = cleanPath
+	m.manifest.CustomDeps[key] = dep
+	if err := m.saveManifestLocked(); err != nil {
+		return manifestDoc{}, err
+	}
+	return m.manifest, nil
+}
+
+// PushCustomDeps uploads selected (or pending) mapped custom dependencies to <DriveSkillsRoot>/_custom-deps/<id>/.
 func (m *Manager) PushCustomDeps(ctx context.Context, cli drive.Client, cfg Config, depIDs []string, onEmit func(ScanState)) (ActionResult, error) {
 	if cli == nil {
 		return ActionResult{}, errors.New("Google Drive is not connected")
@@ -832,7 +903,8 @@ func (m *Manager) PushCustomDeps(ctx context.Context, cli drive.Client, cfg Conf
 	}
 	state := m.Scan(ctx, cli, cfg)
 	wanted := normalizeKeySet(depIDs)
-	count := 0
+
+	var targets []CustomDependency
 	for _, cd := range state.CustomDeps {
 		if len(wanted) > 0 && !wanted[cd.ID] {
 			continue
@@ -840,23 +912,56 @@ func (m *Manager) PushCustomDeps(ctx context.Context, cli drive.Client, cfg Conf
 		if !cd.LocalExists {
 			continue
 		}
-		if err := m.pushCustomDepFiles(ctx, cli, cfg, cd); err != nil {
+		if len(wanted) == 0 && cd.Status == StatusSynced {
+			continue
+		}
+		targets = append(targets, cd)
+	}
+	if len(targets) == 0 {
+		return ActionResult{State: state, Message: "All eligible custom dependencies are already backed up on Drive."}, nil
+	}
+
+	var taskID string
+	var taskCtx context.Context
+	if m.tracker != nil {
+		taskID, taskCtx = m.tracker.Start(ctx, tasks.KindSync, "Backup custom dependencies", fmt.Sprintf("%d bundle(s)", len(targets)), "", "skills", 0, true)
+	} else {
+		taskCtx = ctx
+	}
+
+	count := 0
+	for i, cd := range targets {
+		if taskCtx.Err() != nil {
+			if m.tracker != nil && taskID != "" {
+				m.tracker.Cancel(taskID)
+			}
+			return ActionResult{State: m.Scan(ctx, cli, cfg)}, taskCtx.Err()
+		}
+		if m.tracker != nil && taskID != "" {
+			pct := (i * 100) / maxInt(1, len(targets))
+			m.tracker.UpdateProgress(taskID, pct, fmt.Sprintf("Backing up %s (%d/%d)...", cd.Name, i+1, len(targets)))
+		}
+		if err := m.pushCustomDepFiles(taskCtx, cli, cfg, cd); err != nil {
 			m.mu.Lock()
 			_ = m.saveLedgerLocked()
 			m.mu.Unlock()
+			if m.tracker != nil && taskID != "" {
+				m.tracker.Fail(taskID, err)
+			}
 			return ActionResult{State: m.Scan(ctx, cli, cfg)}, err
 		}
-		count++
-	}
-	if count > 0 {
 		m.mu.Lock()
 		m.ledger.LastSyncedAt = m.now().UTC().Format(time.RFC3339)
 		_ = m.saveLedgerLocked()
 		m.mu.Unlock()
+		count++
 	}
 	updated := m.Scan(ctx, cli, cfg)
 	if cfg.AutoManifest {
 		_ = m.syncDriveCatalog(ctx, cli, cfg, updated)
+	}
+	if m.tracker != nil && taskID != "" {
+		m.tracker.Complete(taskID, fmt.Sprintf("Backed up %d custom dep bundle(s)", count))
 	}
 	if onEmit != nil {
 		onEmit(updated)

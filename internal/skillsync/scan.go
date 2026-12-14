@@ -211,7 +211,10 @@ func (m *Manager) Scan(ctx context.Context, cli drive.Client, cfg Config) ScanSt
 			state.DriveScanned = true
 			m.fetchDriveTreeConcurrent(ctx, cli, cfg, topChildren, &sourceByID, driveSkills, driveDeps)
 			m.mergeRemoteManifest(ctx, cli, topChildren)
+			m.reconcileManifestCustomDeps(cfg.Sources, driveDeps)
 		}
+	} else {
+		m.reconcileManifestCustomDeps(cfg.Sources, nil)
 	}
 
 	m.mu.Lock()
@@ -243,6 +246,9 @@ func (m *Manager) Scan(ctx context.Context, cli drive.Client, cfg Config) ScanSt
 		state.CustomDeps = append(state.CustomDeps, cd)
 		if cd.Status != StatusSynced {
 			state.CustomDepsOutOfSync++
+		}
+		if cd.LocalExists && (cd.Status == StatusLocalOnly || cd.Status == StatusModified || cd.Status == StatusConflict) {
+			state.PushLocalCount++
 		}
 	}
 

@@ -33,32 +33,52 @@ type installOutputPayload struct {
 	Warnings          []string                 `json:"warnings"`
 }
 
-// UnlinkCustomDep removes a custom dependency association from a skill (and cleans unused manifest dep entries).
+// UnlinkCustomDep removes a custom dependency association from a skill (or from all skills when skillKey is empty).
 func (m *Manager) UnlinkCustomDep(skillKey, depID string) (manifestDoc, error) {
 	normSkill := strings.ToLower(strings.TrimSpace(skillKey))
 	normDep := strings.ToLower(strings.TrimSpace(depID))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if rec, ok := m.manifest.Skills[normSkill]; ok {
-		kept := make([]string, 0, len(rec.CustomDepIDs))
-		for _, id := range rec.CustomDepIDs {
-			if id != normDep {
-				kept = append(kept, id)
+	if normSkill == "" {
+		delete(m.manifest.CustomDeps, normDep)
+		for sk, rec := range m.manifest.Skills {
+			kept := make([]string, 0, len(rec.CustomDepIDs))
+			for _, id := range rec.CustomDepIDs {
+				if id != normDep {
+					kept = append(kept, id)
+				}
+			}
+			if len(kept) != len(rec.CustomDepIDs) {
+				rec.CustomDepIDs = kept
+				m.manifest.Skills[sk] = rec
 			}
 		}
-		rec.CustomDepIDs = kept
-		m.manifest.Skills[normSkill] = rec
-	}
-	if dep, ok := m.manifest.CustomDeps[normDep]; ok {
-		keptSkills := make([]string, 0, len(dep.SkillKeys))
-		for _, s := range dep.SkillKeys {
-			if strings.ToLower(s) != normSkill {
-				keptSkills = append(keptSkills, s)
+	} else {
+		if rec, ok := m.manifest.Skills[normSkill]; ok {
+			kept := make([]string, 0, len(rec.CustomDepIDs))
+			for _, id := range rec.CustomDepIDs {
+				if id != normDep {
+					kept = append(kept, id)
+				}
+			}
+			rec.CustomDepIDs = kept
+			m.manifest.Skills[normSkill] = rec
+		}
+		if dep, ok := m.manifest.CustomDeps[normDep]; ok {
+			keptSkills := make([]string, 0, len(dep.SkillKeys))
+			for _, s := range dep.SkillKeys {
+				if strings.ToLower(s) != normSkill {
+					keptSkills = append(keptSkills, s)
+				}
+			}
+			dep.SkillKeys = keptSkills
+			if len(dep.SkillKeys) == 0 {
+				delete(m.manifest.CustomDeps, normDep)
+			} else {
+				m.manifest.CustomDeps[normDep] = dep
 			}
 		}
-		dep.SkillKeys = keptSkills
-		m.manifest.CustomDeps[normDep] = dep
 	}
 	if err := m.saveManifestLocked(); err != nil {
 		return manifestDoc{}, err
@@ -161,15 +181,28 @@ func (m *Manager) AnalyzeDependencies(
 		for _, f := range sk.Files {
 			fileNames = append(fileNames, f.RelPath)
 		}
+		trackedRoots := collectTrackedSkillRoots(cfg.Sources)
+		m.mu.Lock()
+		existingDeps := make([]map[string]string, 0, len(m.manifest.CustomDeps))
+		for _, d := range m.manifest.CustomDeps {
+			existingDeps = append(existingDeps, map[string]string{
+				"id":        d.ID,
+				"name":      d.Name,
+				"localPath": d.LocalPath,
+			})
+		}
+		m.mu.Unlock()
 		payload := map[string]any{
-			"mode":        "analyze_dependencies",
-			"skillKey":    sk.Key,
-			"skillName":   sk.SkillName,
-			"sourceLabel": sk.SourceLabel,
-			"agentType":   sk.AgentType,
-			"skillDir":    inspectDir,
-			"files":       fileNames,
-			"outputPath":  outPath,
+			"mode":               "analyze_dependencies",
+			"skillKey":           sk.Key,
+			"skillName":          sk.SkillName,
+			"sourceLabel":        sk.SourceLabel,
+			"agentType":          sk.AgentType,
+			"skillDir":           inspectDir,
+			"files":              fileNames,
+			"trackedSkillRoots":  trackedRoots,
+			"existingCustomDeps": existingDeps,
+			"outputPath":         outPath,
 		}
 		rawCtx, _ := json.MarshalIndent(payload, "", "  ")
 		if err := store.WriteAtomic(ctxPath, append(rawCtx, '\n')); err != nil {
@@ -202,7 +235,7 @@ func (m *Manager) AnalyzeDependencies(
 			continue
 		}
 
-		m.applyAnalyzeOutput(sk, out)
+		m.applyAnalyzeOutput(sk, out, cfg.Sources)
 		analyzed++
 		lastSummary = strings.TrimSpace(out.Summary)
 		allWarnings = append(allWarnings, out.Warnings...)
@@ -226,7 +259,166 @@ func (m *Manager) AnalyzeDependencies(
 	}, nil
 }
 
-func (m *Manager) applyAnalyzeOutput(sk SkillEntry, out analyzeOutputPayload) {
+func collectTrackedSkillRoots(sources []store.SkillSourceConfig) []string {
+	var roots []string
+	seen := map[string]bool{}
+	for _, s := range sources {
+		if strings.EqualFold(s.AgentType, "brand") || strings.TrimSpace(s.LocalDir) == "" {
+			continue
+		}
+		clean := filepath.Clean(expandUserPath(s.LocalDir))
+		key := canonicalPathKey(clean)
+		if key != "" && !seen[key] {
+			seen[key] = true
+			roots = append(roots, clean)
+		}
+	}
+	return roots
+}
+
+func canonicalPathKey(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	return strings.ToLower(filepath.Clean(expandUserPath(trimmed)))
+}
+
+func isUnderTrackedSkillRoot(targetPath string, sources []store.SkillSourceConfig) bool {
+	targetKey := canonicalPathKey(targetPath)
+	if targetKey == "" {
+		return false
+	}
+	for _, s := range sources {
+		if strings.EqualFold(s.AgentType, "brand") || strings.TrimSpace(s.LocalDir) == "" {
+			continue
+		}
+		rootKey := canonicalPathKey(s.LocalDir)
+		if rootKey == "" {
+			continue
+		}
+		if targetKey == rootKey {
+			return true
+		}
+		rel, err := filepath.Rel(rootKey, targetKey)
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "..") {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) findMatchingDepIDLocked(cleanPath string) string {
+	want := canonicalPathKey(cleanPath)
+	if want == "" {
+		return ""
+	}
+	for id, dep := range m.manifest.CustomDeps {
+		if canonicalPathKey(dep.LocalPath) == want {
+			return id
+		}
+	}
+	return ""
+}
+
+// reconcileManifestCustomDeps merges duplicate custom-dep paths and drops unbacked sibling-skill entries cleanly.
+func (m *Manager) reconcileManifestCustomDeps(sources []store.SkillSourceConfig, driveDeps map[string]*driveCustomDepInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	changed := false
+	hasDrive := func(id string) bool {
+		if driveDeps == nil {
+			return false
+		}
+		info, ok := driveDeps[id]
+		return ok && info != nil && len(info.Files) > 0
+	}
+
+	// 1. Remove unbacked customDeps pointing inside an already-synced agent skills directory.
+	if driveDeps != nil {
+		for id, dep := range m.manifest.CustomDeps {
+			if !hasDrive(id) && dep.LocalPath != "" && isUnderTrackedSkillRoot(dep.LocalPath, sources) {
+				delete(m.manifest.CustomDeps, id)
+				changed = true
+			}
+		}
+	}
+
+	// 2. Deduplicate customDeps sharing the exact same canonical LocalPath.
+	byPath := map[string][]string{}
+	for id, dep := range m.manifest.CustomDeps {
+		pk := canonicalPathKey(dep.LocalPath)
+		if pk == "" {
+			continue
+		}
+		byPath[pk] = append(byPath[pk], id)
+	}
+	remap := map[string]string{}
+	for _, ids := range byPath {
+		if len(ids) < 2 {
+			continue
+		}
+		// Pick canonical ID: prefer one already backed up on Drive, else shortest ID (alphabetical tiebreak).
+		keep := ids[0]
+		for _, candidate := range ids[1:] {
+			candDrive := hasDrive(candidate)
+			keepDrive := hasDrive(keep)
+			if candDrive != keepDrive {
+				if candDrive {
+					keep = candidate
+				}
+				continue
+			}
+			if len(candidate) < len(keep) || (len(candidate) == len(keep) && candidate < keep) {
+				keep = candidate
+			}
+		}
+		merged := m.manifest.CustomDeps[keep]
+		skSet := map[string]bool{}
+		for _, k := range merged.SkillKeys {
+			skSet[k] = true
+		}
+		for _, id := range ids {
+			if id == keep {
+				continue
+			}
+			dup := m.manifest.CustomDeps[id]
+			for _, k := range dup.SkillKeys {
+				skSet[k] = true
+			}
+			if !hasDrive(id) {
+				remap[id] = keep
+				delete(m.manifest.CustomDeps, id)
+				changed = true
+			}
+		}
+		merged.SkillKeys = sortedKeys(skSet)
+		m.manifest.CustomDeps[keep] = merged
+	}
+
+	if changed {
+		for skKey, rec := range m.manifest.Skills {
+			set := map[string]bool{}
+			for _, id := range rec.CustomDepIDs {
+				if mapped, ok := remap[id]; ok {
+					id = mapped
+				}
+				if _, exists := m.manifest.CustomDeps[id]; exists {
+					set[id] = true
+				}
+			}
+			nextIDs := sortedKeys(set)
+			if len(nextIDs) != len(rec.CustomDepIDs) {
+				rec.CustomDepIDs = nextIDs
+				m.manifest.Skills[skKey] = rec
+			}
+		}
+		_ = m.saveManifestLocked()
+	}
+}
+
+func (m *Manager) applyAnalyzeOutput(sk SkillEntry, out analyzeOutputPayload, sources []store.SkillSourceConfig) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -255,9 +447,16 @@ func (m *Manager) applyAnalyzeOutput(sk SkillEntry, out analyzeOutputPayload) {
 		if cleanPath != "" {
 			cleanPath = expandUserPath(cleanPath)
 		}
+		// Never duplicate sibling skills already inside tracked agent skill directories.
+		if cleanPath != "" && isUnderTrackedSkillRoot(cleanPath, sources) {
+			continue
+		}
 		id := SanitizeSlug(cd.ID)
 		if id == "dep" && cleanPath != "" {
 			id = SanitizeSlug(filepath.Base(cleanPath))
+		}
+		if existingID := m.findMatchingDepIDLocked(cleanPath); existingID != "" {
+			id = existingID
 		}
 		kind := strings.ToLower(strings.TrimSpace(cd.Kind))
 		if kind != "dir" {
@@ -280,6 +479,9 @@ func (m *Manager) applyAnalyzeOutput(sk SkillEntry, out analyzeOutputPayload) {
 		}
 
 		existing := m.manifest.CustomDeps[id]
+		if existing.Name != "" && strings.EqualFold(canonicalPathKey(existing.LocalPath), canonicalPathKey(cleanPath)) {
+			name = existing.Name
+		}
 		skSet := map[string]bool{}
 		for _, k := range existing.SkillKeys {
 			skSet[k] = true

@@ -278,6 +278,10 @@ export function ReloadAgents() {
   return window['go']['main']['App']['ReloadAgents']();
 }
 
+export function RelocateSkillCustomDep(arg1, arg2) {
+  return window['go']['main']['App']['RelocateSkillCustomDep'](arg1, arg2);
+}
+
 export function RemoveCustomSkillSource(arg1) {
   return window['go']['main']['App']['RemoveCustomSkillSource'](arg1);
 }

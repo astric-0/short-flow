@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Download,
@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes } from './OBSModals';
+import { useVideoScrubKeys } from '../hooks/useVideoScrubKeys';
 
 export interface PreviewableItem {
   key: string;
@@ -71,6 +72,11 @@ export function FilePreviewDrawer({
 }) {
   const [fontSample, setFontSample] = useState('The quick brown fox jumps over the lazy dog 0123456789');
   const [videoErr, setVideoErr] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useVideoScrubKeys(
+    videoRef,
+    Boolean(item && preview?.previewKind === 'video' && preview?.url && !videoErr)
+  );
 
   const fontFamilyName = useMemo(() => {
     if (!preview || preview.previewKind !== 'font') return '';
@@ -186,6 +192,7 @@ export function FilePreviewDrawer({
                   </div>
                 ) : (
                   <video
+                    ref={videoRef}
                     src={preview.url}
                     controls
                     onError={() => setVideoErr(true)}

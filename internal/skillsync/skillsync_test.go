@@ -441,4 +441,44 @@ func TestSkillsSyncPushPullExportAndAIPort(t *testing.T) {
 	if err != nil || pinDone.State.OutOfSyncCount == 999 {
 		t.Fatalf("SetSkillPin failed: %v", err)
 	}
+
+	// Verify sibling skills under tracked roots are ignored and identical localPath deduplicates cleanly.
+	dupOut := analyzeOutputPayload{
+		Summary: "Uses commands folder and sibling skill",
+		CustomDeps: []CustomDepRecord{
+			{ID: "dup-commands-id", Name: "Duplicate Commands", LocalPath: customCmdPath, Kind: "file"},
+			{ID: "sibling-compass", Name: "Sibling Skill", LocalPath: filepath.Join(agyDir, "my-helper"), Kind: "dir"},
+		},
+	}
+	mgr.applyAnalyzeOutput(SkillEntry{Key: "agy/my-helper", SourceID: "agy", AgentType: "agy", SkillName: "my-helper"}, dupOut, cfg.Sources)
+	afterDup := mgr.Scan(context.Background(), cli, cfg)
+	if len(afterDup.CustomDeps) != 1 || afterDup.CustomDeps[0].ID != "helper-ps1" {
+		t.Fatalf("expected deduplicated customDeps [helper-ps1] and sibling exclusion, got %+v", afterDup.CustomDeps)
+	}
+
+	// Verify RelocateCustomDep updates path/kind while preserving linked skillKeys.
+	relocDir := filepath.Join(tmp, "moved-helper-dir")
+	if err := os.MkdirAll(relocDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(relocDir, "run.ps1"), []byte("echo ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	updatedManifest, err := mgr.RelocateCustomDep("helper-ps1", relocDir)
+	if err != nil {
+		t.Fatalf("RelocateCustomDep failed: %v", err)
+	}
+	relocRec := updatedManifest.CustomDeps["helper-ps1"]
+	if relocRec.LocalPath != relocDir || relocRec.RestoreTarget != relocDir || relocRec.Kind != "dir" {
+		t.Fatalf("unexpected relocated record: %+v", relocRec)
+	}
+	if len(relocRec.SkillKeys) != 1 || relocRec.SkillKeys[0] != "agy/my-helper" {
+		t.Fatalf("expected skillKeys preserved on relocate, got %+v", relocRec.SkillKeys)
+	}
+	if _, err := mgr.RelocateCustomDep("helper-ps1", filepath.Join(tmp, "missing-path")); err == nil {
+		t.Fatalf("expected error relocating to missing path")
+	}
+	if _, err := mgr.RelocateCustomDep("no-such-dep", relocDir); err == nil {
+		t.Fatalf("expected error relocating unknown depID")
+	}
 }

@@ -297,6 +297,17 @@ func (a *App) UnlinkSkillCustomDep(skillKey, depID string) (skillsync.ScanState,
 	return a.ScanSkillsWithDrive(), nil
 }
 
+// RelocateSkillCustomDep updates an existing custom dependency's local file or folder path.
+func (a *App) RelocateSkillCustomDep(depID, newLocalPath string) (skillsync.ScanState, error) {
+	if a.skillsMgr == nil {
+		return skillsync.ScanState{}, errors.New("Skill Sync manager is not initialized")
+	}
+	if _, err := a.skillsMgr.RelocateCustomDep(depID, newLocalPath); err != nil {
+		return a.GetSkillsScanState(), err
+	}
+	return a.ScanSkillsWithDrive(), nil
+}
+
 // PushCustomDeps backs up selected (or all) mapped custom dependencies to Google Drive _custom-deps/.
 func (a *App) PushCustomDeps(depIDs []string) (skillsync.ActionResult, error) {
 	if a.skillsMgr == nil {

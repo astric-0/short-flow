@@ -874,6 +874,9 @@ export function App() {
               onUnlinkCustomDep={async (skillKey, depId) =>
                 applySkillsScan(await api.unlinkSkillCustomDep(skillKey, depId))
               }
+              onRelocateCustomDep={async (depId, newPath) =>
+                applySkillsScan(await api.relocateSkillCustomDep(depId, newPath))
+              }
               onPushCustomDeps={async (depIds) =>
                 applySkillsActionResult(await api.pushCustomDeps(depIds))
               }

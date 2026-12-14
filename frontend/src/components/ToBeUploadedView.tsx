@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -24,6 +24,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { RenameModal } from './RenameModal';
+import { useVideoScrubKeys } from '../hooks/useVideoScrubKeys';
 import type {
   AgentActivityEvent,
   AgentStatus,
@@ -119,8 +120,10 @@ export function ToBeUploadedView({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const safeItems = items ?? [];
+  useVideoScrubKeys(videoRef, Boolean(playback && !loadingVideo && !videoErr));
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return safeItems.filter((it) => {
@@ -458,9 +461,9 @@ export function ToBeUploadedView({
                   <button
                     type="button"
                     onClick={() => setRenameOpen(true)}
-                    className="p-1 rounded border hover:opacity-85 shrink-0"
+                    className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                    title="Rename Short title, folder slug, or filename"
+                    title="Rename Short: Change display title, folder slug, or filename"
                   >
                     <Pencil size={12} />
                   </button>
@@ -476,31 +479,32 @@ export function ToBeUploadedView({
                   type="button"
                   disabled={busy || isRunning}
                   onClick={() => setReturnOpen((o) => !o)}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-85 disabled:opacity-50"
+                  className="p-1.5 rounded-lg border hover:opacity-85 disabled:opacity-50"
                   style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                  title="Send this Short back to Drafts for further video edits"
+                  title="Send to Drafts: Return this Short back to Drafts for further video edits"
                 >
-                  <ArrowLeft size={12} /> Send to Drafts
+                  <ArrowLeft size={12} />
                 </button>
                 {playback?.localPath && (
                   <button
                     type="button"
                     onClick={() => onOpenPath(playback.localPath)}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-85"
+                    className="p-1.5 rounded-lg border hover:opacity-85"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-                    title="Show cached file in Explorer to drag into YouTube Studio"
+                    title="Show in Explorer: Open cached file to drag into YouTube Studio"
                   >
-                    <FolderOpen size={13} /> Show in Explorer
+                    <FolderOpen size={12} />
                   </button>
                 )}
                 {activeItem.driveFolderUrl && (
                   <button
                     type="button"
                     onClick={() => onOpenExternalUrl(activeItem.driveFolderUrl!)}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-85"
+                    className="p-1.5 rounded-lg border hover:opacity-85"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                    title="Open Drive Folder: View promoted Short folder in Google Drive"
                   >
-                    <ExternalLink size={13} /> Drive
+                    <ExternalLink size={12} />
                   </button>
                 )}
               </div>
@@ -556,6 +560,7 @@ export function ToBeUploadedView({
               {!loadingVideo && videoErr && <div className="text-xs text-rose-300 p-4">{videoErr}</div>}
               {!loadingVideo && !videoErr && playback && (
                 <video
+                  ref={videoRef}
                   key={playback.url}
                   src={playback.url}
                   controls
