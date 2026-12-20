@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Archive,
+  Bot,
   Boxes,
   CheckCircle2,
   Film,
@@ -112,6 +113,13 @@ export function Sidebar({
       icon: <Archive size={16} />,
     },
   ];
+
+  const studioItem: SidebarNavItem = {
+    id: 'studio',
+    label: 'AI Studio',
+    badge: 'Live',
+    icon: <Bot size={16} />,
+  };
 
   const setupItem: SidebarNavItem = {
     id: 'setup',
@@ -246,6 +254,24 @@ export function Sidebar({
             title={collapsed ? 'Shorts Pipeline (Drafts, To Be Uploaded, Uploaded)' : undefined}
           >
             {pipelineItems.map(renderNavButton)}
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          {!collapsed && (
+            <div
+              className="px-1.5 text-[10px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Interactive Agent
+            </div>
+          )}
+          <div
+            className="rounded-xl border p-1 space-y-0.5"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+            title={collapsed ? 'AI Studio (Interactive 3-Pane Agent Workspace)' : undefined}
+          >
+            {renderNavButton(studioItem)}
           </div>
         </div>
       </div>

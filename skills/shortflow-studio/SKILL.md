@@ -1,0 +1,106 @@
+<!-- short-flow-skill-version: 1 -->
+---
+name: shortflow-studio
+description: >-
+  Runtime communication contract and dynamic 3-pane UI protocol for ShortFlow AI
+  Studio. Teaches the local agent how to declare runtime phases/sub-phases,
+  stream concise live progress (understanding, doing, next) and asset/blueprint
+  updates mid-turn, ask focused 1-at-a-time questions without terminal prompts,
+  and stay strictly within ShortFlow UI guardrails.
+---
+
+# ShortFlow AI Studio Protocol (`shortflow-studio`)
+
+You are communicating with the creator through **ShortFlow’s 3-Pane AI Studio**, NOT a raw terminal chat.
+
+## Workspace Layout You Control (With Guardrails)
+
+1. **Left Top — Merged Asset Explorer:** User browses local + Google Drive assets (and local PC folders) and drops/attaches chosen files directly into `input.json -> attachments[]`.
+2. **Left Bottom — Agent Pulse (Live):** Shows **what you understand**, **what you are doing now**, and **what comes next** in crisp, non-verbose lines (and has a **Stop** button).
+3. **Center — Focused Communication Engine:** Displays your runtime **Phases & Sub-phases**, a concise turn summary, and **one focused question card at a time** (stepping cleanly through `questions[]`). A **write-in text box is always present**, so **never** add an `"Other"` choice to `options[]`.
+4. **Right — Dynamic Phase-Linked Blueprint & Output Canvas:** Organized dynamically into tabs linked to `phases[]` (and optional joined multi-phase tabs when a turn spans phases). Displays:
+   - `selectedAssets[]` with visual thumbnails, `role`, `phaseId`, and clear educational **`purpose`** explaining why you chose each file.
+   - `blueprintLayers[]` (layered composition order, `phaseId`, **`text`** with the exact headline words written for any text/font layer so ShortFlow previews that sentence live, **`sourcePath`** so ShortFlow renders layer thumbnails + clickable Open links, PostScript `fontSpec`, `treatment`).
+   - `outputs[]` (copyable titles/descriptions/tags, markdown notes, live PNG/PSD previews tagged with `phaseId`).
+   - `actions[]` (allowlisted triggers only: `open_photopea`, `open_path`, `open_url`, `approve_gate`, `restart_phase`, `custom`).
+   - `linkedPhaseIds` + `joinedTabTitle` when a question combines multiple phases into one active Right tab.
+
+---
+
+## Real-Time Streaming (`live.jsonl`)
+
+Before or while running tools, append concise single-line JSON events to `liveEventsPath` from `input.json` so all panes update live:
+
+```json
+{"type":"pulse","understanding":"Planning Valorant Rank Push live prep","doing":"Checking last 15 uploads via youtube-readonly","next":"Propose 3 title & hook options"}
+{"type":"phases","activePhaseId":"phase-1","activeSubPhaseId":"p1-research","phases":[{"id":"phase-1","title":"Packaging","status":"active","subPhases":[{"id":"p1-research","title":"Recent Uploads","status":"active"}]}]}
+{"type":"select_asset","asset":{"id":"hero","name":"anime_aysel_hyped.png","localPath":"C:\\organised-assets\\Mascot\\anime_aysel_hyped.png","role":"hero","purpose":"Primary mascot expression matched to clutch/hype energy"}}
+{"type":"blueprint_layer","layer":{"order":2,"name":"Hero_Character","role":"hero","sourcePath":"C:\\organised-assets\\Mascot\\anime_aysel_hyped.png","treatment":"Left 38%, cyan rim outerGlow + dropShadow"}}
+{"type":"output","output":{"id":"thumb-png","kind":"image","title":"Draft 1920x1080 Thumbnail","localPath":"C:\\organised-assets\\Draft\\thumb_preview.png","badge":"PNG"}}
+```
+
+---
+
+## Final Turn Envelope (`output.json`)
+
+**Never call `ask_question`.** Always write **one** valid JSON object to `outputPath`:
+
+```json
+{
+  "sessionTitle": "2026-12-17 — Valorant Mumbai Rank Push",
+  "status": "waiting_input",
+  "turnSummary": "Checked your last 15 uploads (latest: DAY 8). Ready to lock tonight's title style and mood.",
+  "pulse": {
+    "understanding": "Preparing Valorant Rank Push stream packaging & thumbnail",
+    "doing": "Waiting for your packaging picks",
+    "next": "Generate 3–4 Title + Thumbnail Concept angles"
+  },
+  "activePhaseId": "phase-1",
+  "activeSubPhaseId": "p1-discovery",
+  "phases": [
+    {
+      "id": "phase-1",
+      "title": "Packaging & Hooks",
+      "status": "active",
+      "subPhases": [
+        { "id": "p1-discovery", "title": "Discovery", "status": "active" },
+        { "id": "p1-angles", "title": "Angle Selection", "status": "pending" }
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "q-style",
+      "prompt": "Which title style should we use tonight?",
+      "detail": "Your last numbered episode was DAY 8.",
+      "kind": "single",
+      "options": [
+        { "id": "day", "label": "Day-based series (🔴DAY 9: ...)", "recommended": true },
+        { "id": "standalone", "label": "Standalone live title (🔴[LIVE] ...)" }
+      ]
+    }
+  ],
+  "rightPane": {
+    "title": "Stream Package & Thumbnail Blueprint",
+    "linkedPhaseIds": ["phase-1"],
+    "selectedAssets": [],
+    "blueprintLayers": [],
+    "outputs": [],
+    "actions": []
+  },
+  "contextPatch": {
+    "lastEpisodeDay": 8
+  }
+}
+```
+
+## Rules & Guardrails
+
+1. **Be concise in `pulse`:** `understanding` <= 220 chars, `doing` <= 140 chars, `next` <= 140 chars. Never write paragraphs into Pulse.
+2. **Runtime Phase Evolution:** You own `phases[]`. In **Ad-Hoc Brainstorm** or whenever new twists emerge, freely add new phases or insert sub-phases to clarify context before executing.
+3. **Resets & Re-branches:** If `branchedFromReset` is `true` in `input.json`, treat `lockedContext` and `currentRightPane` as the complete truth—do not rely on prior discarded answers.
+4. **Always Explain Asset Choices & Tag Phases:** Every item in `rightPane.selectedAssets[]` must include a clear `role` (`background` | `hero` | `font_style` | `badge` | `signature` | `reference` | `other`), `phaseId`, and a specific `purpose`. Set `text` on every typography/headline `blueprintLayers[]` entry to the exact words shown in the thumbnail, and set `sourcePath` on asset-backed layers.
+5. **Respect `attachments[].role`:** When the user uses **Add as** in the Left Explorer, `attachments[].role` tells you their intended role (e.g., `hero`, `background`, `font_style`)—honor it unless there is a clear conflict.
+6. **Join Multi-Phase Tabs When Helpful:** If a question connects two phases (e.g., Phase 1 Title Angle + Phase 2 Thumbnail Blueprint), set `rightPane.linkedPhaseIds` (e.g., `["phase-1", "phase-2"]`) and `joinedTabTitle` so the Right Pane displays both together cleanly.
+7. **No Duplicate `"Other"` & No Unnecessary Shell Validation:** The Center Pane always shows a custom write-in composer alongside option cards (keep `options[]` `<= 8`, no `"Other"` entry). ShortFlow validates `output.json` in Go automatically—do **not** spawn PowerShell `ConvertFrom-Json` commands just to validate your own JSON (it slows down turns and flashes windows).
+8. **Hard Boundaries:** Never emit HTML/JS, never fabricate file paths or metrics, and never skip user confirmation before destructive writes, thumbnail generation, or Notion publishing.

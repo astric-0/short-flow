@@ -168,12 +168,32 @@ func TestCLIRunnerFileOutputStdoutFallbackAndCancel(t *testing.T) {
 		ExtraDirs:      []string{extraDir},
 		Effort:         "low",
 		ConversationID: "conv-stream-42",
+		SettingsPath:   "C:\\tmp\\studio-settings.json",
 	})
 	joinedArgs := strings.Join(built, " ")
-	for _, want := range []string{"--effort low", "--conversation conv-stream-42", "--add-dir " + extraDir} {
+	for _, want := range []string{"--effort low", "--conversation conv-stream-42", "--settings C:\\tmp\\studio-settings.json", "--add-dir " + extraDir} {
 		if !strings.Contains(joinedArgs, want) {
 			t.Fatalf("expected %q in built args %q", want, joinedArgs)
 		}
+	}
+
+	// Verify MCP permission denial detection from stream_update.
+	var gotProg ProgressEvent
+	col := streamCollector{
+		req: RunRequest{
+			OnProgress: func(ev ProgressEvent) { gotProg = ev },
+		},
+	}
+	col.handleLine(`{"event":"step_update","step_update":{"conversation_id":"c1","step_index":4,"state":"ERROR","step_type":"tool","tool_name":"call_mcp_tool","error":"Permission denied for MCP tool","tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"photopea","ToolName":"photopea_list_fonts"}}}}`)
+	if gotProg.DeniedRule != "mcp(photopea/*)" || gotProg.ServerName != "photopea" {
+		t.Fatalf("expected DeniedRule=mcp(photopea/*), got %+v", gotProg)
+	}
+	stderrRule, _ := DetectStderrPermissionDenial(
+		`jetski: no output produced — a tool required the "mcp" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json (e.g. mcp(<target>)).`,
+		"call_mcp_tool", "photopea", "photopea_create_document", "", "",
+	)
+	if stderrRule != "mcp(photopea/*)" {
+		t.Fatalf("expected DetectStderrPermissionDenial=mcp(photopea/*), got %q", stderrRule)
 	}
 
 	// 3. Context cancellation terminates subprocess cleanly.

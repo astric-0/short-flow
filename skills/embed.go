@@ -14,6 +14,22 @@ var ChannelAuditSkill string
 //go:embed short-flow-skill-maintainer/SKILL.md
 var SkillMaintainerSkill string
 
+// StudioSkill is the updatable runtime protocol SKILL.md powering ShortFlow's 3-pane AI Studio.
+//go:embed shortflow-studio/SKILL.md
+var StudioSkill string
+
+// GoLivePrepSkill is the Studio-adapted Go-Live Prep + Thumbnail workflow SKILL.md.
+//go:embed shortflow-go-live-prep/SKILL.md
+var GoLivePrepSkill string
+
+// ThumbnailOnlySkill is the Studio workflow SKILL.md focused purely on thumbnail creation.
+//go:embed shortflow-thumbnail-only/SKILL.md
+var ThumbnailOnlySkill string
+
+// PackagingOnlySkill is the Studio workflow SKILL.md focused purely on Title, Description, Tags, and Pinned Chat.
+//go:embed shortflow-packaging-only/SKILL.md
+var PackagingOnlySkill string
+
 // DefaultChannelProfile is seeded once on first launch and never overwritten on updates.
 //go:embed short-flow/channel-profile.md
 var DefaultChannelProfile string

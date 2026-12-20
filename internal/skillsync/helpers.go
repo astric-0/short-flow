@@ -45,9 +45,13 @@ var sensitiveEnvExts = map[string]bool{
 }
 
 var embeddedCoreSkillNames = map[string]bool{
-	"short-flow":                 true,
-	"short-flow-channel-audit":   true,
+	"short-flow":                  true,
+	"short-flow-channel-audit":    true,
 	"short-flow-skill-maintainer": true,
+	"shortflow-studio":            true,
+	"shortflow-go-live-prep":      true,
+	"shortflow-thumbnail-only":    true,
+	"shortflow-packaging-only":    true,
 }
 
 var allowedBrandFiles = map[string]bool{

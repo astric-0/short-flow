@@ -8,6 +8,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { SkillsSyncView } from './components/SkillsSyncView';
 import { StagePreviewView } from './components/StagePreviewView';
+import { StudioView } from './components/StudioView';
 import { TitleBar } from './components/TitleBar';
 import { ToBeUploadedView } from './components/ToBeUploadedView';
 import { UpdateModal } from './components/UpdateModal';
@@ -30,6 +31,7 @@ import type {
   Settings,
   SkillsScanState,
   SkillStatus,
+  StudioSession,
   TaskItem,
   ThemeMode,
   UpdateInfo,
@@ -62,6 +64,7 @@ export function App() {
   const [boot, setBoot] = useState<BootstrapState | null>(null);
   const [section, setSection] = useState<NavSection>('setup');
   const [selectedShortId, setSelectedShortId] = useState('');
+  const [activeStudioSessionId, setActiveStudioSessionId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
@@ -179,6 +182,17 @@ export function App() {
     const unsubOAuth = onWailsEvent<OAuthStatus>('shortflow:oauth', (oauth) => {
       setBoot((prev) => (prev ? { ...prev, oauth } : prev));
     });
+    const unsubStudio = onWailsEvent<StudioSession>('shortflow:studio-session', (sess) => {
+      if (!sess?.id) return;
+      setBoot((prev) => {
+        if (!prev) return prev;
+        const list = prev.studioSessions ?? [];
+        const idx = list.findIndex((s) => s.id === sess.id);
+        const next = idx >= 0 ? list.map((s, i) => (i === idx ? sess : s)) : [sess, ...list];
+        next.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+        return { ...prev, studioSessions: next };
+      });
+    });
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
@@ -191,6 +205,7 @@ export function App() {
       if (typeof unsubUpdate === 'function') unsubUpdate();
       if (typeof unsubCache === 'function') unsubCache();
       if (typeof unsubOAuth === 'function') unsubOAuth();
+      if (typeof unsubStudio === 'function') unsubStudio();
     };
   }, [refreshBootstrap]);
 
@@ -898,6 +913,55 @@ export function App() {
               onOpenLocalPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
               onJumpToSetup={() => setSection('setup')}
+            />
+          )}
+
+          {section === 'studio' && (
+            <StudioView
+              workflows={boot.studioWorkflows ?? []}
+              sessions={boot.studioSessions ?? []}
+              activeSessionId={activeStudioSessionId}
+              onSelectSessionId={setActiveStudioSessionId}
+              assets={boot.assets}
+              activeAgentName={activeAgent?.name || boot.settings.activeAgentId}
+              globalPermissions={boot.studioPermissions ?? []}
+              onCreateSession={async (wfId, title, prompt) => {
+                const created = await api.createStudioSession(wfId, title, prompt);
+                setBoot((prev) =>
+                  prev
+                    ? { ...prev, studioSessions: [created, ...(prev.studioSessions ?? []).filter((s) => s.id !== created.id)] }
+                    : prev
+                );
+                return created;
+              }}
+              onRenameSession={(sid, newTitle) => api.renameStudioSession(sid, newTitle)}
+              onSubmitTurn={(req) => api.runStudioTurn(req)}
+              onStopRun={(sid) => api.stopStudioRun(sid)}
+              onJumpCheckpoint={(sid, cid) => api.jumpStudioCheckpoint(sid, cid)}
+              onRestartPhase={(sid, pid) => api.restartStudioPhase(sid, pid)}
+              onRespondPermission={async (sid, rule, decision, retry) => {
+                const updated = await api.respondStudioPermission(sid, rule, decision, retry);
+                if (decision === 'always') {
+                  const perms = await api.listStudioGlobalPermissions();
+                  setBoot((prev) => (prev ? { ...prev, studioPermissions: perms ?? [] } : prev));
+                }
+                return updated;
+              }}
+              onRevokeGlobalPermission={async (rule) => {
+                const perms = await api.revokeStudioGlobalPermission(rule);
+                setBoot((prev) => (prev ? { ...prev, studioPermissions: perms ?? [] } : prev));
+              }}
+              onRefreshMergedAssets={handleRefreshAssetsScan}
+              onBrowseLocalFolder={(dir) => api.browseStudioLocalFolder(dir)}
+              onPickLocalFolder={(defDir) => api.pickStudioLocalFolder(defDir)}
+              onHydrateAsset={(key) => api.hydrateStudioAsset(key)}
+              onResolveLocalURL={(lp) => api.resolveStudioLocalFileUrl(lp)}
+              onResolveBatchURLs={(paths) => api.resolveStudioAssetThumbnails(paths)}
+              onRemoveRightPaneItem={(sid, kind, itemId, del) =>
+                api.removeStudioRightPaneItem(sid, kind, itemId, del)
+              }
+              onOpenPath={(p) => api.openPath(p)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
             />
           )}
 

@@ -17,6 +17,7 @@ import (
 	"short-flow/internal/pipeline"
 	"short-flow/internal/skillsync"
 	"short-flow/internal/store"
+	"short-flow/internal/studio"
 	"short-flow/internal/tasks"
 	"short-flow/internal/updater"
 	"short-flow/internal/window"
@@ -61,9 +62,12 @@ type BootstrapState struct {
 	Assets         assetsync.ScanState `json:"assets"`
 	SkillsSync     skillsync.ScanState `json:"skillsSync"`
 	Update         updater.UpdateInfo  `json:"update"`
-	Tasks          []tasks.Task        `json:"tasks"`
-	Pipeline       pipeline.Snapshot   `json:"pipeline"`
-	CacheBytes     int64               `json:"cacheBytes"`
+	Tasks           []tasks.Task            `json:"tasks"`
+	Pipeline        pipeline.Snapshot       `json:"pipeline"`
+	StudioWorkflows   []studio.WorkflowPreset `json:"studioWorkflows"`
+	StudioSessions    []studio.Session        `json:"studioSessions"`
+	StudioPermissions []string                `json:"studioPermissions,omitempty"`
+	CacheBytes        int64                   `json:"cacheBytes"`
 	LogsDir        string              `json:"logsDir"`
 }
 
@@ -87,6 +91,7 @@ type App struct {
 	obs         *obs.Manager
 	assets      *assetsync.Manager
 	skillsMgr   *skillsync.Manager
+	studio      *studio.Manager
 	updater     *updater.Manager
 	pipeline    *pipeline.Service
 	tasks       *tasks.Tracker
@@ -259,6 +264,15 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	a.skillsMgr = skillsSyncMgr
 
+	studioMgr, err := studio.NewManager(d.baseDir, a.agentRunner, skillStore, mediaSrv, logger, func(sess studio.Session) {
+		a.emit("shortflow:studio-session", sess)
+	})
+	if err != nil {
+		_ = mediaSrv.Close()
+		return nil, err
+	}
+	a.studio = studioMgr
+
 	a.updater = updater.NewManager(updater.ManagerConfig{
 		BaseDir:        d.baseDir,
 		CurrentVersion: AppVersion,
@@ -367,11 +381,14 @@ func (a *App) GetBootstrapState() BootstrapState {
 		BrandBrain:     bb,
 		OBS:            a.GetOBSScanState(),
 		Assets:         a.GetAssetsScanState(),
-		SkillsSync:     a.GetSkillsScanState(),
-		Update:         a.GetUpdateState(),
-		Tasks:          a.tasks.List(),
-		Pipeline:       a.pipeline.Snapshot(),
-		CacheBytes:     cacheBytes,
+		SkillsSync:      a.GetSkillsScanState(),
+		Update:          a.GetUpdateState(),
+		Tasks:           a.tasks.List(),
+		Pipeline:        a.pipeline.Snapshot(),
+		StudioWorkflows:   a.ListStudioWorkflows(),
+		StudioSessions:    a.ListStudioSessions(),
+		StudioPermissions: a.ListStudioGlobalPermissions(),
+		CacheBytes:        cacheBytes,
 		LogsDir:        a.logs.Dir(),
 	}
 }

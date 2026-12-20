@@ -97,6 +97,22 @@ func (s *SkillStore) EnsureFiles() (SkillStatus, error) {
 	if err := WriteAtomic(maintainerPath, []byte(skills.SkillMaintainerSkill)); err != nil {
 		return SkillStatus{}, fmt.Errorf("sync skill-maintainer SKILL.md: %w", err)
 	}
+	studioPath := filepath.Join(s.baseDir, "studio", "SKILL.md")
+	if err := WriteAtomic(studioPath, []byte(skills.StudioSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("sync studio SKILL.md: %w", err)
+	}
+	goLivePath := filepath.Join(s.baseDir, "go-live-prep", "SKILL.md")
+	if err := WriteAtomic(goLivePath, []byte(skills.GoLivePrepSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("sync go-live-prep SKILL.md: %w", err)
+	}
+	thumbOnlyPath := filepath.Join(s.baseDir, "thumbnail-only", "SKILL.md")
+	if err := WriteAtomic(thumbOnlyPath, []byte(skills.ThumbnailOnlySkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("sync thumbnail-only SKILL.md: %w", err)
+	}
+	packOnlyPath := filepath.Join(s.baseDir, "packaging-only", "SKILL.md")
+	if err := WriteAtomic(packOnlyPath, []byte(skills.PackagingOnlySkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("sync packaging-only SKILL.md: %w", err)
+	}
 
 	profilePath := filepath.Join(s.baseDir, "channel-profile.md")
 	if _, err := os.Stat(profilePath); errors.Is(err, os.ErrNotExist) {
@@ -145,6 +161,22 @@ func (s *SkillStore) InstallCoreToAgentDir() (SkillStatus, error) {
 	maintainerTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "short-flow-skill-maintainer", "SKILL.md")
 	if err := WriteAtomic(maintainerTarget, []byte(skills.SkillMaintainerSkill)); err != nil {
 		return SkillStatus{}, fmt.Errorf("install skill-maintainer SKILL.md to %s: %w", maintainerTarget, err)
+	}
+	studioTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "shortflow-studio", "SKILL.md")
+	if err := WriteAtomic(studioTarget, []byte(skills.StudioSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("install shortflow-studio SKILL.md to %s: %w", studioTarget, err)
+	}
+	goLiveTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "shortflow-go-live-prep", "SKILL.md")
+	if err := WriteAtomic(goLiveTarget, []byte(skills.GoLivePrepSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("install shortflow-go-live-prep SKILL.md to %s: %w", goLiveTarget, err)
+	}
+	thumbTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "shortflow-thumbnail-only", "SKILL.md")
+	if err := WriteAtomic(thumbTarget, []byte(skills.ThumbnailOnlySkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("install shortflow-thumbnail-only SKILL.md to %s: %w", thumbTarget, err)
+	}
+	packTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "shortflow-packaging-only", "SKILL.md")
+	if err := WriteAtomic(packTarget, []byte(skills.PackagingOnlySkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("install shortflow-packaging-only SKILL.md to %s: %w", packTarget, err)
 	}
 	return s.Status(), nil
 }

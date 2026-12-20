@@ -590,6 +590,9 @@ export namespace main {
 	    update: updater.UpdateInfo;
 	    tasks: tasks.Task[];
 	    pipeline: pipeline.Snapshot;
+	    studioWorkflows: studio.WorkflowPreset[];
+	    studioSessions: studio.Session[];
+	    studioPermissions?: string[];
 	    cacheBytes: number;
 	    logsDir: string;
 	
@@ -613,6 +616,9 @@ export namespace main {
 	        this.update = this.convertValues(source["update"], updater.UpdateInfo);
 	        this.tasks = this.convertValues(source["tasks"], tasks.Task);
 	        this.pipeline = this.convertValues(source["pipeline"], pipeline.Snapshot);
+	        this.studioWorkflows = this.convertValues(source["studioWorkflows"], studio.WorkflowPreset);
+	        this.studioSessions = this.convertValues(source["studioSessions"], studio.Session);
+	        this.studioPermissions = source["studioPermissions"];
 	        this.cacheBytes = source["cacheBytes"];
 	        this.logsDir = source["logsDir"];
 	    }
@@ -2270,6 +2276,672 @@ export namespace store {
 	        this.description = source["description"];
 	        this.hookStyles = source["hookStyles"];
 	        this.instructions = source["instructions"];
+	    }
+	}
+
+}
+
+export namespace studio {
+	
+	export class AnswerSubmission {
+	    questionId: string;
+	    prompt?: string;
+	    optionIds?: string[];
+	    optionTexts?: string[];
+	    writeIn?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AnswerSubmission(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.questionId = source["questionId"];
+	        this.prompt = source["prompt"];
+	        this.optionIds = source["optionIds"];
+	        this.optionTexts = source["optionTexts"];
+	        this.writeIn = source["writeIn"];
+	    }
+	}
+	export class BlueprintLayer {
+	    order: number;
+	    phaseId?: string;
+	    name: string;
+	    role: string;
+	    text?: string;
+	    sourcePath?: string;
+	    previewUrl?: string;
+	    fontSpec?: string;
+	    treatment?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BlueprintLayer(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.order = source["order"];
+	        this.phaseId = source["phaseId"];
+	        this.name = source["name"];
+	        this.role = source["role"];
+	        this.text = source["text"];
+	        this.sourcePath = source["sourcePath"];
+	        this.previewUrl = source["previewUrl"];
+	        this.fontSpec = source["fontSpec"];
+	        this.treatment = source["treatment"];
+	    }
+	}
+	export class UIAction {
+	    id: string;
+	    phaseId?: string;
+	    label: string;
+	    kind: string;
+	    target?: string;
+	    description?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UIAction(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.phaseId = source["phaseId"];
+	        this.label = source["label"];
+	        this.kind = source["kind"];
+	        this.target = source["target"];
+	        this.description = source["description"];
+	    }
+	}
+	export class OutputItem {
+	    id: string;
+	    phaseId?: string;
+	    kind: string;
+	    title: string;
+	    subtitle?: string;
+	    content?: string;
+	    localPath?: string;
+	    previewUrl?: string;
+	    badge?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new OutputItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.phaseId = source["phaseId"];
+	        this.kind = source["kind"];
+	        this.title = source["title"];
+	        this.subtitle = source["subtitle"];
+	        this.content = source["content"];
+	        this.localPath = source["localPath"];
+	        this.previewUrl = source["previewUrl"];
+	        this.badge = source["badge"];
+	    }
+	}
+	export class SelectedAssetItem {
+	    id: string;
+	    phaseId?: string;
+	    name: string;
+	    key?: string;
+	    localPath: string;
+	    driveFileId?: string;
+	    role: string;
+	    purpose: string;
+	    previewUrl?: string;
+	    source?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SelectedAssetItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.phaseId = source["phaseId"];
+	        this.name = source["name"];
+	        this.key = source["key"];
+	        this.localPath = source["localPath"];
+	        this.driveFileId = source["driveFileId"];
+	        this.role = source["role"];
+	        this.purpose = source["purpose"];
+	        this.previewUrl = source["previewUrl"];
+	        this.source = source["source"];
+	    }
+	}
+	export class RightPaneState {
+	    title: string;
+	    subtitle?: string;
+	    linkedPhaseIds?: string[];
+	    joinedTabTitle?: string;
+	    selectedAssets?: SelectedAssetItem[];
+	    blueprintLayers?: BlueprintLayer[];
+	    outputs?: OutputItem[];
+	    actions?: UIAction[];
+	
+	    static createFrom(source: any = {}) {
+	        return new RightPaneState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.title = source["title"];
+	        this.subtitle = source["subtitle"];
+	        this.linkedPhaseIds = source["linkedPhaseIds"];
+	        this.joinedTabTitle = source["joinedTabTitle"];
+	        this.selectedAssets = this.convertValues(source["selectedAssets"], SelectedAssetItem);
+	        this.blueprintLayers = this.convertValues(source["blueprintLayers"], BlueprintLayer);
+	        this.outputs = this.convertValues(source["outputs"], OutputItem);
+	        this.actions = this.convertValues(source["actions"], UIAction);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class QuestionOption {
+	    id: string;
+	    label: string;
+	    hint?: string;
+	    recommended?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new QuestionOption(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.hint = source["hint"];
+	        this.recommended = source["recommended"];
+	    }
+	}
+	export class QuestionItem {
+	    id: string;
+	    prompt: string;
+	    detail?: string;
+	    kind: string;
+	    multiSelect?: boolean;
+	    allowWriteIn: boolean;
+	    placeholder?: string;
+	    options?: QuestionOption[];
+	
+	    static createFrom(source: any = {}) {
+	        return new QuestionItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.prompt = source["prompt"];
+	        this.detail = source["detail"];
+	        this.kind = source["kind"];
+	        this.multiSelect = source["multiSelect"];
+	        this.allowWriteIn = source["allowWriteIn"];
+	        this.placeholder = source["placeholder"];
+	        this.options = this.convertValues(source["options"], QuestionOption);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class SubPhaseNode {
+	    id: string;
+	    title: string;
+	    status: string;
+	    note?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SubPhaseNode(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.status = source["status"];
+	        this.note = source["note"];
+	    }
+	}
+	export class PhaseNode {
+	    id: string;
+	    title: string;
+	    status: string;
+	    summary?: string;
+	    subPhases?: SubPhaseNode[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PhaseNode(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.status = source["status"];
+	        this.summary = source["summary"];
+	        this.subPhases = this.convertValues(source["subPhases"], SubPhaseNode);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PulseEvent {
+	    kind: string;
+	    detail: string;
+	    toolName?: string;
+	    timestamp: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PulseEvent(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.detail = source["detail"];
+	        this.toolName = source["toolName"];
+	        this.timestamp = source["timestamp"];
+	    }
+	}
+	export class PulseState {
+	    understanding: string;
+	    doing: string;
+	    next: string;
+	    currentTool?: string;
+	    updatedAt?: string;
+	    recentEvents?: PulseEvent[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PulseState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.understanding = source["understanding"];
+	        this.doing = source["doing"];
+	        this.next = source["next"];
+	        this.currentTool = source["currentTool"];
+	        this.updatedAt = source["updatedAt"];
+	        this.recentEvents = this.convertValues(source["recentEvents"], PulseEvent);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class TurnAttachment {
+	    key?: string;
+	    name: string;
+	    localPath: string;
+	    relDir?: string;
+	    source: string;
+	    role?: string;
+	    category?: string;
+	    previewKind?: string;
+	    previewUrl?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TurnAttachment(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.name = source["name"];
+	        this.localPath = source["localPath"];
+	        this.relDir = source["relDir"];
+	        this.source = source["source"];
+	        this.role = source["role"];
+	        this.category = source["category"];
+	        this.previewKind = source["previewKind"];
+	        this.previewUrl = source["previewUrl"];
+	    }
+	}
+	export class Checkpoint {
+	    id: string;
+	    branchId: string;
+	    index: number;
+	    createdAt: string;
+	    phaseId?: string;
+	    subPhaseId?: string;
+	    conversationId?: string;
+	    turnSummary: string;
+	    userWriteIn?: string;
+	    submittedAnswers?: AnswerSubmission[];
+	    attachments?: TurnAttachment[];
+	    pulseSnapshot: PulseState;
+	    phasesSnapshot?: PhaseNode[];
+	    questionsSnapshot?: QuestionItem[];
+	    rightPaneSnapshot: RightPaneState;
+	    contextSnapshot?: Record<string, any>;
+	
+	    static createFrom(source: any = {}) {
+	        return new Checkpoint(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.branchId = source["branchId"];
+	        this.index = source["index"];
+	        this.createdAt = source["createdAt"];
+	        this.phaseId = source["phaseId"];
+	        this.subPhaseId = source["subPhaseId"];
+	        this.conversationId = source["conversationId"];
+	        this.turnSummary = source["turnSummary"];
+	        this.userWriteIn = source["userWriteIn"];
+	        this.submittedAnswers = this.convertValues(source["submittedAnswers"], AnswerSubmission);
+	        this.attachments = this.convertValues(source["attachments"], TurnAttachment);
+	        this.pulseSnapshot = this.convertValues(source["pulseSnapshot"], PulseState);
+	        this.phasesSnapshot = this.convertValues(source["phasesSnapshot"], PhaseNode);
+	        this.questionsSnapshot = this.convertValues(source["questionsSnapshot"], QuestionItem);
+	        this.rightPaneSnapshot = this.convertValues(source["rightPaneSnapshot"], RightPaneState);
+	        this.contextSnapshot = source["contextSnapshot"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class LocalFileEntry {
+	    name: string;
+	    path: string;
+	    isDir: boolean;
+	    sizeBytes: number;
+	    modifiedAt: string;
+	    previewKind: string;
+	    previewUrl?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalFileEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.isDir = source["isDir"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.modifiedAt = source["modifiedAt"];
+	        this.previewKind = source["previewKind"];
+	        this.previewUrl = source["previewUrl"];
+	    }
+	}
+	export class LocalBrowseResult {
+	    dir: string;
+	    parentDir?: string;
+	    entries: LocalFileEntry[];
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalBrowseResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dir = source["dir"];
+	        this.parentDir = source["parentDir"];
+	        this.entries = this.convertValues(source["entries"], LocalFileEntry);
+	        this.error = source["error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	export class PermissionRequest {
+	    rule: string;
+	    toolName?: string;
+	    serverName?: string;
+	    mcpToolName?: string;
+	    reason: string;
+	    status: string;
+	    requestedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PermissionRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rule = source["rule"];
+	        this.toolName = source["toolName"];
+	        this.serverName = source["serverName"];
+	        this.mcpToolName = source["mcpToolName"];
+	        this.reason = source["reason"];
+	        this.status = source["status"];
+	        this.requestedAt = source["requestedAt"];
+	    }
+	}
+	
+	
+	
+	
+	
+	
+	
+	export class SubmitTurnRequest {
+	    sessionId: string;
+	    writeIn: string;
+	    answers?: AnswerSubmission[];
+	    attachments?: TurnAttachment[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SubmitTurnRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sessionId = source["sessionId"];
+	        this.writeIn = source["writeIn"];
+	        this.answers = this.convertValues(source["answers"], AnswerSubmission);
+	        this.attachments = this.convertValues(source["attachments"], TurnAttachment);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Session {
+	    id: string;
+	    title: string;
+	    workflowId: string;
+	    createdAt: string;
+	    updatedAt: string;
+	    status: string;
+	    activeBranchId: string;
+	    forceFreshConv?: boolean;
+	    headConversationId?: string;
+	    phases?: PhaseNode[];
+	    activePhaseId?: string;
+	    activeSubPhaseId?: string;
+	    turnSummary?: string;
+	    pulse: PulseState;
+	    pendingQuestions?: QuestionItem[];
+	    rightPane: RightPaneState;
+	    context?: Record<string, any>;
+	    checkpoints?: Checkpoint[];
+	    allowedPermissions?: string[];
+	    pendingPermissions?: PermissionRequest[];
+	    lastTurnInput?: SubmitTurnRequest;
+	    lastError?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Session(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.workflowId = source["workflowId"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	        this.status = source["status"];
+	        this.activeBranchId = source["activeBranchId"];
+	        this.forceFreshConv = source["forceFreshConv"];
+	        this.headConversationId = source["headConversationId"];
+	        this.phases = this.convertValues(source["phases"], PhaseNode);
+	        this.activePhaseId = source["activePhaseId"];
+	        this.activeSubPhaseId = source["activeSubPhaseId"];
+	        this.turnSummary = source["turnSummary"];
+	        this.pulse = this.convertValues(source["pulse"], PulseState);
+	        this.pendingQuestions = this.convertValues(source["pendingQuestions"], QuestionItem);
+	        this.rightPane = this.convertValues(source["rightPane"], RightPaneState);
+	        this.context = source["context"];
+	        this.checkpoints = this.convertValues(source["checkpoints"], Checkpoint);
+	        this.allowedPermissions = source["allowedPermissions"];
+	        this.pendingPermissions = this.convertValues(source["pendingPermissions"], PermissionRequest);
+	        this.lastTurnInput = this.convertValues(source["lastTurnInput"], SubmitTurnRequest);
+	        this.lastError = source["lastError"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	
+	
+	export class WorkflowPreset {
+	    id: string;
+	    name: string;
+	    description: string;
+	    defaultSkill?: string;
+	    badge?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new WorkflowPreset(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.defaultSkill = source["defaultSkill"];
+	        this.badge = source["badge"];
 	    }
 	}
 

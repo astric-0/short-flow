@@ -36,6 +36,11 @@ import type {
   SkillSourceConfig,
   SkillsScanState,
   SkillStatus,
+  StudioLocalBrowseResult,
+  StudioSession,
+  StudioSubmitTurnRequest,
+  StudioTurnAttachment,
+  StudioWorkflowPreset,
   UpdateInfo,
 } from './types';
 
@@ -309,6 +314,51 @@ export const api = {
   executeSkillInstallPlan: (req: SkillExecuteInstallRequest): Promise<SkillsActionResult> =>
     getApp().ExecuteSkillInstallPlan(req),
   openExternalUrl: (url: string): Promise<void> => getApp().OpenExternalURL(url),
+  listStudioWorkflows: (): Promise<StudioWorkflowPreset[]> => getApp().ListStudioWorkflows(),
+  listStudioSessions: (): Promise<StudioSession[]> => getApp().ListStudioSessions(),
+  getStudioSession: (sessionId: string): Promise<StudioSession> => getApp().GetStudioSession(sessionId),
+  createStudioSession: (
+    workflowId: string,
+    title: string,
+    initialPrompt: string
+  ): Promise<StudioSession> => getApp().CreateStudioSession(workflowId, title, initialPrompt),
+  runStudioTurn: (req: StudioSubmitTurnRequest): Promise<StudioSession> =>
+    getApp().RunStudioTurn(req),
+  stopStudioRun: (sessionId: string): Promise<StudioSession> => getApp().StopStudioRun(sessionId),
+  jumpStudioCheckpoint: (sessionId: string, checkpointId: string): Promise<StudioSession> =>
+    getApp().JumpStudioCheckpoint(sessionId, checkpointId),
+  restartStudioPhase: (sessionId: string, phaseId: string): Promise<StudioSession> =>
+    getApp().RestartStudioPhase(sessionId, phaseId),
+  browseStudioLocalFolder: (dirPath: string): Promise<StudioLocalBrowseResult> =>
+    getApp().BrowseStudioLocalFolder(dirPath),
+  pickStudioLocalFolder: (defaultDir: string): Promise<StudioLocalBrowseResult> =>
+    getApp().PickStudioLocalFolder(defaultDir),
+  hydrateStudioAsset: (itemKey: string): Promise<StudioTurnAttachment> =>
+    getApp().HydrateStudioAsset(itemKey),
+  resolveStudioLocalFileUrl: (localPath: string): Promise<string> =>
+    getApp().ResolveStudioLocalFileURL(localPath),
+  resolveStudioAssetThumbnails: (paths: string[]): Promise<Record<string, string>> =>
+    getApp().ResolveStudioAssetThumbnails(paths),
+  renameStudioSession: (sessionId: string, newTitle: string): Promise<StudioSession> =>
+    getApp().RenameStudioSession(sessionId, newTitle),
+  listStudioGlobalPermissions: (): Promise<string[]> =>
+    getApp().ListStudioGlobalPermissions(),
+  revokeStudioGlobalPermission: (rule: string): Promise<string[]> =>
+    getApp().RevokeStudioGlobalPermission(rule),
+  respondStudioPermission: (
+    sessionId: string,
+    rule: string,
+    decision: 'session' | 'always' | 'deny',
+    retryLastTurn: boolean
+  ): Promise<StudioSession> =>
+    getApp().RespondStudioPermission(sessionId, rule, decision, retryLastTurn),
+  removeStudioRightPaneItem: (
+    sessionId: string,
+    kind: 'asset' | 'layer' | 'output',
+    itemId: string,
+    deleteLocalFile: boolean
+  ): Promise<StudioSession> =>
+    getApp().RemoveStudioRightPaneItem(sessionId, kind, itemId, deleteLocalFile),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),
   checkForUpdates: (): Promise<UpdateInfo> => getApp().CheckForUpdates(),
   applySelfUpdate: (): Promise<UpdateInfo> => getApp().ApplySelfUpdate(),

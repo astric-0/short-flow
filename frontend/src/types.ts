@@ -4,6 +4,7 @@ export type NavSection =
   | 'obs'
   | 'assets'
   | 'skills'
+  | 'studio'
   | 'setup'
   | 'drafts'
   | 'to_be_uploaded'
@@ -818,6 +819,224 @@ export interface UpdateInfo {
   error?: string;
 }
 
+export type StudioSessionStatus =
+  | 'idle'
+  | 'running'
+  | 'waiting_input'
+  | 'completed'
+  | 'stopped'
+  | 'error';
+
+export interface StudioWorkflowPreset {
+  id: string;
+  name: string;
+  description: string;
+  defaultSkill?: string;
+  badge?: string;
+}
+
+export interface StudioSubPhaseNode {
+  id: string;
+  title: string;
+  status: 'pending' | 'active' | 'completed' | 'skipped' | string;
+  note?: string;
+}
+
+export interface StudioPhaseNode {
+  id: string;
+  title: string;
+  status: 'pending' | 'active' | 'completed' | 'skipped' | string;
+  summary?: string;
+  subPhases?: StudioSubPhaseNode[];
+}
+
+export interface StudioPulseEvent {
+  kind: string;
+  detail: string;
+  toolName?: string;
+  timestamp: string;
+}
+
+export interface StudioPermissionRequest {
+  rule: string;
+  toolName?: string;
+  serverName?: string;
+  mcpToolName?: string;
+  reason: string;
+  status: 'pending' | 'allowed_session' | 'allowed_always' | 'denied' | string;
+  requestedAt: string;
+}
+
+export interface StudioPulseState {
+  understanding: string;
+  doing: string;
+  next: string;
+  currentTool?: string;
+  updatedAt?: string;
+  recentEvents?: StudioPulseEvent[];
+}
+
+export interface StudioQuestionOption {
+  id: string;
+  label: string;
+  hint?: string;
+  recommended?: boolean;
+}
+
+export interface StudioQuestionItem {
+  id: string;
+  prompt: string;
+  detail?: string;
+  kind: 'single' | 'multi' | 'text' | string;
+  multiSelect?: boolean;
+  allowWriteIn: boolean;
+  placeholder?: string;
+  options?: StudioQuestionOption[];
+}
+
+export interface StudioSelectedAssetItem {
+  id: string;
+  phaseId?: string;
+  name: string;
+  key?: string;
+  localPath: string;
+  driveFileId?: string;
+  role: string;
+  purpose: string;
+  previewUrl?: string;
+  source?: string;
+}
+
+export interface StudioBlueprintLayer {
+  order: number;
+  phaseId?: string;
+  name: string;
+  role: string;
+  text?: string;
+  sourcePath?: string;
+  previewUrl?: string;
+  fontSpec?: string;
+  treatment?: string;
+}
+
+export interface StudioOutputItem {
+  id: string;
+  phaseId?: string;
+  kind: 'copy' | 'markdown' | 'image' | 'file' | string;
+  title: string;
+  subtitle?: string;
+  content?: string;
+  localPath?: string;
+  previewUrl?: string;
+  badge?: string;
+}
+
+export interface StudioUIAction {
+  id: string;
+  phaseId?: string;
+  label: string;
+  kind: 'open_photopea' | 'open_path' | 'open_url' | 'approve_gate' | 'restart_phase' | 'custom' | string;
+  target?: string;
+  description?: string;
+}
+
+export interface StudioRightPaneState {
+  title: string;
+  subtitle?: string;
+  linkedPhaseIds?: string[];
+  joinedTabTitle?: string;
+  selectedAssets?: StudioSelectedAssetItem[];
+  blueprintLayers?: StudioBlueprintLayer[];
+  outputs?: StudioOutputItem[];
+  actions?: StudioUIAction[];
+}
+
+export interface StudioTurnAttachment {
+  key?: string;
+  name: string;
+  localPath: string;
+  relDir?: string;
+  source: string;
+  role?: string;
+  category?: string;
+  previewKind?: string;
+  previewUrl?: string;
+}
+
+export interface StudioAnswerSubmission {
+  questionId: string;
+  prompt?: string;
+  optionIds?: string[];
+  optionTexts?: string[];
+  writeIn?: string;
+}
+
+export interface StudioSubmitTurnRequest {
+  sessionId: string;
+  writeIn: string;
+  answers?: StudioAnswerSubmission[];
+  attachments?: StudioTurnAttachment[];
+}
+
+export interface StudioCheckpoint {
+  id: string;
+  branchId: string;
+  index: number;
+  createdAt: string;
+  phaseId?: string;
+  subPhaseId?: string;
+  conversationId?: string;
+  turnSummary: string;
+  userWriteIn?: string;
+  submittedAnswers?: StudioAnswerSubmission[];
+  attachments?: StudioTurnAttachment[];
+  pulseSnapshot: StudioPulseState;
+  phasesSnapshot?: StudioPhaseNode[];
+  questionsSnapshot?: StudioQuestionItem[];
+  rightPaneSnapshot: StudioRightPaneState;
+  contextSnapshot?: Record<string, unknown>;
+}
+
+export interface StudioSession {
+  id: string;
+  title: string;
+  workflowId: string;
+  createdAt: string;
+  updatedAt: string;
+  status: StudioSessionStatus | string;
+  activeBranchId: string;
+  headConversationId?: string;
+  phases?: StudioPhaseNode[];
+  activePhaseId?: string;
+  activeSubPhaseId?: string;
+  turnSummary?: string;
+  pulse: StudioPulseState;
+  pendingQuestions?: StudioQuestionItem[];
+  rightPane: StudioRightPaneState;
+  context?: Record<string, unknown>;
+  checkpoints?: StudioCheckpoint[];
+  allowedPermissions?: string[];
+  pendingPermissions?: StudioPermissionRequest[];
+  lastError?: string;
+}
+
+export interface StudioLocalFileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  sizeBytes: number;
+  modifiedAt: string;
+  previewKind: string;
+  previewUrl?: string;
+}
+
+export interface StudioLocalBrowseResult {
+  dir: string;
+  parentDir?: string;
+  entries: StudioLocalFileEntry[];
+  error?: string;
+}
+
 export interface BootstrapState {
   version: string;
   baseDir: string;
@@ -833,6 +1052,9 @@ export interface BootstrapState {
   update?: UpdateInfo;
   tasks: TaskItem[];
   pipeline: PipelineSnapshot;
+  studioWorkflows?: StudioWorkflowPreset[];
+  studioSessions?: StudioSession[];
+  studioPermissions?: string[];
   cacheBytes: number;
   logsDir: string;
 }

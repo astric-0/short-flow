@@ -22,6 +22,10 @@ export function BrowseDriveFolders(arg1) {
   return window['go']['main']['App']['BrowseDriveFolders'](arg1);
 }
 
+export function BrowseStudioLocalFolder(arg1) {
+  return window['go']['main']['App']['BrowseStudioLocalFolder'](arg1);
+}
+
 export function CancelTask(arg1) {
   return window['go']['main']['App']['CancelTask'](arg1);
 }
@@ -56,6 +60,10 @@ export function CreateDriveFolder(arg1, arg2) {
 
 export function CreatePrivateSkillsDriveFolder(arg1) {
   return window['go']['main']['App']['CreatePrivateSkillsDriveFolder'](arg1);
+}
+
+export function CreateStudioSession(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CreateStudioSession'](arg1, arg2, arg3);
 }
 
 export function DetectExternalMeta(arg1) {
@@ -118,8 +126,16 @@ export function GetSkillsScanState() {
   return window['go']['main']['App']['GetSkillsScanState']();
 }
 
+export function GetStudioSession(arg1) {
+  return window['go']['main']['App']['GetStudioSession'](arg1);
+}
+
 export function GetUpdateState() {
   return window['go']['main']['App']['GetUpdateState']();
+}
+
+export function HydrateStudioAsset(arg1) {
+  return window['go']['main']['App']['HydrateStudioAsset'](arg1);
 }
 
 export function ImportClientSecretDialog() {
@@ -134,6 +150,10 @@ export function InstallCoreSkill() {
   return window['go']['main']['App']['InstallCoreSkill']();
 }
 
+export function JumpStudioCheckpoint(arg1, arg2) {
+  return window['go']['main']['App']['JumpStudioCheckpoint'](arg1, arg2);
+}
+
 export function LinkSkillCustomDep(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['LinkSkillCustomDep'](arg1, arg2, arg3, arg4, arg5);
 }
@@ -144,6 +164,18 @@ export function ListAgents() {
 
 export function ListDriveFolders() {
   return window['go']['main']['App']['ListDriveFolders']();
+}
+
+export function ListStudioGlobalPermissions() {
+  return window['go']['main']['App']['ListStudioGlobalPermissions']();
+}
+
+export function ListStudioSessions() {
+  return window['go']['main']['App']['ListStudioSessions']();
+}
+
+export function ListStudioWorkflows() {
+  return window['go']['main']['App']['ListStudioWorkflows']();
 }
 
 export function ListTasks() {
@@ -212,6 +244,10 @@ export function PickOBSLocalDir() {
 
 export function PickSkillSourceDir(arg1, arg2) {
   return window['go']['main']['App']['PickSkillSourceDir'](arg1, arg2);
+}
+
+export function PickStudioLocalFolder(arg1) {
+  return window['go']['main']['App']['PickStudioLocalFolder'](arg1);
 }
 
 export function PrepareAgentPrompt(arg1, arg2) {
@@ -286,6 +322,10 @@ export function RemoveCustomSkillSource(arg1) {
   return window['go']['main']['App']['RemoveCustomSkillSource'](arg1);
 }
 
+export function RemoveStudioRightPaneItem(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RemoveStudioRightPaneItem'](arg1, arg2, arg3, arg4);
+}
+
 export function RenameAssetItem(arg1, arg2) {
   return window['go']['main']['App']['RenameAssetItem'](arg1, arg2);
 }
@@ -298,6 +338,10 @@ export function RenameShort(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RenameShort'](arg1, arg2, arg3, arg4);
 }
 
+export function RenameStudioSession(arg1, arg2) {
+  return window['go']['main']['App']['RenameStudioSession'](arg1, arg2);
+}
+
 export function RenameVideoFile(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RenameVideoFile'](arg1, arg2, arg3, arg4);
 }
@@ -306,8 +350,28 @@ export function RequestChanges(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RequestChanges'](arg1, arg2, arg3, arg4);
 }
 
+export function ResolveStudioAssetThumbnails(arg1) {
+  return window['go']['main']['App']['ResolveStudioAssetThumbnails'](arg1);
+}
+
+export function ResolveStudioLocalFileURL(arg1) {
+  return window['go']['main']['App']['ResolveStudioLocalFileURL'](arg1);
+}
+
+export function RespondStudioPermission(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RespondStudioPermission'](arg1, arg2, arg3, arg4);
+}
+
+export function RestartStudioPhase(arg1, arg2) {
+  return window['go']['main']['App']['RestartStudioPhase'](arg1, arg2);
+}
+
 export function ReturnToDrafts(arg1, arg2) {
   return window['go']['main']['App']['ReturnToDrafts'](arg1, arg2);
+}
+
+export function RevokeStudioGlobalPermission(arg1) {
+  return window['go']['main']['App']['RevokeStudioGlobalPermission'](arg1);
 }
 
 export function RunAgentPackaging(arg1, arg2, arg3, arg4, arg5) {
@@ -316,6 +380,10 @@ export function RunAgentPackaging(arg1, arg2, arg3, arg4, arg5) {
 
 export function RunChannelAudit(arg1, arg2) {
   return window['go']['main']['App']['RunChannelAudit'](arg1, arg2);
+}
+
+export function RunStudioTurn(arg1) {
+  return window['go']['main']['App']['RunStudioTurn'](arg1);
 }
 
 export function SaveAssetsConfig(arg1, arg2, arg3, arg4) {
@@ -388,6 +456,10 @@ export function SplitBatchFolderByName(arg1) {
 
 export function SplitVideoToNewShort(arg1, arg2, arg3) {
   return window['go']['main']['App']['SplitVideoToNewShort'](arg1, arg2, arg3);
+}
+
+export function StopStudioRun(arg1) {
+  return window['go']['main']['App']['StopStudioRun'](arg1);
 }
 
 export function SyncDrive() {

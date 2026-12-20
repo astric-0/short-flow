@@ -4,6 +4,7 @@ import {skillsync} from '../models';
 import {updater} from '../models';
 import {pipeline} from '../models';
 import {drive} from '../models';
+import {studio} from '../models';
 import {cache} from '../models';
 import {main} from '../models';
 import {assets} from '../models';
@@ -22,6 +23,8 @@ export function AttachLooseDraft(arg1:string,arg2:string):Promise<pipeline.Snaps
 
 export function BrowseDriveFolders(arg1:string):Promise<Array<drive.Item>>;
 
+export function BrowseStudioLocalFolder(arg1:string):Promise<studio.LocalBrowseResult>;
+
 export function CancelTask(arg1:string):Promise<boolean>;
 
 export function CheckForUpdates():Promise<updater.UpdateInfo>;
@@ -39,6 +42,8 @@ export function CreateAssetsCategory(arg1:string):Promise<assets.ScanState>;
 export function CreateDriveFolder(arg1:string,arg2:string):Promise<drive.Item>;
 
 export function CreatePrivateSkillsDriveFolder(arg1:string):Promise<drive.Item>;
+
+export function CreateStudioSession(arg1:string,arg2:string,arg3:string):Promise<studio.Session>;
 
 export function DetectExternalMeta(arg1:string):Promise<pipeline.Snapshot>;
 
@@ -70,7 +75,11 @@ export function GetOBSScanState():Promise<obs.ScanState>;
 
 export function GetSkillsScanState():Promise<skillsync.ScanState>;
 
+export function GetStudioSession(arg1:string):Promise<studio.Session>;
+
 export function GetUpdateState():Promise<updater.UpdateInfo>;
+
+export function HydrateStudioAsset(arg1:string):Promise<studio.TurnAttachment>;
 
 export function ImportClientSecretDialog():Promise<store.OAuthStatus>;
 
@@ -78,11 +87,19 @@ export function ImportClientSecretJSON(arg1:string):Promise<store.OAuthStatus>;
 
 export function InstallCoreSkill():Promise<store.SkillStatus>;
 
+export function JumpStudioCheckpoint(arg1:string,arg2:string):Promise<studio.Session>;
+
 export function LinkSkillCustomDep(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<skillsync.ScanState>;
 
 export function ListAgents():Promise<Array<store.AgentStatus>>;
 
 export function ListDriveFolders():Promise<Array<drive.Item>>;
+
+export function ListStudioGlobalPermissions():Promise<Array<string>>;
+
+export function ListStudioSessions():Promise<Array<studio.Session>>;
+
+export function ListStudioWorkflows():Promise<Array<studio.WorkflowPreset>>;
 
 export function ListTasks():Promise<Array<tasks.Task>>;
 
@@ -117,6 +134,8 @@ export function PickLocalPath(arg1:string,arg2:string,arg3:string):Promise<strin
 export function PickOBSLocalDir():Promise<obs.ScanState>;
 
 export function PickSkillSourceDir(arg1:string,arg2:string):Promise<skillsync.ScanState>;
+
+export function PickStudioLocalFolder(arg1:string):Promise<studio.LocalBrowseResult>;
 
 export function PrepareAgentPrompt(arg1:string,arg2:string):Promise<pipeline.AgentPromptInfo>;
 
@@ -154,21 +173,37 @@ export function RelocateSkillCustomDep(arg1:string,arg2:string):Promise<skillsyn
 
 export function RemoveCustomSkillSource(arg1:string):Promise<skillsync.ScanState>;
 
+export function RemoveStudioRightPaneItem(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<studio.Session>;
+
 export function RenameAssetItem(arg1:string,arg2:string):Promise<assets.ActionResult>;
 
 export function RenameOBSItem(arg1:string,arg2:string):Promise<obs.ActionResult>;
 
 export function RenameShort(arg1:string,arg2:string,arg3:string,arg4:string):Promise<pipeline.Snapshot>;
 
+export function RenameStudioSession(arg1:string,arg2:string):Promise<studio.Session>;
+
 export function RenameVideoFile(arg1:string,arg2:string,arg3:number,arg4:string):Promise<pipeline.Snapshot>;
 
 export function RequestChanges(arg1:string,arg2:number,arg3:string,arg4:Array<pipeline.FeedbackNote>):Promise<pipeline.FeedbackResult>;
 
+export function ResolveStudioAssetThumbnails(arg1:Array<string>):Promise<Record<string, string>>;
+
+export function ResolveStudioLocalFileURL(arg1:string):Promise<string>;
+
+export function RespondStudioPermission(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<studio.Session>;
+
+export function RestartStudioPhase(arg1:string,arg2:string):Promise<studio.Session>;
+
 export function ReturnToDrafts(arg1:string,arg2:string):Promise<pipeline.Snapshot>;
+
+export function RevokeStudioGlobalPermission(arg1:string):Promise<Array<string>>;
 
 export function RunAgentPackaging(arg1:string,arg2:string,arg3:pipeline.AIBrief,arg4:string,arg5:boolean):Promise<pipeline.Snapshot>;
 
 export function RunChannelAudit(arg1:string,arg2:string):Promise<main.BrandBrainState>;
+
+export function RunStudioTurn(arg1:studio.SubmitTurnRequest):Promise<studio.Session>;
 
 export function SaveAssetsConfig(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<assets.ScanState>;
 
@@ -205,6 +240,8 @@ export function ShowAndFocus():Promise<void>;
 export function SplitBatchFolderByName(arg1:string):Promise<pipeline.Snapshot>;
 
 export function SplitVideoToNewShort(arg1:string,arg2:number,arg3:string):Promise<pipeline.Snapshot>;
+
+export function StopStudioRun(arg1:string):Promise<studio.Session>;
 
 export function SyncDrive():Promise<pipeline.Snapshot>;
 
