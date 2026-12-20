@@ -10,6 +10,7 @@ import {
   PanelLeftOpen,
   SlidersHorizontal,
   Sparkles,
+  StickyNote,
   Video,
   Wrench,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import type {
   AgentStatus,
   AssetsScanState,
   NavSection,
+  NotesScanState,
   OAuthStatus,
   OBSScanState,
   PipelineSnapshot,
@@ -36,6 +38,7 @@ interface SidebarProps {
   pipeline: PipelineSnapshot;
   obs?: OBSScanState;
   assets?: AssetsScanState;
+  notes?: NotesScanState;
   skillsSync?: SkillsScanState;
 }
 
@@ -59,10 +62,12 @@ export function Sidebar({
   pipeline,
   obs,
   assets,
+  notes,
   skillsSync,
 }: SidebarProps) {
   const obsPending = obs?.outOfSyncCount ?? 0;
   const assetsPending = assets?.outOfSyncCount ?? 0;
+  const notesPending = notes?.outOfSyncCount ?? 0;
   const skillsPending = (skillsSync?.outOfSyncCount ?? 0) + (skillsSync?.customDepsOutOfSync ?? 0);
   const draftsCount = (pipeline?.drafts?.length ?? 0) + (pipeline?.looseDrafts?.length ?? 0);
   const toBeUploadedCount = pipeline?.toBeUploaded?.length ?? 0;
@@ -82,6 +87,13 @@ export function Sidebar({
       badge: assetsPending,
       hasAlert: assetsPending > 0,
       icon: <Layers size={16} />,
+    },
+    {
+      id: 'notes',
+      label: 'Notes',
+      badge: notesPending,
+      hasAlert: notesPending > 0,
+      icon: <StickyNote size={16} />,
     },
     {
       id: 'skills',

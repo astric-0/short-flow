@@ -2,6 +2,7 @@ package studio
 
 import (
 	"context"
+	"short-flow/internal/notes"
 	"short-flow/internal/store"
 )
 
@@ -237,6 +238,8 @@ type TurnInputEnvelope struct {
 	TurnNumber         int                `json:"turnNumber"`
 	BranchedFromReset  bool               `json:"branchedFromReset,omitempty"`
 	AssetsRootDir      string             `json:"assetsRootDir,omitempty"`
+	NotesRootDir       string             `json:"notesRootDir,omitempty"`
+	RecentNotes        []notes.NoteSummary `json:"recentNotes,omitempty"`
 	ChannelProfilePath string             `json:"channelProfilePath,omitempty"`
 	StudioSkillPath    string             `json:"studioSkillPath,omitempty"`
 	WorkflowSkillPath  string             `json:"workflowSkillPath,omitempty"`
@@ -250,6 +253,7 @@ type TurnInputEnvelope struct {
 	ActiveSubPhaseID   string             `json:"activeSubPhaseId,omitempty"`
 	CurrentRightPane   RightPaneState     `json:"currentRightPane"`
 	LockedContext      map[string]any     `json:"lockedContext,omitempty"`
+	UserRemovals       []string           `json:"userRemovals,omitempty"`
 	UICapabilities     map[string]any     `json:"uiCapabilities"`
 }
 
@@ -292,6 +296,7 @@ type Session struct {
 	PendingQuestions   []QuestionItem      `json:"pendingQuestions,omitempty"`
 	RightPane          RightPaneState      `json:"rightPane"`
 	Context            map[string]any      `json:"context,omitempty"`
+	UserRemovals       []string            `json:"userRemovals,omitempty"`
 	Checkpoints        []Checkpoint        `json:"checkpoints,omitempty"`
 	AllowedPermissions []string            `json:"allowedPermissions,omitempty"`
 	PendingPermissions []PermissionRequest `json:"pendingPermissions,omitempty"`
@@ -324,6 +329,8 @@ type AgentRunParams struct {
 	Model              string
 	Effort             string
 	AssetsRootDir      string
+	NotesRootDir       string
+	RecentNotes        []notes.NoteSummary
 	ChannelProfilePath string
 	ExtraDirs          []string
 	HydrateAsset       func(ctx context.Context, itemKey string) (TurnAttachment, error)

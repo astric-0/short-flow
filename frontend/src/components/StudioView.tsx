@@ -64,6 +64,7 @@ interface StudioViewProps {
     itemId: string,
     deleteLocalFile: boolean
   ) => Promise<StudioSession>;
+  onSaveToNotes?: (sessionId: string, section: string) => Promise<void>;
   onOpenPath: (target: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
 }
@@ -116,6 +117,7 @@ export function StudioView({
   onResolveLocalURL,
   onResolveBatchURLs,
   onRemoveRightPaneItem,
+  onSaveToNotes,
   onOpenPath,
   onOpenExternalUrl,
 }: StudioViewProps) {
@@ -356,6 +358,11 @@ export function StudioView({
     }
   };
 
+  const hasMultiQuestions = questions.length > 1;
+  const hasNextQuestion = hasMultiQuestions && qIndex < questions.length - 1;
+  const isQuestionAnswered = (q: StudioQuestionItem) =>
+    (selectedOptions[q.id]?.length ?? 0) > 0 || Boolean((questionWriteIns[q.id] ?? '').trim());
+
   const activePhase = activeSession?.phases?.find((p) => p.id === activeSession.activePhaseId);
   const wfList =
     workflows.length > 0
@@ -370,7 +377,7 @@ export function StudioView({
           {
             id: 'go-live-prep',
             name: 'Go-Live Prep',
-            description: 'Full 3-phase stream prep: Packaging copy + Thumbnail + Promo & Notion.',
+            description: 'Full 3-phase stream prep: Packaging copy + Thumbnail + Promo & Notes.',
             badge: '3-Phase',
           },
           {
@@ -382,8 +389,9 @@ export function StudioView({
           {
             id: 'packaging-only',
             name: 'Title & Copy',
-            description: 'Fast YouTube Title, Thumbnail Text, Description, Tags & Pinned Chat.',
-            badge: 'Copy',
+            description:
+              'Full packaging session: Title, Thumbnail Concept, Description, Tags, Pinned Comment, Promo & Notes save.',
+            badge: 'Copy+',
           },
         ];
 
@@ -828,7 +836,35 @@ export function StudioView({
                     </span>
 
                     {questions.length > 1 && (
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1 mr-1">
+                          {questions.map((q, idx) => {
+                            const answered = isQuestionAnswered(q);
+                            const current = idx === qIndex;
+                            return (
+                              <button
+                                key={q.id}
+                                type="button"
+                                onClick={() => setQIndex(idx)}
+                                className={`w-5 h-5 rounded-full text-[9px] font-semibold border flex items-center justify-center cursor-pointer transition-colors ${
+                                  current
+                                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                                    : answered
+                                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                                      : 'opacity-65 hover:opacity-100'
+                                }`}
+                                style={
+                                  !current && !answered
+                                    ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' }
+                                    : undefined
+                                }
+                                title={`Question ${idx + 1}${answered ? ' (answered)' : ''}`}
+                              >
+                                {answered && !current ? '✓' : idx + 1}
+                              </button>
+                            );
+                          })}
+                        </div>
                         <button
                           type="button"
                           disabled={qIndex === 0}
@@ -929,6 +965,13 @@ export function StudioView({
                       onChange={(e) =>
                         setQuestionWriteIns((prev) => ({ ...prev, [activeQ.id]: e.target.value }))
                       }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && hasNextQuestion) {
+                          e.preventDefault();
+                          setLocalError('');
+                          setQIndex((i) => Math.min(questions.length - 1, i + 1));
+                        }
+                      }}
                       placeholder={activeQ.placeholder || 'Optional custom answer/twist for this question...'}
                       className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none"
                       style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
@@ -1016,17 +1059,47 @@ export function StudioView({
                   className="flex-1 rounded-xl border px-3 py-2 text-xs resize-none outline-none"
                   style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                 />
-                <button
-                  type="button"
-                  disabled={isRunning}
-                  onClick={handleSubmit}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-medium text-xs text-white disabled:opacity-45 hover:opacity-90 cursor-pointer shrink-0"
-                  style={{ background: 'var(--accent)' }}
-                  title="Send Reply: Submit selected options, write-in note, and attached assets"
-                >
-                  <Send size={13} />
-                  {questions.length > 0 ? 'Continue' : 'Send'}
-                </button>
+                {hasNextQuestion ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isRunning}
+                      onClick={handleSubmit}
+                      className="inline-flex items-center gap-1 px-2.5 py-2.5 rounded-xl border text-[11px] font-medium disabled:opacity-45 hover:bg-white/5 cursor-pointer"
+                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)', color: 'var(--text-muted)' }}
+                      title="Send Now: Submit current answers & composer reply without stepping through remaining questions"
+                    >
+                      <Send size={11} />
+                      Send Now
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() => {
+                        setLocalError('');
+                        setQIndex((i) => Math.min(questions.length - 1, i + 1));
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-medium text-xs text-white disabled:opacity-45 hover:opacity-90 cursor-pointer"
+                      style={{ background: 'var(--accent)' }}
+                      title={`Continue: Move to question ${qIndex + 2} of ${questions.length}`}
+                    >
+                      Continue
+                      <ArrowRight size={13} />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isRunning}
+                    onClick={handleSubmit}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-medium text-xs text-white disabled:opacity-45 hover:opacity-90 cursor-pointer shrink-0"
+                    style={{ background: 'var(--accent)' }}
+                    title="Send Reply: Submit selected options, write-in note, and attached assets"
+                  >
+                    <Send size={13} />
+                    {hasMultiQuestions ? 'Send Answers' : questions.length === 1 ? 'Send Answer' : 'Send'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1062,6 +1135,11 @@ export function StudioView({
           onRestartPhase={async (pid) => {
             if (activeSession) await onRestartPhase(activeSession.id, pid);
           }}
+          onSaveToNotes={
+            activeSession && onSaveToNotes
+              ? () => onSaveToNotes(activeSession.id, 'streams')
+              : undefined
+          }
           onRemoveItem={async (kind, itemId, deleteLocalFile) => {
             if (activeSession) {
               await onRemoveRightPaneItem(activeSession.id, kind, itemId, deleteLocalFile);

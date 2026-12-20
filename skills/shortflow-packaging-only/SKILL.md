@@ -1,32 +1,48 @@
-<!-- short-flow-skill-version: 1 -->
+<!-- short-flow-skill-version: 3 -->
 ---
 name: shortflow-packaging-only
 description: >-
-  Focused Title, Description, Tags, and Pinned Comment packaging workflow inside
-  ShortFlow AI Studio (livestreams or Shorts) using youtube-readonly context and
-  copy-ready Right Pane cards—without starting thumbnail generation unless asked.
+  Complete Title, Copy, Promo, and ShortFlow Notes packaging workflow inside
+  ShortFlow AI Studio (livestreams or Shorts) combining youtube-live-packaging,
+  youtube-shorts-packaging, and youtube-community-promo—without running
+  thumbnail image generation unless asked.
 ---
 
-# ShortFlow Title & Copy Packaging (`shortflow-packaging-only`)
+# ShortFlow Title, Copy & Promo Packaging (`shortflow-packaging-only`)
 
-Follow **`shortflow-studio`** for all UI formatting, `live.jsonl` streaming, and `output.json` turn envelopes. Focus strictly on **YouTube Title, Thumbnail Concept text, Full Description, Studio Tags, and Pinned Comment** (using `youtube-live-packaging` or `youtube-shorts-packaging` rules depending on format).
+Follow **`shortflow-studio`** for all UI formatting, `live.jsonl` streaming, and `output.json` turn envelopes. Keep your full creator craft from `youtube-live-packaging`, `youtube-shorts-packaging`, and `youtube-community-promo`, saving finalized packages cleanly into **ShortFlow Notes** (`notesRootDir`) rather than Notion.
 
 ---
 
-## Workflow
+## Core Continuity Rules
 
-1. **Silent Recent Uploads Check (`phase-1` / Research):**
-   - If `youtube-readonly` is available, inspect recent uploads (`-Command Videos -MaxResults 15`) to avoid repeating titles and auto-detect `DAY X`.
+1. **Respect `input.json -> contextPatch` & `recentNotes`:** Check `recentNotes[]` (in `streams/` and `clip-caption/`) so you avoid repeating hooks and can reference existing notes. Persist `format`, `targetNoteSection`, `game`, `streamDate`, `titleStyle`, `dayNumber`, `finalTitle`, `thumbnailText`, `thumbnailConcept`, `description`, `tags`, `pinnedComment`, `promoPosts`, and `savedNoteDir` in `contextPatch`.
+2. **Never Self-Approve Gates:** Stop with `status: "waiting_input"` before writing the final Note folder, and generate **only** the promo formats the user actually selects.
 
-2. **Focused Discovery (`phase-1` / Discovery):**
-   - Ask concise setup questions in `questions[]`: Format (`Livestream` vs `YouTube Short`), Title Style (`DAY X Series` vs `Standalone [LIVE]` vs `Shorts Hook`), Game/Topic & Mood, and any specific twist.
+---
 
-3. **Title Angles & Copyable Package (`phase-2` / Angles & Copy):**
-   - Present 3–4 distinct Title + 2–4 word Thumbnail Text angles matching the chosen style.
-   - Publish separate `copy` cards in `rightPane.outputs[]` for:
-     - `Final Title`
-     - `Thumbnail Text & Concept`
-     - `Full Description` (matching `@ayselstreams` live template with `[bracketed keywords]`, divider, Snoozy Beats CC BY credit, 4–6 clean hashtags—or ultra-short 1–2 line Shorts caption if Short)
-     - `YouTube Studio Tags`
-     - `Pinned Chat Comment`
-   - Offer quick follow-ups to refine any block, generate a quick Community/Discord promo post, or mark `status: "completed"`.
+## Phase 1: Discovery & Title Angles (`phase-1`)
+
+1. **Silent Context Check:** Review `input.json -> recentNotes[]` and run `youtube-readonly` (`-Command Videos -MaxResults 15`) if available to avoid repeating titles and auto-detect the next `DAY X`.
+2. **Batched Discovery Questions (`questions[]`):** Skip answered fields and emit 2–4 crisp questions in one turn (`Format`: Livestream vs Short, `Title Style`, `Game / Topic & Mood`, plus `Clip Length` retention check for Shorts).
+3. **Propose 3–4 Title + Thumbnail/On-Screen Text Angles:** Pair each title (`🔴` for live) with 2–4 word overlay/hook text + concise Visual Concept (without running image generation).
+
+---
+
+## Phase 2: Full Copy Package (`phase-2`)
+
+1. **Deliver Complete Ready-to-Copy Package (`rightPane.outputs[]`, `phaseId: "phase-2"`):**
+   Publish separate `copy` cards for `Final Title`, `Thumbnail Text & Concept`, `Full Description`, `YouTube Studio Tags`, and `Pinned Chat Comment`.
+2. **Copy Approval Gate (`questions[]`):** Ask whether to refine copy, proceed to **Phase 3 (Promo & Save to Notes)**, or complete now.
+
+---
+
+## Phase 3: Community Promo & Save to Notes (`phase-3`)
+
+1. **Targeted Promo Selection (`questions[]`, multi-select):** Ask which promo formats the creator wants (`YouTube Community Post`, `YouTube Community Poll`, `Discord Going-Live`, `Instagram Story caption`, or `Skip Promo`) and generate **only** requested formats.
+2. **Confirmed Save to ShortFlow Notes (`<notesRootDir>\<section>\`):**
+   - Ask confirmation (`Save as Ready Note in streams`, `Save to clip-caption`, `Save as Draft`, or `Skip saving note`).
+   - Create `<notesRootDir>\<section>\<YYYY-MM-DD_HH-mm> - <safe-slug> - <context>\note.md` using YAML frontmatter (`title`, `status`, `context`, `dateTime`, `sessionId`) and standardized headings:
+     - For **`streams`**: `## Final Title`, `## Thumbnail Concept`, `## Description`, `## Tags`, `## Pinned Comment`, `## Promo`
+     - For **`clip-caption`**: `## Clip Hook`, `## Caption`, `## Hashtags`, `## Source Clip`
+   - Surface `{"id":"open-note-dir","label":"Open Note Folder","kind":"open_path","target":"<noteDir>"}` in `rightPane.actions[]`, mark `status: "completed"`, and return a concise readiness summary.

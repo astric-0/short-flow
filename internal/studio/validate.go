@@ -423,8 +423,10 @@ func ApplyRightPanePatch(rp *RightPaneState, patch *RightPanePatch, activePhaseI
 			if incoming.PhaseID == "" {
 				incoming.PhaseID = activePhaseID
 			}
-			if incoming.PreviewURL == "" && incoming.LocalPath != "" && resolvePreview != nil {
-				incoming.PreviewURL = resolvePreview(incoming.LocalPath)
+			if incoming.LocalPath != "" && resolvePreview != nil {
+				if u := resolvePreview(incoming.LocalPath); u != "" {
+					incoming.PreviewURL = u
+				}
 			}
 			upsertSelectedAsset(&rp.SelectedAssets, incoming)
 		}
@@ -438,8 +440,10 @@ func ApplyRightPanePatch(rp *RightPaneState, patch *RightPanePatch, activePhaseI
 			if incoming.PhaseID == "" {
 				incoming.PhaseID = activePhaseID
 			}
-			if incoming.PreviewURL == "" && incoming.SourcePath != "" && resolvePreview != nil {
-				incoming.PreviewURL = resolvePreview(incoming.SourcePath)
+			if incoming.SourcePath != "" && resolvePreview != nil {
+				if u := resolvePreview(incoming.SourcePath); u != "" {
+					incoming.PreviewURL = u
+				}
 			}
 			upsertBlueprintLayer(&rp.BlueprintLayers, incoming)
 		}
@@ -456,8 +460,10 @@ func ApplyRightPanePatch(rp *RightPaneState, patch *RightPanePatch, activePhaseI
 			if incoming.PhaseID == "" {
 				incoming.PhaseID = activePhaseID
 			}
-			if incoming.PreviewURL == "" && incoming.LocalPath != "" && resolvePreview != nil {
-				incoming.PreviewURL = resolvePreview(incoming.LocalPath)
+			if incoming.LocalPath != "" && resolvePreview != nil {
+				if u := resolvePreview(incoming.LocalPath); u != "" {
+					incoming.PreviewURL = u
+				}
 			}
 			upsertOutputItem(&rp.Outputs, incoming)
 		}
@@ -627,7 +633,8 @@ func upsertBlueprintLayer(list *[]BlueprintLayer, item BlueprintLayer) {
 func upsertOutputItem(list *[]OutputItem, item OutputItem) {
 	for i := range *list {
 		cur := &(*list)[i]
-		if cur.ID == item.ID || strings.EqualFold(cur.Title, item.Title) {
+		samePath := item.LocalPath != "" && cur.LocalPath != "" && strings.EqualFold(filepath.Clean(cur.LocalPath), filepath.Clean(item.LocalPath))
+		if cur.ID == item.ID || samePath || strings.EqualFold(cur.Title, item.Title) {
 			if item.PreviewURL == "" {
 				item.PreviewURL = cur.PreviewURL
 			}

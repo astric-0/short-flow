@@ -15,6 +15,14 @@ import type {
   FeedbackResult,
   LocalFileInfo,
   MetaData,
+  NoteCard,
+  NotesActionResult,
+  NotesCreateRequest,
+  NotesSaveRequest,
+  NotesScanState,
+  NoteSectionPin,
+  NoteStatus,
+  NoteTrashTarget,
   OAuthStatus,
   OBSActionResult,
   OBSConflictResolution,
@@ -359,6 +367,45 @@ export const api = {
     deleteLocalFile: boolean
   ): Promise<StudioSession> =>
     getApp().RemoveStudioRightPaneItem(sessionId, kind, itemId, deleteLocalFile),
+  getNotesScanState: (): Promise<NotesScanState> => getApp().GetNotesScanState(),
+  scanNotesWithDrive: (): Promise<NotesScanState> => getApp().ScanNotesWithDrive(),
+  pickNotesLocalDir: (): Promise<NotesScanState> => getApp().PickNotesLocalDir(),
+  saveNotesConfig: (
+    localDir: string,
+    driveFolderId: string,
+    driveFolderName: string
+  ): Promise<NotesScanState> => getApp().SaveNotesConfig(localDir, driveFolderId, driveFolderName),
+  connectNotesDriveFolder: (folderName: string): Promise<NotesScanState> =>
+    getApp().ConnectNotesDriveFolder(folderName),
+  createNotesSection: (name: string): Promise<NotesScanState> => getApp().CreateNotesSection(name),
+  setNotesSectionPin: (section: string, pin: NoteSectionPin): Promise<NotesScanState> =>
+    getApp().SetNotesSectionPin(section, pin),
+  setNotePin: (
+    noteId: string,
+    pin: NoteSectionPin,
+    cleanupOppositeSide: boolean
+  ): Promise<NotesActionResult> => getApp().SetNotePin(noteId, pin, cleanupOppositeSide),
+  createNote: (req: NotesCreateRequest): Promise<NoteCard> => getApp().CreateNote(req),
+  saveNote: (req: NotesSaveRequest): Promise<NoteCard> => getApp().SaveNote(req),
+  setNoteStatus: (noteId: string, status: NoteStatus): Promise<NoteCard> =>
+    getApp().SetNoteStatus(noteId, status),
+  pickAndAttachNoteImages: (noteId: string): Promise<NoteCard> =>
+    getApp().PickAndAttachNoteImages(noteId),
+  attachNoteImages: (noteId: string, paths: string[]): Promise<NoteCard> =>
+    getApp().AttachNoteImages(noteId, paths),
+  saveNotePastedImage: (noteId: string, fileName: string, base64Data: string): Promise<NoteCard> =>
+    getApp().SaveNotePastedImage(noteId, fileName, base64Data),
+  removeNoteImage: (noteId: string, fileName: string): Promise<NoteCard> =>
+    getApp().RemoveNoteImage(noteId, fileName),
+  setNoteCoverImage: (noteId: string, fileName: string): Promise<NoteCard> =>
+    getApp().SetNoteCoverImage(noteId, fileName),
+  deleteNote: (noteId: string, target: NoteTrashTarget): Promise<NotesActionResult> =>
+    getApp().DeleteNote(noteId, target),
+  pushNotes: (noteIds: string[]): Promise<NotesActionResult> => getApp().PushNotes(noteIds),
+  pullNotes: (noteIds: string[], confirmOverwrite: boolean): Promise<NotesActionResult> =>
+    getApp().PullNotes(noteIds, confirmOverwrite),
+  saveStudioSessionToNote: (sessionId: string, section: string): Promise<NoteCard> =>
+    getApp().SaveStudioSessionToNote(sessionId, section),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),
   checkForUpdates: (): Promise<UpdateInfo> => getApp().CheckForUpdates(),
   applySelfUpdate: (): Promise<UpdateInfo> => getApp().ApplySelfUpdate(),

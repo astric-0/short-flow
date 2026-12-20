@@ -252,6 +252,7 @@ func (r *CLIRunner) executeAgentToJSON(ctx context.Context, req RunRequest, vali
 	}
 
 	if ctx.Err() != nil {
+		job.terminate()
 		job.close()
 		return nil, false, "", 0, ctx.Err()
 	}

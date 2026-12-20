@@ -13,6 +13,7 @@ import (
 	"short-flow/internal/drive"
 	"short-flow/internal/logs"
 	"short-flow/internal/media"
+	"short-flow/internal/notes"
 	"short-flow/internal/obs"
 	"short-flow/internal/pipeline"
 	"short-flow/internal/skillsync"
@@ -60,6 +61,7 @@ type BootstrapState struct {
 	BrandBrain     BrandBrainState     `json:"brandBrain"`
 	OBS            obs.ScanState       `json:"obs"`
 	Assets         assetsync.ScanState `json:"assets"`
+	Notes          notes.ScanState     `json:"notes"`
 	SkillsSync     skillsync.ScanState `json:"skillsSync"`
 	Update         updater.UpdateInfo  `json:"update"`
 	Tasks           []tasks.Task            `json:"tasks"`
@@ -90,6 +92,7 @@ type App struct {
 	media       *media.Server
 	obs         *obs.Manager
 	assets      *assetsync.Manager
+	notesMgr    *notes.Manager
 	skillsMgr   *skillsync.Manager
 	studio      *studio.Manager
 	updater     *updater.Manager
@@ -257,6 +260,14 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	a.assets = assetsMgr
 
+	notesMgr, err := notes.NewManager(d.baseDir, mediaSrv, logger)
+	if err != nil {
+		_ = mediaSrv.Close()
+		return nil, err
+	}
+	_ = notesMgr.EnsureDefaultSections(initSettings.NotesLocalDir)
+	a.notesMgr = notesMgr
+
 	skillsSyncMgr, err := skillsync.NewManager(d.baseDir, a.tasks, logger, a.lookPath)
 	if err != nil {
 		_ = mediaSrv.Close()
@@ -381,6 +392,7 @@ func (a *App) GetBootstrapState() BootstrapState {
 		BrandBrain:     bb,
 		OBS:            a.GetOBSScanState(),
 		Assets:         a.GetAssetsScanState(),
+		Notes:          a.GetNotesScanState(),
 		SkillsSync:      a.GetSkillsScanState(),
 		Update:          a.GetUpdateState(),
 		Tasks:           a.tasks.List(),

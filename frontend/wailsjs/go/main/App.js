@@ -18,6 +18,10 @@ export function AttachLooseDraft(arg1, arg2) {
   return window['go']['main']['App']['AttachLooseDraft'](arg1, arg2);
 }
 
+export function AttachNoteImages(arg1, arg2) {
+  return window['go']['main']['App']['AttachNoteImages'](arg1, arg2);
+}
+
 export function BrowseDriveFolders(arg1) {
   return window['go']['main']['App']['BrowseDriveFolders'](arg1);
 }
@@ -50,6 +54,10 @@ export function ConnectGoogleDrive() {
   return window['go']['main']['App']['ConnectGoogleDrive']();
 }
 
+export function ConnectNotesDriveFolder(arg1) {
+  return window['go']['main']['App']['ConnectNotesDriveFolder'](arg1);
+}
+
 export function CreateAssetsCategory(arg1) {
   return window['go']['main']['App']['CreateAssetsCategory'](arg1);
 }
@@ -58,12 +66,24 @@ export function CreateDriveFolder(arg1, arg2) {
   return window['go']['main']['App']['CreateDriveFolder'](arg1, arg2);
 }
 
+export function CreateNote(arg1) {
+  return window['go']['main']['App']['CreateNote'](arg1);
+}
+
+export function CreateNotesSection(arg1) {
+  return window['go']['main']['App']['CreateNotesSection'](arg1);
+}
+
 export function CreatePrivateSkillsDriveFolder(arg1) {
   return window['go']['main']['App']['CreatePrivateSkillsDriveFolder'](arg1);
 }
 
 export function CreateStudioSession(arg1, arg2, arg3) {
   return window['go']['main']['App']['CreateStudioSession'](arg1, arg2, arg3);
+}
+
+export function DeleteNote(arg1, arg2) {
+  return window['go']['main']['App']['DeleteNote'](arg1, arg2);
 }
 
 export function DetectExternalMeta(arg1) {
@@ -112,6 +132,10 @@ export function GetBootstrapState() {
 
 export function GetCacheStats() {
   return window['go']['main']['App']['GetCacheStats']();
+}
+
+export function GetNotesScanState() {
+  return window['go']['main']['App']['GetNotesScanState']();
 }
 
 export function GetOBSMigrationInfo(arg1) {
@@ -218,6 +242,10 @@ export function OpenSkillDir() {
   return window['go']['main']['App']['OpenSkillDir']();
 }
 
+export function PickAndAttachNoteImages(arg1) {
+  return window['go']['main']['App']['PickAndAttachNoteImages'](arg1);
+}
+
 export function PickAssetsLocalDir() {
   return window['go']['main']['App']['PickAssetsLocalDir']();
 }
@@ -236,6 +264,10 @@ export function PickLocalFilesForUpload() {
 
 export function PickLocalPath(arg1, arg2, arg3) {
   return window['go']['main']['App']['PickLocalPath'](arg1, arg2, arg3);
+}
+
+export function PickNotesLocalDir() {
+  return window['go']['main']['App']['PickNotesLocalDir']();
 }
 
 export function PickOBSLocalDir() {
@@ -278,6 +310,10 @@ export function PullCustomDep(arg1, arg2, arg3) {
   return window['go']['main']['App']['PullCustomDep'](arg1, arg2, arg3);
 }
 
+export function PullNotes(arg1, arg2) {
+  return window['go']['main']['App']['PullNotes'](arg1, arg2);
+}
+
 export function PullOBSItems(arg1, arg2) {
   return window['go']['main']['App']['PullOBSItems'](arg1, arg2);
 }
@@ -292,6 +328,10 @@ export function PushAssetsLocal(arg1, arg2) {
 
 export function PushCustomDeps(arg1) {
   return window['go']['main']['App']['PushCustomDeps'](arg1);
+}
+
+export function PushNotes(arg1) {
+  return window['go']['main']['App']['PushNotes'](arg1);
 }
 
 export function PushOBSItems(arg1, arg2) {
@@ -320,6 +360,10 @@ export function RelocateSkillCustomDep(arg1, arg2) {
 
 export function RemoveCustomSkillSource(arg1) {
   return window['go']['main']['App']['RemoveCustomSkillSource'](arg1);
+}
+
+export function RemoveNoteImage(arg1, arg2) {
+  return window['go']['main']['App']['RemoveNoteImage'](arg1, arg2);
 }
 
 export function RemoveStudioRightPaneItem(arg1, arg2, arg3, arg4) {
@@ -398,6 +442,18 @@ export function SaveChannelProfile(arg1) {
   return window['go']['main']['App']['SaveChannelProfile'](arg1);
 }
 
+export function SaveNote(arg1) {
+  return window['go']['main']['App']['SaveNote'](arg1);
+}
+
+export function SaveNotePastedImage(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveNotePastedImage'](arg1, arg2, arg3);
+}
+
+export function SaveNotesConfig(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveNotesConfig'](arg1, arg2, arg3);
+}
+
 export function SaveOBSConfig(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['SaveOBSConfig'](arg1, arg2, arg3, arg4, arg5);
 }
@@ -414,8 +470,16 @@ export function SaveSkillsConfig(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['SaveSkillsConfig'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function SaveStudioSessionToNote(arg1, arg2) {
+  return window['go']['main']['App']['SaveStudioSessionToNote'](arg1, arg2);
+}
+
 export function ScanAssetsWithDrive() {
   return window['go']['main']['App']['ScanAssetsWithDrive']();
+}
+
+export function ScanNotesWithDrive() {
+  return window['go']['main']['App']['ScanNotesWithDrive']();
 }
 
 export function ScanOBSWithDrive() {
@@ -432,6 +496,22 @@ export function SelectDriveRoot(arg1, arg2) {
 
 export function SetAssetsFolderPin(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetAssetsFolderPin'](arg1, arg2, arg3);
+}
+
+export function SetNoteCoverImage(arg1, arg2) {
+  return window['go']['main']['App']['SetNoteCoverImage'](arg1, arg2);
+}
+
+export function SetNotePin(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetNotePin'](arg1, arg2, arg3);
+}
+
+export function SetNoteStatus(arg1, arg2) {
+  return window['go']['main']['App']['SetNoteStatus'](arg1, arg2);
+}
+
+export function SetNotesSectionPin(arg1, arg2) {
+  return window['go']['main']['App']['SetNotesSectionPin'](arg1, arg2);
 }
 
 export function SetOBSFolderPin(arg1, arg2, arg3) {

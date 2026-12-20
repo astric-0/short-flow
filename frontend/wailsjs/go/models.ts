@@ -586,6 +586,7 @@ export namespace main {
 	    brandBrain: BrandBrainState;
 	    obs: obs.ScanState;
 	    assets: assets.ScanState;
+	    notes: notes.ScanState;
 	    skillsSync: skillsync.ScanState;
 	    update: updater.UpdateInfo;
 	    tasks: tasks.Task[];
@@ -612,6 +613,7 @@ export namespace main {
 	        this.brandBrain = this.convertValues(source["brandBrain"], BrandBrainState);
 	        this.obs = this.convertValues(source["obs"], obs.ScanState);
 	        this.assets = this.convertValues(source["assets"], assets.ScanState);
+	        this.notes = this.convertValues(source["notes"], notes.ScanState);
 	        this.skillsSync = this.convertValues(source["skillsSync"], skillsync.ScanState);
 	        this.update = this.convertValues(source["update"], updater.UpdateInfo);
 	        this.tasks = this.convertValues(source["tasks"], tasks.Task);
@@ -656,6 +658,323 @@ export namespace main {
 	        this.path = source["path"];
 	        this.name = source["name"];
 	        this.sizeBytes = source["sizeBytes"];
+	    }
+	}
+
+}
+
+export namespace notes {
+	
+	export class CopyBlock {
+	    label: string;
+	    value: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CopyBlock(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.value = source["value"];
+	    }
+	}
+	export class NoteImage {
+	    fileName: string;
+	    localPath?: string;
+	    previewUrl?: string;
+	    sizeBytes: number;
+	    modifiedAt?: string;
+	    driveFileId?: string;
+	    localExists: boolean;
+	    driveExists: boolean;
+	    status: string;
+	    isCover: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new NoteImage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fileName = source["fileName"];
+	        this.localPath = source["localPath"];
+	        this.previewUrl = source["previewUrl"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.modifiedAt = source["modifiedAt"];
+	        this.driveFileId = source["driveFileId"];
+	        this.localExists = source["localExists"];
+	        this.driveExists = source["driveExists"];
+	        this.status = source["status"];
+	        this.isCover = source["isCover"];
+	    }
+	}
+	export class NoteCard {
+	    id: string;
+	    section: string;
+	    folderName: string;
+	    localDir?: string;
+	    noteFilePath?: string;
+	    driveFolderId?: string;
+	    driveUrl?: string;
+	    title: string;
+	    context?: string;
+	    status: string;
+	    dateTime: string;
+	    createdAt?: string;
+	    updatedAt?: string;
+	    coverImage?: string;
+	    coverUrl?: string;
+	    images?: NoteImage[];
+	    bodyMarkdown: string;
+	    snippet?: string;
+	    copyBlocks?: CopyBlock[];
+	    sessionId?: string;
+	    pin: string;
+	    effectivePin: string;
+	    inheritedFrom?: string;
+	    syncStatus: string;
+	    outOfSyncFiles: number;
+	    hasLocal: boolean;
+	    hasDrive: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new NoteCard(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.section = source["section"];
+	        this.folderName = source["folderName"];
+	        this.localDir = source["localDir"];
+	        this.noteFilePath = source["noteFilePath"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.title = source["title"];
+	        this.context = source["context"];
+	        this.status = source["status"];
+	        this.dateTime = source["dateTime"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	        this.coverImage = source["coverImage"];
+	        this.coverUrl = source["coverUrl"];
+	        this.images = this.convertValues(source["images"], NoteImage);
+	        this.bodyMarkdown = source["bodyMarkdown"];
+	        this.snippet = source["snippet"];
+	        this.copyBlocks = this.convertValues(source["copyBlocks"], CopyBlock);
+	        this.sessionId = source["sessionId"];
+	        this.pin = source["pin"];
+	        this.effectivePin = source["effectivePin"];
+	        this.inheritedFrom = source["inheritedFrom"];
+	        this.syncStatus = source["syncStatus"];
+	        this.outOfSyncFiles = source["outOfSyncFiles"];
+	        this.hasLocal = source["hasLocal"];
+	        this.hasDrive = source["hasDrive"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class NoteSection {
+	    name: string;
+	    displayName: string;
+	    isDefault: boolean;
+	    localExists: boolean;
+	    driveFolderId?: string;
+	    driveUrl?: string;
+	    pin: string;
+	    noteCount: number;
+	    outOfSyncCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new NoteSection(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.displayName = source["displayName"];
+	        this.isDefault = source["isDefault"];
+	        this.localExists = source["localExists"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveUrl = source["driveUrl"];
+	        this.pin = source["pin"];
+	        this.noteCount = source["noteCount"];
+	        this.outOfSyncCount = source["outOfSyncCount"];
+	    }
+	}
+	export class ScanState {
+	    localDir: string;
+	    localExists: boolean;
+	    driveFolderId?: string;
+	    driveFolderName?: string;
+	    driveConnected: boolean;
+	    driveUrl?: string;
+	    scannedAt: string;
+	    lastSyncedAt?: string;
+	    sections: NoteSection[];
+	    notes: NoteCard[];
+	    totalNotes: number;
+	    usedCount: number;
+	    outOfSyncCount: number;
+	    localOnlyCount: number;
+	    driveOnlyCount: number;
+	    modifiedCount: number;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ScanState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.localDir = source["localDir"];
+	        this.localExists = source["localExists"];
+	        this.driveFolderId = source["driveFolderId"];
+	        this.driveFolderName = source["driveFolderName"];
+	        this.driveConnected = source["driveConnected"];
+	        this.driveUrl = source["driveUrl"];
+	        this.scannedAt = source["scannedAt"];
+	        this.lastSyncedAt = source["lastSyncedAt"];
+	        this.sections = this.convertValues(source["sections"], NoteSection);
+	        this.notes = this.convertValues(source["notes"], NoteCard);
+	        this.totalNotes = source["totalNotes"];
+	        this.usedCount = source["usedCount"];
+	        this.outOfSyncCount = source["outOfSyncCount"];
+	        this.localOnlyCount = source["localOnlyCount"];
+	        this.driveOnlyCount = source["driveOnlyCount"];
+	        this.modifiedCount = source["modifiedCount"];
+	        this.error = source["error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ActionResult {
+	    action: string;
+	    succeeded: number;
+	    skipped: number;
+	    failed: number;
+	    message: string;
+	    details?: string[];
+	    state: ScanState;
+	
+	    static createFrom(source: any = {}) {
+	        return new ActionResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.action = source["action"];
+	        this.succeeded = source["succeeded"];
+	        this.skipped = source["skipped"];
+	        this.failed = source["failed"];
+	        this.message = source["message"];
+	        this.details = source["details"];
+	        this.state = this.convertValues(source["state"], ScanState);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class CreateNoteRequest {
+	    section: string;
+	    title: string;
+	    context?: string;
+	    status?: string;
+	    bodyMarkdown?: string;
+	    sessionId?: string;
+	    dateTime?: string;
+	    attachImagePaths?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new CreateNoteRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.section = source["section"];
+	        this.title = source["title"];
+	        this.context = source["context"];
+	        this.status = source["status"];
+	        this.bodyMarkdown = source["bodyMarkdown"];
+	        this.sessionId = source["sessionId"];
+	        this.dateTime = source["dateTime"];
+	        this.attachImagePaths = source["attachImagePaths"];
+	    }
+	}
+	
+	
+	
+	export class SaveNoteRequest {
+	    id: string;
+	    title: string;
+	    context?: string;
+	    status: string;
+	    coverImage?: string;
+	    bodyMarkdown: string;
+	    sessionId?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SaveNoteRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.context = source["context"];
+	        this.status = source["status"];
+	        this.coverImage = source["coverImage"];
+	        this.bodyMarkdown = source["bodyMarkdown"];
+	        this.sessionId = source["sessionId"];
 	    }
 	}
 
@@ -2173,6 +2492,9 @@ export namespace store {
 	    assetsLocalDir: string;
 	    assetsDriveFolderId: string;
 	    assetsDriveFolderName: string;
+	    notesLocalDir: string;
+	    notesDriveFolderId: string;
+	    notesDriveFolderName: string;
 	    skillsDriveFolderId: string;
 	    skillsDriveFolderName: string;
 	    skillsIncludeEnv: boolean;
@@ -2204,6 +2526,9 @@ export namespace store {
 	        this.assetsLocalDir = source["assetsLocalDir"];
 	        this.assetsDriveFolderId = source["assetsDriveFolderId"];
 	        this.assetsDriveFolderName = source["assetsDriveFolderName"];
+	        this.notesLocalDir = source["notesLocalDir"];
+	        this.notesDriveFolderId = source["notesDriveFolderId"];
+	        this.notesDriveFolderName = source["notesDriveFolderName"];
 	        this.skillsDriveFolderId = source["skillsDriveFolderId"];
 	        this.skillsDriveFolderName = source["skillsDriveFolderName"];
 	        this.skillsIncludeEnv = source["skillsIncludeEnv"];
@@ -2866,6 +3191,7 @@ export namespace studio {
 	    pendingQuestions?: QuestionItem[];
 	    rightPane: RightPaneState;
 	    context?: Record<string, any>;
+	    userRemovals?: string[];
 	    checkpoints?: Checkpoint[];
 	    allowedPermissions?: string[];
 	    pendingPermissions?: PermissionRequest[];
@@ -2895,6 +3221,7 @@ export namespace studio {
 	        this.pendingQuestions = this.convertValues(source["pendingQuestions"], QuestionItem);
 	        this.rightPane = this.convertValues(source["rightPane"], RightPaneState);
 	        this.context = source["context"];
+	        this.userRemovals = source["userRemovals"];
 	        this.checkpoints = this.convertValues(source["checkpoints"], Checkpoint);
 	        this.allowedPermissions = source["allowedPermissions"];
 	        this.pendingPermissions = this.convertValues(source["pendingPermissions"], PermissionRequest);

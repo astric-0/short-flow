@@ -3,6 +3,7 @@ export type ThemeMode = 'light' | 'dark' | 'black' | 'purple';
 export type NavSection =
   | 'obs'
   | 'assets'
+  | 'notes'
   | 'skills'
   | 'studio'
   | 'setup'
@@ -36,6 +37,9 @@ export interface Settings {
   assetsLocalDir?: string;
   assetsDriveFolderId?: string;
   assetsDriveFolderName?: string;
+  notesLocalDir?: string;
+  notesDriveFolderId?: string;
+  notesDriveFolderName?: string;
   skillsDriveFolderId?: string;
   skillsDriveFolderName?: string;
   skillsIncludeEnv?: boolean;
@@ -1037,6 +1041,122 @@ export interface StudioLocalBrowseResult {
   error?: string;
 }
 
+export type NoteStatus = 'draft' | 'ready' | 'used';
+export type NoteSyncStatus = 'synced' | 'local_only' | 'drive_only' | 'modified' | 'conflict';
+export type NoteSectionPin = '' | '2way' | 'drive_only' | 'local_only';
+export type NoteTrashTarget = 'local' | 'drive' | 'both';
+
+export interface NoteCopyBlock {
+  label: string;
+  value: string;
+}
+
+export interface NoteImage {
+  fileName: string;
+  localPath?: string;
+  previewUrl?: string;
+  sizeBytes: number;
+  modifiedAt?: string;
+  driveFileId?: string;
+  localExists: boolean;
+  driveExists: boolean;
+  status: NoteSyncStatus;
+  isCover: boolean;
+}
+
+export interface NoteSection {
+  name: string;
+  displayName: string;
+  isDefault: boolean;
+  localExists: boolean;
+  driveFolderId?: string;
+  driveUrl?: string;
+  pin: NoteSectionPin;
+  noteCount: number;
+  outOfSyncCount: number;
+}
+
+export interface NoteCard {
+  id: string;
+  section: string;
+  folderName: string;
+  localDir?: string;
+  noteFilePath?: string;
+  driveFolderId?: string;
+  driveUrl?: string;
+  title: string;
+  context?: string;
+  status: NoteStatus;
+  dateTime: string;
+  createdAt?: string;
+  updatedAt?: string;
+  coverImage?: string;
+  coverUrl?: string;
+  images?: NoteImage[];
+  bodyMarkdown: string;
+  snippet?: string;
+  copyBlocks?: NoteCopyBlock[];
+  sessionId?: string;
+  pin: NoteSectionPin;
+  effectivePin: NoteSectionPin;
+  inheritedFrom?: string;
+  syncStatus: NoteSyncStatus;
+  outOfSyncFiles: number;
+  hasLocal: boolean;
+  hasDrive: boolean;
+}
+
+export interface NotesScanState {
+  localDir: string;
+  localExists: boolean;
+  driveFolderId?: string;
+  driveFolderName?: string;
+  driveConnected: boolean;
+  driveUrl?: string;
+  scannedAt: string;
+  lastSyncedAt?: string;
+  sections: NoteSection[];
+  notes: NoteCard[];
+  totalNotes: number;
+  usedCount: number;
+  outOfSyncCount: number;
+  localOnlyCount: number;
+  driveOnlyCount: number;
+  modifiedCount: number;
+  error?: string;
+}
+
+export interface NotesCreateRequest {
+  section: string;
+  title: string;
+  context?: string;
+  status?: NoteStatus;
+  bodyMarkdown?: string;
+  sessionId?: string;
+  dateTime?: string;
+  attachImagePaths?: string[];
+}
+
+export interface NotesSaveRequest {
+  id: string;
+  title: string;
+  context?: string;
+  status: NoteStatus;
+  coverImage?: string;
+  bodyMarkdown: string;
+  sessionId?: string;
+}
+
+export interface NotesActionResult {
+  action: string;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  message: string;
+  details?: string[];
+  state: NotesScanState;
+}
+
 export interface BootstrapState {
   version: string;
   baseDir: string;
@@ -1048,6 +1168,7 @@ export interface BootstrapState {
   brandBrain: BrandBrainState;
   obs: OBSScanState;
   assets: AssetsScanState;
+  notes?: NotesScanState;
   skillsSync?: SkillsScanState;
   update?: UpdateInfo;
   tasks: TaskItem[];

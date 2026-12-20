@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type stubRunner struct {
@@ -373,7 +374,7 @@ func TestStudioBlueprintTextRemoveAndStaleRecovery(t *testing.T) {
 		{ID: "a2", Name: "hero.png", Role: "hero", LocalPath: trashImg},
 	}
 	sess.RightPane.BlueprintLayers = []BlueprintLayer{
-		{Order: 1, Name: "Background", Role: "background", SourcePath: keepImg},
+		{Order: 1, Name: "Headline", Role: "text", Text: "TEST"},
 		{Order: 2, Name: "Hero Cutout", Role: "hero", SourcePath: trashImg},
 	}
 	sess.RightPane.Outputs = []OutputItem{
@@ -444,5 +445,111 @@ func TestStudioBlueprintTextRemoveAndStaleRecovery(t *testing.T) {
 	if recovered.Status != StatusWaitingInput || recovered.Pulse.CurrentTool != "" {
 		t.Fatalf("expected stale running session with checkpoint -> waiting_input and cleared tool, got status=%s tool=%q",
 			recovered.Status, recovered.Pulse.CurrentTool)
+	}
+}
+
+func TestStudioRemovalContextAndCacheBustedOutputs(t *testing.T) {
+	baseDir := t.TempDir()
+	skillsDir := filepath.Join(t.TempDir(), "agent-skills", "short-flow")
+	skillStore := store.NewSkillStore(baseDir, skillsDir)
+	if _, err := skillStore.EnsureFiles(); err != nil {
+		t.Fatal(err)
+	}
+	mediaSrv, err := media.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mediaSrv.Close()
+
+	assetDir := t.TempDir()
+	bgPath := filepath.Join(assetDir, "bg.png")
+	thumbPath := filepath.Join(assetDir, "thumb.png")
+	if err := os.WriteFile(bgPath, []byte("bg1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(thumbPath, []byte("thumb-v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var capturedPrompt string
+	var capturedInput TurnInputEnvelope
+	runner := &stubRunner{
+		handler: func(idx int, req ai.RunRequest) (ai.RawRunResult, error) {
+			capturedPrompt = req.Prompt
+			if rawIn, rErr := os.ReadFile(req.ContextPath); rErr == nil {
+				_ = json.Unmarshal(rawIn, &capturedInput)
+			}
+			// Simulate overwriting thumb.png with newer timestamp during tweaks.
+			if err := os.WriteFile(thumbPath, []byte("thumb-v2-tweaked"), 0o644); err != nil {
+				return ai.RawRunResult{}, err
+			}
+			newer := time.Now().Add(5 * time.Second)
+			_ = os.Chtimes(thumbPath, newer, newer)
+
+			out := map[string]any{
+				"turnSummary": "Tweaked thumbnail",
+				"rightPane": map[string]any{
+					"outputs": []map[string]any{
+						{"id": "p2-thumb-v2", "kind": "image", "title": "Tweaked PNG v2", "localPath": thumbPath, "badge": "PNG"},
+					},
+				},
+			}
+			raw, _ := json.Marshal(out)
+			return ai.RawRunResult{JSON: raw, ConversationID: "conv-rem"}, nil
+		},
+	}
+
+	mgr, err := NewManager(baseDir, runner, skillStore, mediaSrv, logs.New(filepath.Join(baseDir, "logs")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := mgr.CreateSession("thumbnail-only", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldURL := mgr.ResolvePreviewURL(thumbPath)
+	sess.RightPane.SelectedAssets = []SelectedAssetItem{{ID: "a1", Name: "bg.png", Role: "background", LocalPath: bgPath}}
+	sess.RightPane.BlueprintLayers = []BlueprintLayer{{Order: 1, Name: "BG Layer", Role: "background", SourcePath: bgPath}}
+	sess.RightPane.Outputs = []OutputItem{{ID: "p2-thumb-png", Kind: "image", Title: "Draft PNG", LocalPath: thumbPath, PreviewURL: oldURL}}
+	sess.Context = map[string]any{"keptBackgroundPath": bgPath, "game": "BGMI"}
+	mgr.mu.Lock()
+	err = mgr.saveSessionLocked(&sess)
+	mgr.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Removing asset a1 clears backing layer, removes keptBackgroundPath from Context, and logs UserRemovals.
+	afterRem, err := mgr.RemoveRightPaneItem(sess.ID, "asset", "a1", false)
+	if err != nil {
+		t.Fatalf("RemoveRightPaneItem failed: %v", err)
+	}
+	if len(afterRem.RightPane.BlueprintLayers) != 0 {
+		t.Fatalf("expected backing layer removed with asset, got %+v", afterRem.RightPane.BlueprintLayers)
+	}
+	if _, stillSet := afterRem.Context["keptBackgroundPath"]; stillSet {
+		t.Fatalf("expected stale keptBackgroundPath cleared from Context, got %+v", afterRem.Context)
+	}
+	if len(afterRem.UserRemovals) != 1 || !strings.Contains(afterRem.UserRemovals[0], "bg.png") {
+		t.Fatalf("expected UserRemovals recorded for bg.png, got %+v", afterRem.UserRemovals)
+	}
+
+	// Submitting next turn passes removals in prompt & input.json, and cache-busts replaced PNG deliverable URL.
+	afterTurn, err := mgr.SubmitTurn(context.Background(), SubmitTurnRequest{
+		SessionID: sess.ID,
+		WriteIn:   "Regenerate without bg.png",
+	}, AgentRunParams{Agent: store.AgentConfig{ID: "agy", Name: "Antigravity"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(capturedPrompt, "REMOVED these items") || len(capturedInput.UserRemovals) != 1 {
+		t.Fatalf("expected UserRemovals injected into prompt & input.json, prompt=%q removals=%+v", capturedPrompt, capturedInput.UserRemovals)
+	}
+	if len(afterTurn.RightPane.Outputs) != 1 {
+		t.Fatalf("expected same-path deliverable replaced cleanly (len=1), got %+v", afterTurn.RightPane.Outputs)
+	}
+	newURL := afterTurn.RightPane.Outputs[0].PreviewURL
+	if newURL == "" || newURL == oldURL || !strings.Contains(newURL, "?v=") {
+		t.Fatalf("expected cache-busted previewUrl distinct from oldURL (%q), got %q", oldURL, newURL)
 	}
 }

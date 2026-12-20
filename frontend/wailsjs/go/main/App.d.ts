@@ -3,6 +3,7 @@
 import {skillsync} from '../models';
 import {updater} from '../models';
 import {pipeline} from '../models';
+import {notes} from '../models';
 import {drive} from '../models';
 import {studio} from '../models';
 import {cache} from '../models';
@@ -21,6 +22,8 @@ export function ApproveDraft(arg1:string,arg2:number):Promise<pipeline.Snapshot>
 
 export function AttachLooseDraft(arg1:string,arg2:string):Promise<pipeline.Snapshot>;
 
+export function AttachNoteImages(arg1:string,arg2:Array<string>):Promise<notes.NoteCard>;
+
 export function BrowseDriveFolders(arg1:string):Promise<Array<drive.Item>>;
 
 export function BrowseStudioLocalFolder(arg1:string):Promise<studio.LocalBrowseResult>;
@@ -37,13 +40,21 @@ export function ConfirmSingleShort(arg1:string):Promise<pipeline.Snapshot>;
 
 export function ConnectGoogleDrive():Promise<main.BootstrapState>;
 
+export function ConnectNotesDriveFolder(arg1:string):Promise<notes.ScanState>;
+
 export function CreateAssetsCategory(arg1:string):Promise<assets.ScanState>;
 
 export function CreateDriveFolder(arg1:string,arg2:string):Promise<drive.Item>;
 
+export function CreateNote(arg1:notes.CreateNoteRequest):Promise<notes.NoteCard>;
+
+export function CreateNotesSection(arg1:string):Promise<notes.ScanState>;
+
 export function CreatePrivateSkillsDriveFolder(arg1:string):Promise<drive.Item>;
 
 export function CreateStudioSession(arg1:string,arg2:string,arg3:string):Promise<studio.Session>;
+
+export function DeleteNote(arg1:string,arg2:notes.TrashTarget):Promise<notes.ActionResult>;
 
 export function DetectExternalMeta(arg1:string):Promise<pipeline.Snapshot>;
 
@@ -68,6 +79,8 @@ export function GetAssetsScanState():Promise<assets.ScanState>;
 export function GetBootstrapState():Promise<main.BootstrapState>;
 
 export function GetCacheStats():Promise<cache.Stats>;
+
+export function GetNotesScanState():Promise<notes.ScanState>;
 
 export function GetOBSMigrationInfo(arg1:string):Promise<obs.MigrationInfo>;
 
@@ -121,6 +134,8 @@ export function OpenPath(arg1:string):Promise<void>;
 
 export function OpenSkillDir():Promise<void>;
 
+export function PickAndAttachNoteImages(arg1:string):Promise<notes.NoteCard>;
+
 export function PickAssetsLocalDir():Promise<assets.ScanState>;
 
 export function PickCacheDir():Promise<store.Settings>;
@@ -130,6 +145,8 @@ export function PickExtraContextDir():Promise<store.Settings>;
 export function PickLocalFilesForUpload():Promise<Array<main.LocalFileInfo>>;
 
 export function PickLocalPath(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function PickNotesLocalDir():Promise<notes.ScanState>;
 
 export function PickOBSLocalDir():Promise<obs.ScanState>;
 
@@ -151,6 +168,8 @@ export function PullAssetsDrive(arg1:boolean,arg2:Array<string>):Promise<assets.
 
 export function PullCustomDep(arg1:string,arg2:string,arg3:boolean):Promise<skillsync.ActionResult>;
 
+export function PullNotes(arg1:Array<string>,arg2:boolean):Promise<notes.ActionResult>;
+
 export function PullOBSItems(arg1:boolean,arg2:Array<string>):Promise<obs.ActionResult>;
 
 export function PullSkills(arg1:boolean,arg2:Array<string>):Promise<skillsync.ActionResult>;
@@ -158,6 +177,8 @@ export function PullSkills(arg1:boolean,arg2:Array<string>):Promise<skillsync.Ac
 export function PushAssetsLocal(arg1:Array<string>,arg2:Record<string, assets.ConflictResolution>):Promise<assets.ActionResult>;
 
 export function PushCustomDeps(arg1:Array<string>):Promise<skillsync.ActionResult>;
+
+export function PushNotes(arg1:Array<string>):Promise<notes.ActionResult>;
 
 export function PushOBSItems(arg1:Array<string>,arg2:Record<string, obs.ConflictResolution>):Promise<obs.ActionResult>;
 
@@ -172,6 +193,8 @@ export function ReloadAgents():Promise<Array<store.AgentStatus>>;
 export function RelocateSkillCustomDep(arg1:string,arg2:string):Promise<skillsync.ScanState>;
 
 export function RemoveCustomSkillSource(arg1:string):Promise<skillsync.ScanState>;
+
+export function RemoveNoteImage(arg1:string,arg2:string):Promise<notes.NoteCard>;
 
 export function RemoveStudioRightPaneItem(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<studio.Session>;
 
@@ -211,6 +234,12 @@ export function SaveBrandProfile(arg1:store.BrandProfile,arg2:string):Promise<ma
 
 export function SaveChannelProfile(arg1:string):Promise<void>;
 
+export function SaveNote(arg1:notes.SaveNoteRequest):Promise<notes.NoteCard>;
+
+export function SaveNotePastedImage(arg1:string,arg2:string,arg3:string):Promise<notes.NoteCard>;
+
+export function SaveNotesConfig(arg1:string,arg2:string,arg3:string):Promise<notes.ScanState>;
+
 export function SaveOBSConfig(arg1:string,arg2:string,arg3:string,arg4:boolean,arg5:boolean):Promise<obs.ScanState>;
 
 export function SaveSettings(arg1:store.Settings):Promise<store.Settings>;
@@ -219,7 +248,11 @@ export function SaveShortMetadata(arg1:string,arg2:ai.MetaData,arg3:boolean,arg4
 
 export function SaveSkillsConfig(arg1:string,arg2:string,arg3:boolean,arg4:boolean,arg5:Array<store.SkillSourceConfig>):Promise<skillsync.ScanState>;
 
+export function SaveStudioSessionToNote(arg1:string,arg2:string):Promise<notes.NoteCard>;
+
 export function ScanAssetsWithDrive():Promise<assets.ScanState>;
+
+export function ScanNotesWithDrive():Promise<notes.ScanState>;
 
 export function ScanOBSWithDrive():Promise<obs.ScanState>;
 
@@ -228,6 +261,14 @@ export function ScanSkillsWithDrive():Promise<skillsync.ScanState>;
 export function SelectDriveRoot(arg1:string,arg2:string):Promise<main.BootstrapState>;
 
 export function SetAssetsFolderPin(arg1:string,arg2:assets.FolderPin,arg3:boolean):Promise<assets.ActionResult>;
+
+export function SetNoteCoverImage(arg1:string,arg2:string):Promise<notes.NoteCard>;
+
+export function SetNotePin(arg1:string,arg2:notes.SectionPin,arg3:boolean):Promise<notes.ActionResult>;
+
+export function SetNoteStatus(arg1:string,arg2:notes.NoteStatus):Promise<notes.NoteCard>;
+
+export function SetNotesSectionPin(arg1:string,arg2:notes.SectionPin):Promise<notes.ScanState>;
 
 export function SetOBSFolderPin(arg1:string,arg2:obs.FolderPin,arg3:boolean):Promise<obs.ActionResult>;
 

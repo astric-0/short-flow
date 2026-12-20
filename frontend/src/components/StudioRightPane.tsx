@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Layers,
   Sparkles,
+  StickyNote,
   Trash2,
   Wand2,
   X,
@@ -31,6 +32,7 @@ interface StudioRightPaneProps {
   onOpenExternalUrl: (url: string) => Promise<void>;
   onQuickPrompt: (text: string) => void;
   onRestartPhase: (phaseId: string) => Promise<void>;
+  onSaveToNotes?: () => Promise<void>;
   onRemoveItem: (
     kind: 'asset' | 'layer' | 'output',
     itemId: string,
@@ -129,9 +131,12 @@ export function StudioRightPane({
   onOpenExternalUrl,
   onQuickPrompt,
   onRestartPhase,
+  onSaveToNotes,
   onRemoveItem,
 }: StudioRightPaneProps) {
   const [copiedId, setCopiedId] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+  const [savedNoteMsg, setSavedNoteMsg] = useState('');
   const [zoomImg, setZoomImg] = useState<{ title: string; url: string; path?: string } | null>(null);
   const [selectedTab, setSelectedTab] = useState<string>('all');
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
@@ -253,17 +258,42 @@ export function StudioRightPane({
         className="px-3.5 py-2.5 border-b space-y-2 shrink-0"
         style={{ borderColor: 'var(--border-main)' }}
       >
-        <div>
-          <div className="flex items-center gap-1.5">
-            <Wand2 size={13} style={{ color: 'var(--accent)' }} />
-            <h3 className="text-xs font-semibold truncate">
-              {rightPane?.title || 'Dynamic Blueprint & Outputs'}
-            </h3>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <Wand2 size={13} style={{ color: 'var(--accent)' }} />
+              <h3 className="text-xs font-semibold truncate">
+                {rightPane?.title || 'Dynamic Blueprint & Outputs'}
+              </h3>
+            </div>
+            {rightPane?.subtitle && (
+              <p className="text-[10px] mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
+                {rightPane.subtitle}
+              </p>
+            )}
           </div>
-          {rightPane?.subtitle && (
-            <p className="text-[10px] mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
-              {rightPane.subtitle}
-            </p>
+          {onSaveToNotes && !isEmpty && (
+            <button
+              type="button"
+              disabled={savingNote}
+              onClick={async () => {
+                setSavingNote(true);
+                setSavedNoteMsg('');
+                try {
+                  await onSaveToNotes();
+                  setSavedNoteMsg('Saved');
+                  setTimeout(() => setSavedNoteMsg(''), 2500);
+                } finally {
+                  setSavingNote(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-medium hover:border-sky-400/50 cursor-pointer shrink-0 disabled:opacity-45"
+              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+              title="Save Package to Notes: Export current outputs and generated images into a ShortFlow Note folder"
+            >
+              <StickyNote size={11} style={{ color: 'var(--accent)' }} />
+              <span>{savingNote ? 'Saving...' : savedNoteMsg || 'Save Note'}</span>
+            </button>
           )}
         </div>
 
@@ -692,7 +722,12 @@ export function StudioRightPane({
                         style={{ borderColor: 'var(--border-main)' }}
                         title="Expand Preview: Click to view full image"
                       >
-                        <img src={out.previewUrl} alt={out.title} className="w-full max-h-52 object-contain bg-black/40" />
+                        <img
+                          key={`${out.id}:${out.previewUrl}`}
+                          src={out.previewUrl}
+                          alt={out.title}
+                          className="w-full max-h-52 object-contain bg-black/40"
+                        />
                       </button>
                     )}
 

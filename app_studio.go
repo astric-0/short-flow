@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"short-flow/internal/notes"
 	"short-flow/internal/studio"
 	"strings"
 )
@@ -52,18 +53,28 @@ func (a *App) RunStudioTurn(req studio.SubmitTurnRequest) (studio.Session, error
 		return studio.Session{}, fmt.Errorf("active agent %q not found in agents.json", cfg.ActiveAgentID)
 	}
 	model := cfg.AgentModels[ag.ID]
+	var recentNotes []notes.NoteSummary
+	if a.notesMgr != nil {
+		recentNotes = a.notesMgr.SummariesForAI(a.currentNotesConfig(), 15)
+	}
 	params := studio.AgentRunParams{
 		Agent:              ag,
 		Model:              model,
 		Effort:             cfg.AgentEffort,
 		AssetsRootDir:      cfg.AssetsLocalDir,
+		NotesRootDir:       cfg.NotesLocalDir,
+		RecentNotes:        recentNotes,
 		ChannelProfilePath: a.skill.Status().ChannelProfilePath,
 		ExtraDirs:          cfg.ExtraContextDirs,
 		HydrateAsset: func(ctx context.Context, itemKey string) (studio.TurnAttachment, error) {
 			return a.hydrateStudioAssetWithCtx(ctx, itemKey)
 		},
 	}
-	return a.studio.SubmitTurn(a.baseCtx(), req, params)
+	sess, err := a.studio.SubmitTurn(a.baseCtx(), req, params)
+	if a.notesMgr != nil {
+		a.emitNotes(a.GetNotesScanState())
+	}
+	return sess, err
 }
 
 // StopStudioRun immediately cancels an active agent turn in AI Studio.

@@ -39,6 +39,9 @@ type Settings struct {
 	AssetsLocalDir        string              `json:"assetsLocalDir"`
 	AssetsDriveFolderID   string              `json:"assetsDriveFolderId"`
 	AssetsDriveFolderName string              `json:"assetsDriveFolderName"`
+	NotesLocalDir         string              `json:"notesLocalDir"`
+	NotesDriveFolderID    string              `json:"notesDriveFolderId"`
+	NotesDriveFolderName  string              `json:"notesDriveFolderName"`
 	SkillsDriveFolderID   string              `json:"skillsDriveFolderId"`
 	SkillsDriveFolderName string              `json:"skillsDriveFolderName"`
 	SkillsIncludeEnv      bool                `json:"skillsIncludeEnv"`
@@ -83,12 +86,14 @@ func DefaultSettings(baseDir string) Settings {
 		InitialEditor:       "editor-1",
 		CacheDir:            filepath.Join(baseDir, "cache"),
 		MaxCacheGB:          10,
-		ActiveAgentID:       "agy",
-		AgentEffort:         "",
-		AgentModels:         map[string]string{},
-		ExtraContextDirs:    []string{},
-		OBSOrganizeLocal:    true,
-		SkillsAutoManifest:  true,
+		ActiveAgentID:        "agy",
+		AgentEffort:          "",
+		AgentModels:          map[string]string{},
+		ExtraContextDirs:     []string{},
+		OBSOrganizeLocal:     true,
+		NotesLocalDir:        filepath.Join(baseDir, "notes"),
+		NotesDriveFolderName: "notes",
+		SkillsAutoManifest:   true,
 		SkillsSources:       DefaultSkillSources(baseDir),
 		AutoCheckUpdates:    true,
 	}
@@ -233,6 +238,14 @@ func normalizeSettings(in Settings, baseDir string) Settings {
 	}
 	if in.AssetsLocalDir != "" {
 		in.AssetsLocalDir = filepath.Clean(in.AssetsLocalDir)
+	}
+	if strings.TrimSpace(in.NotesLocalDir) == "" {
+		in.NotesLocalDir = def.NotesLocalDir
+	} else {
+		in.NotesLocalDir = filepath.Clean(in.NotesLocalDir)
+	}
+	if strings.TrimSpace(in.NotesDriveFolderName) == "" {
+		in.NotesDriveFolderName = def.NotesDriveFolderName
 	}
 	in.ExtraContextDirs = cleanUniqueDirs(in.ExtraContextDirs)
 	in.SkillsSources = normalizeSkillSources(in.SkillsSources, baseDir)

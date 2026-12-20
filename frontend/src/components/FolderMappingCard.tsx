@@ -53,7 +53,7 @@ export function FolderMappingCard({
   return (
     <>
       <div
-        className="rounded-2xl border overflow-hidden shrink-0"
+        className="rounded-2xl border overflow-hidden shrink-0 text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div
@@ -134,23 +134,23 @@ export function FolderMappingCard({
         </div>
 
         {expanded && (
-          <div className="p-4 space-y-3">
+          <div className="p-3 space-y-2.5 text-[11px]">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="font-medium block">{localLabel}</label>
-                <div className="flex items-center gap-2">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium block">{localLabel}</label>
+                <div className="flex items-center gap-1.5">
                   <input
                     type="text"
                     readOnly
                     value={localDir || ''}
                     placeholder={localPlaceholder}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border outline-none text-[11px]"
+                    className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border outline-none text-[11px]"
                     style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                   />
                   <button
                     type="button"
                     onClick={onPickLocalDir}
-                    className="px-3 py-1.5 rounded-lg border hover:opacity-85 shrink-0"
+                    className="px-2.5 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85 shrink-0 cursor-pointer"
                     style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                   >
                     Choose...
@@ -159,24 +159,24 @@ export function FolderMappingCard({
                     <button
                       type="button"
                       onClick={() => onOpenLocalPath(localDir)}
-                      className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
+                      className="p-1.5 rounded-lg border hover:opacity-85 shrink-0 cursor-pointer"
                       style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                       title="Open Local Folder"
                     >
-                      <FolderOpen size={13} />
+                      <FolderOpen size={12} />
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="font-medium block">Destination Google Drive Folder</label>
-                <div className="flex items-center gap-2">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium block">Destination Google Drive Folder</label>
+                <div className="flex items-center gap-1.5">
                   <div
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border flex items-center gap-2 text-[11px] truncate"
+                    className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border flex items-center gap-2 text-[11px] truncate"
                     style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                   >
-                    <Cloud size={13} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                    <Cloud size={12} style={{ color: 'var(--accent)' }} className="shrink-0" />
                     <span className="truncate">
                       {driveFolderName || (driveFolderId ? driveFolderId : 'Select a Google Drive folder...')}
                     </span>
@@ -185,7 +185,7 @@ export function FolderMappingCard({
                     <button
                       type="button"
                       onClick={onJumpToSetup}
-                      className="px-3 py-1.5 rounded-lg border font-medium hover:opacity-85 shrink-0"
+                      className="px-2.5 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85 shrink-0 cursor-pointer"
                       style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
                     >
                       Connect Drive
@@ -198,7 +198,7 @@ export function FolderMappingCard({
                           setPickerErr('');
                           setPickerOpen(true);
                         }}
-                        className="px-3 py-1.5 rounded-lg border hover:opacity-85 shrink-0"
+                        className="px-2.5 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85 shrink-0 cursor-pointer"
                         style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                       >
                         Map Drive Folder...
@@ -209,11 +209,11 @@ export function FolderMappingCard({
                           onClick={() =>
                             onOpenExternalUrl(`https://drive.google.com/drive/folders/${driveFolderId}`)
                           }
-                          className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
+                          className="p-1.5 rounded-lg border hover:opacity-85 shrink-0 cursor-pointer"
                           style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                           title="Open Mapped Folder in Google Drive"
                         >
-                          <ExternalLink size={13} />
+                          <ExternalLink size={12} />
                         </button>
                       )}
                     </>

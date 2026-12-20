@@ -84,7 +84,7 @@ func (m *Manager) ListWorkflows() []WorkflowPreset {
 		{
 			ID:           "go-live-prep",
 			Name:         "Go-Live Prep",
-			Description:  "Full 3-phase stream prep: Packaging copy + Photopea/AI thumbnail blueprint + Promo & Notion export.",
+			Description:  "Full 3-phase stream prep: Packaging copy + Photopea/AI thumbnail blueprint + Promo & Notes save.",
 			DefaultSkill: "shortflow-go-live-prep",
 			Badge:        "3-Phase",
 		},
@@ -98,9 +98,9 @@ func (m *Manager) ListWorkflows() []WorkflowPreset {
 		{
 			ID:           "packaging-only",
 			Name:         "Title & Copy",
-			Description:  "Fast packaging session for Title, Thumbnail Text, Description, Tags, and Pinned Comment.",
+			Description:  "Full packaging session: Title, Thumbnail Concept, Description, Tags, Pinned Comment, Promo & Notes save.",
 			DefaultSkill: "shortflow-packaging-only",
-			Badge:        "Copy",
+			Badge:        "Copy+",
 		},
 	}
 }
@@ -183,7 +183,7 @@ func (m *Manager) CreateSession(workflowID, title, initialPrompt string) (Sessio
 		phases = []PhaseNode{
 			{ID: "phase-1", Title: "Packaging & Hooks", Status: "active"},
 			{ID: "phase-2", Title: "Thumbnail Studio", Status: "pending"},
-			{ID: "phase-3", Title: "Promo & Notion Save", Status: "pending"},
+			{ID: "phase-3", Title: "Promo & Save to Notes", Status: "pending"},
 		}
 		activePhaseID = "phase-1"
 		rightTitle = "Stream Package & Thumbnail Blueprint"
@@ -198,9 +198,10 @@ func (m *Manager) CreateSession(workflowID, title, initialPrompt string) (Sessio
 		phases = []PhaseNode{
 			{ID: "phase-1", Title: "Discovery & Angles", Status: "active"},
 			{ID: "phase-2", Title: "Final Copy", Status: "pending"},
+			{ID: "phase-3", Title: "Promo & Save to Notes", Status: "pending"},
 		}
 		activePhaseID = "phase-1"
-		rightTitle = "Title, Description & Tags"
+		rightTitle = "Title, Copy, Promo & Notes"
 	default:
 		phases = []PhaseNode{
 			{ID: "phase-1", Title: "Framing & Discovery", Status: "active"},
@@ -231,11 +232,11 @@ func (m *Manager) CreateSession(workflowID, title, initialPrompt string) (Sessio
 				{ID: "ai-blend", Label: "AI Full-Blend (.PNG)", Hint: "Cohesive full-scene blend anchored to your kept assets"},
 			}
 		case "packaging-only":
-			qPrompt = "What video or stream are we packaging copy for?"
-			qPlaceholder = "Topic, game, vibes, or paste rough notes..."
+			qPrompt = "What video or stream are we packaging copy & promo for?"
+			qPlaceholder = "Topic, game, vibes, Day # if ongoing series, or paste rough notes..."
 			opts = []QuestionOption{
-				{ID: "live-stream", Label: "YouTube Livestream", Hint: "Title, Description, Studio Tags & Pinned Chat"},
-				{ID: "yt-short", Label: "YouTube Short", Hint: "Short high-retention hook, caption & tags"},
+				{ID: "live-stream", Label: "YouTube Livestream", Hint: "Title, Description, Studio Tags, Pinned Chat, Promo & Save to Notes", Recommended: true},
+				{ID: "yt-short", Label: "YouTube Short", Hint: "Retention/loop critique, Hook, Caption, Tags & Promo"},
 			}
 		}
 		pending = []QuestionItem{
@@ -366,6 +367,10 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		branched = true
 	}
 
+	if len(resolvedAtts) > 0 && len(sess.UserRemovals) > 0 {
+		sess.UserRemovals = filterOutReattachedRemovals(sess.UserRemovals, resolvedAtts)
+	}
+
 	inEnv := TurnInputEnvelope{
 		SchemaVersion:      1,
 		SessionID:          sess.ID,
@@ -373,6 +378,8 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		TurnNumber:         turnNumber,
 		BranchedFromReset:  branched,
 		AssetsRootDir:      params.AssetsRootDir,
+		NotesRootDir:       params.NotesRootDir,
+		RecentNotes:        params.RecentNotes,
 		ChannelProfilePath: params.ChannelProfilePath,
 		StudioSkillPath:    studioSkillPath,
 		WorkflowSkillPath:  workflowSkillPath,
@@ -386,6 +393,7 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		ActiveSubPhaseID:   sess.ActiveSubPhaseID,
 		CurrentRightPane:   sess.RightPane,
 		LockedContext:      sess.Context,
+		UserRemovals:       append([]string(nil), sess.UserRemovals...),
 		UICapabilities:     buildUICapabilities(),
 	}
 	rawIn, err := json.MarshalIndent(inEnv, "", "  ")
@@ -419,6 +427,9 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 	extraDirs := append([]string(nil), params.ExtraDirs...)
 	if params.AssetsRootDir != "" {
 		extraDirs = append(extraDirs, params.AssetsRootDir)
+	}
+	if params.NotesRootDir != "" {
+		extraDirs = append(extraDirs, params.NotesRootDir)
 	}
 	if params.ChannelProfilePath != "" {
 		extraDirs = append(extraDirs, filepath.Dir(params.ChannelProfilePath))
@@ -567,6 +578,7 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 	if env.RightPane != nil {
 		ApplyRightPanePatch(&sess.RightPane, env.RightPane, sess.ActivePhaseID, m.ResolvePreviewURL)
 	}
+	m.refreshSessionPreviews(&sess)
 	for k, v := range env.ContextPatch {
 		if sess.Context == nil {
 			sess.Context = map[string]any{}
@@ -680,6 +692,7 @@ func (m *Manager) JumpToCheckpoint(sessionID, checkpointID string) (Session, err
 	sess.PendingQuestions = cloneQuestions(cp.QuestionsSnapshot)
 	sess.RightPane = cloneRightPane(cp.RightPaneSnapshot)
 	sess.Context = cloneContextMap(cp.ContextSnapshot)
+	sess.UserRemovals = nil
 	sess.Checkpoints = append([]Checkpoint(nil), sess.Checkpoints[:idx+1]...)
 	sess.Status = StatusWaitingInput
 	sess.LastError = ""
@@ -820,12 +833,17 @@ func (m *Manager) ResolvePreviewURL(localPath string) string {
 		return ""
 	}
 	clean := filepath.Clean(localPath)
-	if !isImageFilePath(clean) || !fileExistsRegular(clean) {
+	st, err := os.Stat(clean)
+	if err != nil || st.IsDir() || !isImageFilePath(clean) {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(strings.ToLower(clean)))
 	key := "studio/" + hex.EncodeToString(sum[:8]) + "_" + filepath.Base(clean)
-	return m.media.Register(key, clean)
+	base := m.media.Register(key, clean)
+	if base == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s?v=%d", base, st.ModTime().UTC().UnixNano())
 }
 
 // ResolvePreviewURLs resolves loopback image preview URLs for a batch of local file paths (non-destructive, local-only).
@@ -1027,6 +1045,17 @@ func (m *Manager) RemoveRightPaneItem(sessionID, kind, itemID string, deleteLoca
 			next = append(next, a)
 		}
 		sess.RightPane.SelectedAssets = next
+		if localTarget != "" {
+			cleanAsset := filepath.Clean(localTarget)
+			keptLayers := sess.RightPane.BlueprintLayers[:0]
+			for _, l := range sess.RightPane.BlueprintLayers {
+				if l.SourcePath != "" && strings.EqualFold(filepath.Clean(l.SourcePath), cleanAsset) {
+					continue
+				}
+				keptLayers = append(keptLayers, l)
+			}
+			sess.RightPane.BlueprintLayers = keptLayers
+		}
 	case "layer":
 		next := make([]BlueprintLayer, 0, len(sess.RightPane.BlueprintLayers))
 		for _, l := range sess.RightPane.BlueprintLayers {
@@ -1092,8 +1121,24 @@ func (m *Manager) RemoveRightPaneItem(sessionID, kind, itemID string, deleteLoca
 		})
 	}
 
+	// Track removal explicitly for the agent and clean stale Context references if no longer used anywhere in RightPane.
+	removalEntry := fmt.Sprintf("Removed %s %q", normKind, label)
+	if strings.TrimSpace(localTarget) != "" {
+		cleanTarget := filepath.Clean(localTarget)
+		removalEntry = fmt.Sprintf("Removed %s %q (%s)", normKind, label, cleanTarget)
+		if !isPathReferencedInRightPane(sess.RightPane, cleanTarget) && sess.Context != nil {
+			for k, v := range sess.Context {
+				if vs, ok := v.(string); ok && strings.TrimSpace(vs) != "" && strings.EqualFold(filepath.Clean(vs), cleanTarget) {
+					delete(sess.Context, k)
+				}
+			}
+		}
+	}
+	sess.UserRemovals = appendUniqueRemoval(sess.UserRemovals, removalEntry)
+
 	if n := len(sess.Checkpoints); n > 0 {
 		sess.Checkpoints[n-1].RightPaneSnapshot = cloneRightPane(sess.RightPane)
+		sess.Checkpoints[n-1].ContextSnapshot = cloneContextMap(sess.Context)
 	}
 	sess.UpdatedAt = now
 	if err := m.saveSessionLocked(&sess); err != nil {
@@ -1347,7 +1392,60 @@ func buildStudioTurnPrompt(in TurnInputEnvelope) string {
 	b.WriteString("5. Do NOT call ask_question (no terminal prompt exists). Instead, write one valid JSON TurnOutputEnvelope object to: ")
 	b.WriteString(in.OutputPath)
 	b.WriteByte('\n')
+	if len(in.UserRemovals) > 0 {
+		b.WriteString("6. IMPORTANT — User explicitly REMOVED these items from the Right Pane Blueprint; DO NOT use, place in Photopea/AI, or re-add them unless re-attached in attachments[]:\n")
+		for _, r := range in.UserRemovals {
+			b.WriteString("   - ")
+			b.WriteString(r)
+			b.WriteByte('\n')
+		}
+	}
 	return b.String()
+}
+
+func isPathReferencedInRightPane(rp RightPaneState, cleanPath string) bool {
+	for _, a := range rp.SelectedAssets {
+		if a.LocalPath != "" && strings.EqualFold(filepath.Clean(a.LocalPath), cleanPath) {
+			return true
+		}
+	}
+	for _, l := range rp.BlueprintLayers {
+		if l.SourcePath != "" && strings.EqualFold(filepath.Clean(l.SourcePath), cleanPath) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUniqueRemoval(existing []string, entry string) []string {
+	for _, e := range existing {
+		if strings.EqualFold(e, entry) {
+			return existing
+		}
+	}
+	out := append(existing, entry)
+	if len(out) > 25 {
+		out = out[len(out)-25:]
+	}
+	return out
+}
+
+func filterOutReattachedRemovals(existing []string, atts []TurnAttachment) []string {
+	out := make([]string, 0, len(existing))
+	for _, rem := range existing {
+		lowerRem := strings.ToLower(rem)
+		reattached := false
+		for _, a := range atts {
+			if a.LocalPath != "" && strings.Contains(lowerRem, strings.ToLower(filepath.Clean(a.LocalPath))) {
+				reattached = true
+				break
+			}
+		}
+		if !reattached {
+			out = append(out, rem)
+		}
+	}
+	return out
 }
 
 func buildUICapabilities() map[string]any {

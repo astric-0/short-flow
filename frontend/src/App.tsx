@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, onWailsEvent } from './api';
 import { AssetsSyncView } from './components/AssetsSyncView';
 import { DraftsView } from './components/DraftsView';
+import { NotesView } from './components/NotesView';
 import { OBSSyncView } from './components/OBSSyncView';
 import { OnboardingView } from './components/OnboardingView';
 import { SettingsModal } from './components/SettingsModal';
@@ -22,6 +23,8 @@ import type {
   FeedbackNote,
   MetaData,
   NavSection,
+  NoteCard,
+  NotesScanState,
   OAuthStatus,
   OBSConflictResolution,
   OBSFolderPin,
@@ -77,6 +80,7 @@ export function App() {
   const [connectingDrive, setConnectingDrive] = useState(false);
   const [obsScanning, setObsScanning] = useState(false);
   const [assetsScanning, setAssetsScanning] = useState(false);
+  const [notesScanning, setNotesScanning] = useState(false);
   const [skillsScanning, setSkillsScanning] = useState(false);
 
   const refreshBootstrap = useCallback(async () => {
@@ -154,6 +158,22 @@ export function App() {
           : prev
       );
     });
+    const unsubNotes = onWailsEvent<NotesScanState>('shortflow:notes', (notes) => {
+      setBoot((prev) =>
+        prev
+          ? {
+              ...prev,
+              notes,
+              settings: {
+                ...prev.settings,
+                notesLocalDir: notes.localDir,
+                notesDriveFolderId: notes.driveFolderId,
+                notesDriveFolderName: notes.driveFolderName,
+              },
+            }
+          : prev
+      );
+    });
     const unsubSkills = onWailsEvent<SkillsScanState>('shortflow:skills', (skillsSync) => {
       if (!skillsSync?.config) return;
       setBoot((prev) =>
@@ -201,6 +221,7 @@ export function App() {
       if (typeof unsubActivity === 'function') unsubActivity();
       if (typeof unsubOBS === 'function') unsubOBS();
       if (typeof unsubAssets === 'function') unsubAssets();
+      if (typeof unsubNotes === 'function') unsubNotes();
       if (typeof unsubSkills === 'function') unsubSkills();
       if (typeof unsubUpdate === 'function') unsubUpdate();
       if (typeof unsubCache === 'function') unsubCache();
@@ -311,6 +332,8 @@ export function App() {
         api.scanOBSWithDrive().catch(() => {});
       } else if (section === 'assets') {
         api.scanAssetsWithDrive().catch(() => {});
+      } else if (section === 'notes') {
+        api.scanNotesWithDrive().catch(() => {});
       } else if (section === 'skills') {
         api.scanSkillsWithDrive().catch(() => {});
       }
@@ -624,6 +647,47 @@ export function App() {
     return res;
   };
 
+  const applyNotesScan = (notes: NotesScanState) => {
+    setBoot((prev) =>
+      prev
+        ? {
+            ...prev,
+            notes,
+            settings: {
+              ...prev.settings,
+              notesLocalDir: notes.localDir,
+              notesDriveFolderId: notes.driveFolderId,
+              notesDriveFolderName: notes.driveFolderName,
+            },
+          }
+        : prev
+    );
+  };
+
+  const handleRefreshNotesScan = async () => {
+    setNotesScanning(true);
+    try {
+      applyNotesScan(await api.scanNotesWithDrive());
+    } finally {
+      setNotesScanning(false);
+    }
+  };
+
+  const handleOpenNoteInStudio = async (note: NoteCard) => {
+    const wf = note.section.toLowerCase() === 'streams' ? 'go-live-prep' : 'adhoc';
+    const created = await api.createStudioSession(wf, note.title, '');
+    setBoot((prev) =>
+      prev
+        ? {
+            ...prev,
+            studioSessions: [created, ...(prev.studioSessions ?? []).filter((s) => s.id !== created.id)],
+          }
+        : prev
+    );
+    setActiveStudioSessionId(created.id);
+    setSection('studio');
+  };
+
   const handlePickAssetsLocalDir = async () => {
     applyAssetsScan(await api.pickAssetsLocalDir());
   };
@@ -746,6 +810,7 @@ export function App() {
           pipeline={boot.pipeline}
           obs={boot.obs}
           assets={boot.assets}
+          notes={boot.notes}
           skillsSync={boot.skillsSync}
         />
 
@@ -832,6 +897,102 @@ export function App() {
               onCancelTask={(id) => api.cancelTask(id)}
               onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
               onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
+              onOpenPath={(p) => api.openPath(p)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+              onJumpToSetup={() => setSection('setup')}
+            />
+          )}
+
+          {section === 'notes' && (
+            <NotesView
+              scan={
+                boot.notes ?? {
+                  localDir: boot.settings.notesLocalDir || '',
+                  localExists: false,
+                  driveConnected: false,
+                  scannedAt: '',
+                  sections: [],
+                  notes: [],
+                  totalNotes: 0,
+                  usedCount: 0,
+                  outOfSyncCount: 0,
+                  localOnlyCount: 0,
+                  driveOnlyCount: 0,
+                  modifiedCount: 0,
+                }
+              }
+              driveConnected={driveConnected}
+              scanning={notesScanning}
+              onRefreshScan={handleRefreshNotesScan}
+              onPickLocalDir={async () => applyNotesScan(await api.pickNotesLocalDir())}
+              onSaveConfig={async (localDir, driveId, driveName) =>
+                applyNotesScan(await api.saveNotesConfig(localDir, driveId, driveName))
+              }
+              onConnectDriveFolder={async (name) =>
+                applyNotesScan(await api.connectNotesDriveFolder(name))
+              }
+              onCreateSection={async (name) => applyNotesScan(await api.createNotesSection(name))}
+              onSetSectionPin={async (sec, pin) =>
+                applyNotesScan(await api.setNotesSectionPin(sec, pin))
+              }
+              onSetNotePin={async (id, pin, cleanup) => {
+                const res = await api.setNotePin(id, pin, cleanup);
+                if (res?.state) applyNotesScan(res.state);
+                return res;
+              }}
+              onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
+              onCreateDriveFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
+              onCreateNote={async (req) => {
+                const card = await api.createNote(req);
+                applyNotesScan(await api.getNotesScanState());
+                return card;
+              }}
+              onSaveNote={async (req) => {
+                const card = await api.saveNote(req);
+                applyNotesScan(await api.getNotesScanState());
+                return card;
+              }}
+              onSetNoteStatus={async (id, st) => {
+                const card = await api.setNoteStatus(id, st);
+                applyNotesScan(await api.getNotesScanState());
+                return card;
+              }}
+              onPickAttachImages={async (id) => {
+                const card = await api.pickAndAttachNoteImages(id);
+                applyNotesScan(await api.getNotesScanState());
+                return card;
+              }}
+              onSavePastedImage={async (id, fn, b64) => {
+                const card = await api.saveNotePastedImage(id, fn, b64);
+                applyNotesScan(await api.getNotesScanState());
+                return card;
+              }}
+              onRemoveImage={async (id, fn) => {
+                const card = await api.removeNoteImage(id, fn);
+                applyNotesScan(await api.getNotesScanState());
+                return card;
+              }}
+              onSetCoverImage={async (id, fn) => {
+                const card = await api.setNoteCoverImage(id, fn);
+                applyNotesScan(await api.getNotesScanState());
+                return card;
+              }}
+              onDeleteNote={async (id, target) => {
+                const res = await api.deleteNote(id, target);
+                if (res?.state) applyNotesScan(res.state);
+                return res;
+              }}
+              onPushNotes={async (ids) => {
+                const res = await api.pushNotes(ids);
+                if (res?.state) applyNotesScan(res.state);
+                return res;
+              }}
+              onPullNotes={async (ids, confirm) => {
+                const res = await api.pullNotes(ids, confirm);
+                if (res?.state) applyNotesScan(res.state);
+                return res;
+              }}
+              onOpenInStudio={handleOpenNoteInStudio}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
               onJumpToSetup={() => setSection('setup')}
@@ -960,6 +1121,10 @@ export function App() {
               onRemoveRightPaneItem={(sid, kind, itemId, del) =>
                 api.removeStudioRightPaneItem(sid, kind, itemId, del)
               }
+              onSaveToNotes={async (sid, sec) => {
+                await api.saveStudioSessionToNote(sid, sec);
+                applyNotesScan(await api.getNotesScanState());
+              }}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
             />

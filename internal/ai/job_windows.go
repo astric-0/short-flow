@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -22,19 +21,14 @@ func newKillOnCloseJob() (*jobObject, error) {
 	if err != nil {
 		return nil, err
 	}
-	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	_, err = windows.SetInformationJobObject(
-		h,
-		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)),
-		uint32(unsafe.Sizeof(info)),
-	)
-	if err != nil {
-		_ = windows.CloseHandle(h)
-		return nil, err
-	}
 	return &jobObject{handle: h}, nil
+}
+
+// terminate kills every process still running in the Job Object (used only on cancel/timeout).
+func (j *jobObject) terminate() {
+	if j != nil && j.handle != 0 {
+		_ = windows.TerminateJobObject(j.handle, 1)
+	}
 }
 
 func (j *jobObject) assignPID(pid int) error {
