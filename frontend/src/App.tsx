@@ -3,6 +3,7 @@ import { api, onWailsEvent } from './api';
 import { AssetsSyncView } from './components/AssetsSyncView';
 import { ClipsStudioView } from './components/ClipsStudioView';
 import { DraftsView } from './components/DraftsView';
+import { EditorView } from './components/EditorView';
 import { NotesView } from './components/NotesView';
 import { OBSSyncView } from './components/OBSSyncView';
 import { OnboardingView } from './components/OnboardingView';
@@ -1072,6 +1073,23 @@ export function App() {
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
               onCancelTask={(id) => api.cancelTask(id)}
               onJumpToSetup={() => setSection('setup')}
+            />
+          )}
+
+          {section === 'editor' && (
+            <EditorView
+              assets={boot.assets}
+              clipsScan={boot.clips}
+              onRefreshMergedAssets={async () => {
+                applyAssetsScan(await api.scanAssetsWithDrive());
+              }}
+              onBrowseLocalFolder={(dirPath) => api.browseStudioLocalFolder(dirPath)}
+              onPickLocalFolder={(defaultDir) => api.pickStudioLocalFolder(defaultDir)}
+              onHydrateAsset={(key) => api.hydrateStudioAsset(key)}
+              onResolveLocalURL={(p) => api.resolveStudioLocalFileUrl(p)}
+              onResolveBatchURLs={(paths) => api.resolveStudioAssetThumbnails(paths)}
+              onOpenPath={(p) => api.openPath(p)}
+              onOpenExport={() => setUploadOpen(true)}
             />
           )}
 

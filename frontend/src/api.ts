@@ -19,6 +19,18 @@ import type {
   ClipsScanState,
   ClipToolPaths,
   DriveItem,
+  EditorBGMConfig,
+  EditorBriefTurnResult,
+  EditorChatMessage,
+  EditorClipItem,
+  EditorDirectorState,
+  EditorFormatMode,
+  EditorImportableClip,
+  EditorKinocutStatus,
+  EditorLearningEntry,
+  EditorNote,
+  EditorProject,
+  EditorStyleProfile,
   WhisperStatus,
   YtDlpAuthConfig,
   FeedbackNote,
@@ -576,6 +588,82 @@ export const api = {
     getApp().MarkSkillStudioDraftApplied(threadKey, messageId),
   draftSkillWithAI: (req: SkillAuthorRequest): Promise<SkillAuthorDraft> =>
     getApp().DraftSkillWithAI(req),
+  editorGetKinocutStatus: (): Promise<EditorKinocutStatus> => getApp().EditorGetKinocutStatus(),
+  editorListProjects: (): Promise<EditorProject[]> => getApp().EditorListProjects(),
+  editorCreateProject: (
+    title: string,
+    format: EditorFormatMode,
+    brief: string
+  ): Promise<EditorProject> => getApp().EditorCreateProject(title, format, brief),
+  editorLoadProject: (projectId: string): Promise<EditorProject> =>
+    getApp().EditorLoadProject(projectId),
+  editorSaveProject: (project: EditorProject): Promise<void> =>
+    getApp().EditorSaveProject(project),
+  editorReorderClips: (
+    projectId: string,
+    sceneId: string,
+    orderedClipIds: string[]
+  ): Promise<EditorProject> => getApp().EditorReorderClips(projectId, sceneId, orderedClipIds),
+  editorLoadNotes: (projectId: string): Promise<EditorNote[]> =>
+    getApp().EditorLoadNotes(projectId),
+  editorAddNote: (projectId: string, note: Partial<EditorNote>): Promise<EditorNote[]> =>
+    getApp().EditorAddNote(projectId, note),
+  editorListStyles: (): Promise<EditorStyleProfile[]> => getApp().EditorListStyles(),
+  editorSaveStyle: (profile: EditorStyleProfile): Promise<void> =>
+    getApp().EditorSaveStyle(profile),
+  editorResolveBrief: (projectId: string): Promise<string> =>
+    getApp().EditorResolveBrief(projectId),
+  editorResolveDirectorContext: (projectId: string): Promise<string> =>
+    getApp().EditorResolveDirectorContext(projectId),
+  editorRecordLearning: (entry: EditorLearningEntry): Promise<void> =>
+    getApp().EditorRecordLearning(entry),
+  editorGetDraftPreviewURL: (projectId: string, version: number): Promise<string> =>
+    getApp().EditorGetDraftPreviewURL(projectId, version),
+  editorRenderVersion: (
+    projectId: string,
+    version: number,
+    resume: boolean
+  ): Promise<string> => getApp().EditorRenderVersion(projectId, version, resume),
+  editorPickLocalClips: (): Promise<EditorClipItem[]> => getApp().EditorPickLocalClips(),
+  editorGetProjectDir: (projectId: string): Promise<string> =>
+    getApp().EditorGetProjectDir(projectId),
+  editorRegisterLocalMedia: (localPath: string): Promise<string> =>
+    getApp().EditorRegisterLocalMedia(localPath),
+  editorRemoveClip: (
+    projectId: string,
+    sceneId: string,
+    clipId: string
+  ): Promise<EditorProject> => getApp().EditorRemoveClip(projectId, sceneId, clipId),
+  editorInspectClipsProject: (clipsProjectId: string): Promise<EditorImportableClip[]> =>
+    getApp().EditorInspectClipsProject(clipsProjectId),
+  editorSaveClipCaptions: (
+    projectId: string,
+    clipId: string,
+    lines: ClipCaptionLine[]
+  ): Promise<void> => getApp().EditorSaveClipCaptions(projectId, clipId, lines),
+  editorLoadClipCaptions: (projectId: string, clipId: string): Promise<ClipCaptionLine[]> =>
+    getApp().EditorLoadClipCaptions(projectId, clipId),
+  editorLoadChat: (projectId: string): Promise<EditorChatMessage[]> =>
+    getApp().EditorLoadChat(projectId),
+  editorSendBriefTurn: (
+    projectId: string,
+    userText: string,
+    optionKind: string,
+    optionValue: string
+  ): Promise<EditorBriefTurnResult> =>
+    getApp().EditorSendBriefTurn(projectId, userText, optionKind, optionValue),
+  editorClearChat: (projectId: string): Promise<EditorChatMessage[]> =>
+    getApp().EditorClearChat(projectId),
+  editorLoadDirectorState: (projectId: string): Promise<EditorDirectorState> =>
+    getApp().EditorLoadDirectorState(projectId),
+  editorDeleteNote: (projectId: string, noteId: string): Promise<EditorNote[]> =>
+    getApp().EditorDeleteNote(projectId, noteId),
+  editorPickNoteAttachment: (): Promise<string> => getApp().EditorPickNoteAttachment(),
+  editorGetBGM: (projectId: string): Promise<EditorBGMConfig> =>
+    getApp().EditorGetBGM(projectId),
+  editorSaveBGM: (projectId: string, cfg: EditorBGMConfig): Promise<void> =>
+    getApp().EditorSaveBGM(projectId, cfg),
+  editorPickBGM: (): Promise<string> => getApp().EditorPickBGM(),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),
   checkForUpdates: (): Promise<UpdateInfo> => getApp().CheckForUpdates(),
   applySelfUpdate: (): Promise<UpdateInfo> => getApp().ApplySelfUpdate(),

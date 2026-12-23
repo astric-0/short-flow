@@ -9,6 +9,7 @@ import {
   Layers,
   PanelLeftClose,
   PanelLeftOpen,
+  Scissors,
   SlidersHorizontal,
   Sparkles,
   StickyNote,
@@ -139,6 +140,12 @@ export function Sidebar({
       id: 'clips',
       label: 'Clips Studio',
       icon: <Clapperboard size={16} />,
+    },
+    {
+      id: 'editor',
+      label: 'AI Editor',
+      badge: 'v1',
+      icon: <Scissors size={16} />,
     },
     {
       id: 'skill_studio',

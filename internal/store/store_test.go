@@ -196,4 +196,39 @@ func TestSkillStoreUpdatesCoreButPreservesClientFiles(t *testing.T) {
 	if err != nil || len(presetsAfter) != 1 || presetsAfter[0].ID != "clip" {
 		t.Fatalf("expected custom presets preserved across skill refresh: %v (%+v)", err, presetsAfter)
 	}
+
+	// Ensure AI Editor user data (styles/*.json, editing-learnings.jsonl, editing-playbook.md)
+	// is never overwritten when refreshing bundled SKILL.md files.
+	stylesDir := filepath.Join(base, "skill", "styles")
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	customStyle := `{"id":"channel-dna","label":"Custom DNA"}`
+	if err := os.WriteFile(filepath.Join(stylesDir, "channel-dna.json"), []byte(customStyle), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	editLearningsPath := filepath.Join(base, "skill", "editing-learnings.jsonl")
+	if err := os.WriteFile(editLearningsPath, []byte("{\"action\":\"approved\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	playbookPath := filepath.Join(base, "skill", "editing-playbook.md")
+	if err := os.WriteFile(playbookPath, []byte("# Keep This Playbook\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ss.InstallCoreToAgentDir(); err != nil {
+		t.Fatalf("re-install skill failed: %v", err)
+	}
+	aiEditorInstalled := filepath.Join(filepath.Dir(agentSkillDir), "shortflow-ai-editor", "SKILL.md")
+	if _, err := os.Stat(aiEditorInstalled); err != nil {
+		t.Fatalf("expected shortflow-ai-editor SKILL.md installed: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(stylesDir, "channel-dna.json")); err != nil || string(got) != customStyle {
+		t.Fatalf("expected styles/channel-dna.json preserved: %q (%v)", string(got), err)
+	}
+	if got, err := os.ReadFile(editLearningsPath); err != nil || !strings.Contains(string(got), "approved") {
+		t.Fatalf("expected editing-learnings.jsonl preserved: %q (%v)", string(got), err)
+	}
+	if got, err := os.ReadFile(playbookPath); err != nil || !strings.Contains(string(got), "Keep This Playbook") {
+		t.Fatalf("expected editing-playbook.md preserved: %q (%v)", string(got), err)
+	}
 }

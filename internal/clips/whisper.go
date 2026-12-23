@@ -145,20 +145,45 @@ func DetectWhisper(baseDir, configuredBinary, activeModel, captionMode string, l
 	return st
 }
 
+type ghRelease struct {
+	TagName string `json:"tag_name"`
+	Draft   bool   `json:"draft"`
+	Assets  []struct {
+		Name               string `json:"name"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+	} `json:"assets"`
+}
+
+func pickWhisperReleaseAsset(releases []ghRelease) (tag, assetName, dlURL string) {
+	for _, rel := range releases {
+		if rel.Draft {
+			continue
+		}
+		for _, a := range rel.Assets {
+			low := strings.ToLower(a.Name)
+			if low == "whisper-bin-x64.zip" || (strings.Contains(low, "whisper-bin-x64") && strings.HasSuffix(low, ".zip")) {
+				return rel.TagName, a.Name, a.BrowserDownloadURL
+			}
+		}
+	}
+	return "", "", ""
+}
+
 // InstallWhisperBinary downloads the latest official Windows x64 whisper.cpp release archive into baseDir/tools/whisper/.
+// ggml-org/whisper.cpp publishes prebuilt Windows binaries on rolling bXXXX prereleases while vX.Y.Z tags may have 0 assets,
+// so we scan recent releases and pick the newest one that actually ships whisper-bin-x64.zip.
 func InstallWhisperBinary(ctx context.Context, baseDir string, onProgress func(msg string)) (string, error) {
 	if onProgress != nil {
 		onProgress("Checking latest whisper.cpp Windows release...")
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest", nil)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=15", nil)
 	if err != nil {
-		cancel()
 		return "", err
 	}
 	req.Header.Set("User-Agent", "ShortFlow-Desktop")
 	resp, err := http.DefaultClient.Do(req)
-	cancel()
 	if err != nil {
 		return "", fmt.Errorf("fetch whisper.cpp release metadata: %w", err)
 	}
@@ -166,28 +191,13 @@ func InstallWhisperBinary(ctx context.Context, baseDir string, onProgress func(m
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("GitHub release check returned HTTP %d", resp.StatusCode)
 	}
-	var release struct {
-		TagName string `json:"tag_name"`
-		Assets  []struct {
-			Name               string `json:"name"`
-			BrowserDownloadURL string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	var releases []ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
 		return "", fmt.Errorf("parse whisper.cpp release JSON: %w", err)
 	}
-	dlURL := ""
-	assetName := ""
-	for _, a := range release.Assets {
-		low := strings.ToLower(a.Name)
-		if strings.Contains(low, "whisper-bin-x64") && strings.HasSuffix(low, ".zip") {
-			dlURL = a.BrowserDownloadURL
-			assetName = a.Name
-			break
-		}
-	}
+	tagName, assetName, dlURL := pickWhisperReleaseAsset(releases)
 	if dlURL == "" {
-		return "", fmt.Errorf("no whisper-bin-x64.zip asset found in release %s", release.TagName)
+		return "", fmt.Errorf("no whisper-bin-x64.zip asset found in the last %d whisper.cpp releases", len(releases))
 	}
 
 	destDir := ManagedWhisperDir(baseDir)
@@ -196,7 +206,7 @@ func InstallWhisperBinary(ctx context.Context, baseDir string, onProgress func(m
 	}
 	zipPath := filepath.Join(destDir, assetName+".part")
 	if onProgress != nil {
-		onProgress(fmt.Sprintf("Downloading %s (%s)...", assetName, release.TagName))
+		onProgress(fmt.Sprintf("Downloading %s (%s)...", assetName, tagName))
 	}
 	if err := downloadWithProgress(ctx, dlURL, zipPath, onProgress); err != nil {
 		return "", err

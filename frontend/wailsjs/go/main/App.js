@@ -150,6 +150,130 @@ export function DraftSkillWithAI(arg1) {
   return window['go']['main']['App']['DraftSkillWithAI'](arg1);
 }
 
+export function EditorAddNote(arg1, arg2) {
+  return window['go']['main']['App']['EditorAddNote'](arg1, arg2);
+}
+
+export function EditorClearChat(arg1) {
+  return window['go']['main']['App']['EditorClearChat'](arg1);
+}
+
+export function EditorCreateProject(arg1, arg2, arg3) {
+  return window['go']['main']['App']['EditorCreateProject'](arg1, arg2, arg3);
+}
+
+export function EditorDeleteNote(arg1, arg2) {
+  return window['go']['main']['App']['EditorDeleteNote'](arg1, arg2);
+}
+
+export function EditorGetBGM(arg1) {
+  return window['go']['main']['App']['EditorGetBGM'](arg1);
+}
+
+export function EditorGetDraftPreviewURL(arg1, arg2) {
+  return window['go']['main']['App']['EditorGetDraftPreviewURL'](arg1, arg2);
+}
+
+export function EditorGetKinocutStatus() {
+  return window['go']['main']['App']['EditorGetKinocutStatus']();
+}
+
+export function EditorGetProjectDir(arg1) {
+  return window['go']['main']['App']['EditorGetProjectDir'](arg1);
+}
+
+export function EditorInspectClipsProject(arg1) {
+  return window['go']['main']['App']['EditorInspectClipsProject'](arg1);
+}
+
+export function EditorListProjects() {
+  return window['go']['main']['App']['EditorListProjects']();
+}
+
+export function EditorListStyles() {
+  return window['go']['main']['App']['EditorListStyles']();
+}
+
+export function EditorLoadChat(arg1) {
+  return window['go']['main']['App']['EditorLoadChat'](arg1);
+}
+
+export function EditorLoadClipCaptions(arg1, arg2) {
+  return window['go']['main']['App']['EditorLoadClipCaptions'](arg1, arg2);
+}
+
+export function EditorLoadDirectorState(arg1) {
+  return window['go']['main']['App']['EditorLoadDirectorState'](arg1);
+}
+
+export function EditorLoadNotes(arg1) {
+  return window['go']['main']['App']['EditorLoadNotes'](arg1);
+}
+
+export function EditorLoadProject(arg1) {
+  return window['go']['main']['App']['EditorLoadProject'](arg1);
+}
+
+export function EditorPickBGM() {
+  return window['go']['main']['App']['EditorPickBGM']();
+}
+
+export function EditorPickLocalClips() {
+  return window['go']['main']['App']['EditorPickLocalClips']();
+}
+
+export function EditorPickNoteAttachment() {
+  return window['go']['main']['App']['EditorPickNoteAttachment']();
+}
+
+export function EditorRecordLearning(arg1) {
+  return window['go']['main']['App']['EditorRecordLearning'](arg1);
+}
+
+export function EditorRegisterLocalMedia(arg1) {
+  return window['go']['main']['App']['EditorRegisterLocalMedia'](arg1);
+}
+
+export function EditorRemoveClip(arg1, arg2, arg3) {
+  return window['go']['main']['App']['EditorRemoveClip'](arg1, arg2, arg3);
+}
+
+export function EditorRenderVersion(arg1, arg2, arg3) {
+  return window['go']['main']['App']['EditorRenderVersion'](arg1, arg2, arg3);
+}
+
+export function EditorReorderClips(arg1, arg2, arg3) {
+  return window['go']['main']['App']['EditorReorderClips'](arg1, arg2, arg3);
+}
+
+export function EditorResolveBrief(arg1) {
+  return window['go']['main']['App']['EditorResolveBrief'](arg1);
+}
+
+export function EditorResolveDirectorContext(arg1) {
+  return window['go']['main']['App']['EditorResolveDirectorContext'](arg1);
+}
+
+export function EditorSaveBGM(arg1, arg2) {
+  return window['go']['main']['App']['EditorSaveBGM'](arg1, arg2);
+}
+
+export function EditorSaveClipCaptions(arg1, arg2, arg3) {
+  return window['go']['main']['App']['EditorSaveClipCaptions'](arg1, arg2, arg3);
+}
+
+export function EditorSaveProject(arg1) {
+  return window['go']['main']['App']['EditorSaveProject'](arg1);
+}
+
+export function EditorSaveStyle(arg1) {
+  return window['go']['main']['App']['EditorSaveStyle'](arg1);
+}
+
+export function EditorSendBriefTurn(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['EditorSendBriefTurn'](arg1, arg2, arg3, arg4);
+}
+
 export function EnqueueProjectClipDownloads(arg1, arg2, arg3) {
   return window['go']['main']['App']['EnqueueProjectClipDownloads'](arg1, arg2, arg3);
 }

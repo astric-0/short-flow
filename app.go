@@ -12,6 +12,7 @@ import (
 	"short-flow/internal/cache"
 	"short-flow/internal/clips"
 	"short-flow/internal/drive"
+	"short-flow/internal/editor"
 	"short-flow/internal/logs"
 	"short-flow/internal/media"
 	"short-flow/internal/notes"
@@ -30,7 +31,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-var AppVersion = "0.8.0"
+var AppVersion = "0.9.0"
 
 // BrandBrainState packages structured Brand Profile, format presets, raw markdown, and recent learnings.
 type BrandBrainState struct {
@@ -104,6 +105,7 @@ type App struct {
 	skillsMgr    *skillsync.Manager
 	skillStudio *skillstudio.Manager
 	studio      *studio.Manager
+	editorSvc   *editor.Service
 	updater     *updater.Manager
 	pipeline    *pipeline.Service
 	tasks       *tasks.Tracker
@@ -378,6 +380,11 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	skillStudioMgr.SetSessionsFunc(studioMgr.ListSessions)
 	a.skillStudio = skillStudioMgr
+
+	a.editorSvc = editor.NewService(
+		filepath.Join(d.baseDir, "editor_projects"),
+		filepath.Join(d.baseDir, "skill"),
+	)
 
 	a.updater = updater.NewManager(updater.ManagerConfig{
 		BaseDir:        d.baseDir,

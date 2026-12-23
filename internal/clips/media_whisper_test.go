@@ -94,3 +94,31 @@ func TestParseWhisperJSONAndDetect(t *testing.T) {
 		t.Fatalf("unexpected DetectWhisper status: %+v", st)
 	}
 }
+
+func TestPickWhisperReleaseAssetSkipsEmptyReleases(t *testing.T) {
+	releases := []ghRelease{
+		{TagName: "v1.9.6"},
+		{
+			TagName: "b5907-draft",
+			Draft:   true,
+			Assets: []struct {
+				Name               string `json:"name"`
+				BrowserDownloadURL string `json:"browser_download_url"`
+			}{{Name: "whisper-bin-x64.zip", BrowserDownloadURL: "https://example/draft.zip"}},
+		},
+		{
+			TagName: "b5907",
+			Assets: []struct {
+				Name               string `json:"name"`
+				BrowserDownloadURL string `json:"browser_download_url"`
+			}{
+				{Name: "whisper-bin-ubuntu-x64.tar.gz", BrowserDownloadURL: "https://example/linux.tar.gz"},
+				{Name: "whisper-bin-x64.zip", BrowserDownloadURL: "https://example/win.zip"},
+			},
+		},
+	}
+	tag, name, dl := pickWhisperReleaseAsset(releases)
+	if tag != "b5907" || name != "whisper-bin-x64.zip" || dl != "https://example/win.zip" {
+		t.Fatalf("unexpected pick: tag=%q name=%q dl=%q", tag, name, dl)
+	}
+}

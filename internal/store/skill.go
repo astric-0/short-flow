@@ -209,6 +209,15 @@ func (s *SkillStore) BuiltinSkillSpecs() []BuiltinSkillSpec {
 			DefaultPath:    filepath.Join(s.baseDir, "asset-organizer", "SKILL.md"),
 			DefaultContent: skills.AssetOrganizerSkill,
 		},
+		{
+			Key:            "shortflow-ai-editor",
+			AgentDirName:   "shortflow-ai-editor",
+			DisplayName:    "AI Editor & Style Grammar",
+			Description:    "Extracts creator editing grammar into Style Profiles and directs Kinocut MCP for Shorts & Long-Form edits.",
+			LayoutID:       "none",
+			DefaultPath:    filepath.Join(s.baseDir, "ai-editor", "SKILL.md"),
+			DefaultContent: skills.AIEditorSkill,
+		},
 	}
 }
 
@@ -447,6 +456,10 @@ func (s *SkillStore) EnsureFiles() (SkillStatus, error) {
 	assetOrgPath := filepath.Join(s.baseDir, "asset-organizer", "SKILL.md")
 	if err := WriteAtomic(assetOrgPath, []byte(skills.AssetOrganizerSkill)); err != nil {
 		return SkillStatus{}, fmt.Errorf("sync asset-organizer SKILL.md: %w", err)
+	}
+	aiEditorPath := filepath.Join(s.baseDir, "ai-editor", "SKILL.md")
+	if err := WriteAtomic(aiEditorPath, []byte(skills.AIEditorSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("sync ai-editor SKILL.md: %w", err)
 	}
 
 	profilePath := filepath.Join(s.baseDir, "channel-profile.md")

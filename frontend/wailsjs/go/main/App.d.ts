@@ -12,6 +12,7 @@ import {cache} from '../models';
 import {skillstudio} from '../models';
 import {main} from '../models';
 import {obs} from '../models';
+import {editor} from '../models';
 import {store} from '../models';
 import {tasks} from '../models';
 import {ai} from '../models';
@@ -89,6 +90,68 @@ export function DownloadOBSItem(arg1:string,arg2:boolean):Promise<obs.ActionResu
 export function DownloadWhisperModel(arg1:string):Promise<clips.WhisperStatus>;
 
 export function DraftSkillWithAI(arg1:skillstudio.AuthorRequest):Promise<skillstudio.AuthorDraft>;
+
+export function EditorAddNote(arg1:string,arg2:editor.Note):Promise<Array<editor.Note>>;
+
+export function EditorClearChat(arg1:string):Promise<Array<main.EditorChatMessage>>;
+
+export function EditorCreateProject(arg1:string,arg2:editor.FormatMode,arg3:string):Promise<editor.Project>;
+
+export function EditorDeleteNote(arg1:string,arg2:string):Promise<Array<editor.Note>>;
+
+export function EditorGetBGM(arg1:string):Promise<main.EditorBGMConfig>;
+
+export function EditorGetDraftPreviewURL(arg1:string,arg2:number):Promise<string>;
+
+export function EditorGetKinocutStatus():Promise<editor.KinocutStatus>;
+
+export function EditorGetProjectDir(arg1:string):Promise<string>;
+
+export function EditorInspectClipsProject(arg1:string):Promise<Array<main.EditorImportableClip>>;
+
+export function EditorListProjects():Promise<Array<editor.Project>>;
+
+export function EditorListStyles():Promise<Array<editor.StyleProfile>>;
+
+export function EditorLoadChat(arg1:string):Promise<Array<main.EditorChatMessage>>;
+
+export function EditorLoadClipCaptions(arg1:string,arg2:string):Promise<Array<clips.CaptionLine>>;
+
+export function EditorLoadDirectorState(arg1:string):Promise<main.EditorDirectorState>;
+
+export function EditorLoadNotes(arg1:string):Promise<Array<editor.Note>>;
+
+export function EditorLoadProject(arg1:string):Promise<editor.Project>;
+
+export function EditorPickBGM():Promise<string>;
+
+export function EditorPickLocalClips():Promise<Array<editor.ClipItem>>;
+
+export function EditorPickNoteAttachment():Promise<string>;
+
+export function EditorRecordLearning(arg1:editor.LearningEntry):Promise<void>;
+
+export function EditorRegisterLocalMedia(arg1:string):Promise<string>;
+
+export function EditorRemoveClip(arg1:string,arg2:string,arg3:string):Promise<editor.Project>;
+
+export function EditorRenderVersion(arg1:string,arg2:number,arg3:boolean):Promise<string>;
+
+export function EditorReorderClips(arg1:string,arg2:string,arg3:Array<string>):Promise<editor.Project>;
+
+export function EditorResolveBrief(arg1:string):Promise<string>;
+
+export function EditorResolveDirectorContext(arg1:string):Promise<string>;
+
+export function EditorSaveBGM(arg1:string,arg2:main.EditorBGMConfig):Promise<void>;
+
+export function EditorSaveClipCaptions(arg1:string,arg2:string,arg3:Array<clips.CaptionLine>):Promise<void>;
+
+export function EditorSaveProject(arg1:editor.Project):Promise<void>;
+
+export function EditorSaveStyle(arg1:editor.StyleProfile):Promise<void>;
+
+export function EditorSendBriefTurn(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.EditorBriefTurnResult>;
 
 export function EnqueueProjectClipDownloads(arg1:string,arg2:Array<string>,arg3:number):Promise<clips.DownloadState>;
 

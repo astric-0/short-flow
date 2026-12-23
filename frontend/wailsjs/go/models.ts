@@ -1404,6 +1404,521 @@ export namespace drive {
 
 }
 
+export namespace editor {
+	
+	export class AudioDefaults {
+	    targetLufs: number;
+	    bgmDuckDb: number;
+	    cutMusicOnPunchline: boolean;
+	    sfxPalette?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AudioDefaults(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.targetLufs = source["targetLufs"];
+	        this.bgmDuckDb = source["bgmDuckDb"];
+	        this.cutMusicOnPunchline = source["cutMusicOnPunchline"];
+	        this.sfxPalette = source["sfxPalette"];
+	    }
+	}
+	export class CaptionStyle {
+	    font: string;
+	    wordsPerChunk: number[];
+	    yPositionPct: number;
+	    highlightRule: string;
+	    primaryColor: string;
+	    accentColor: string;
+	    strokePx: number;
+	    timingOffsetMs: number;
+	    animationStyle?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CaptionStyle(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.font = source["font"];
+	        this.wordsPerChunk = source["wordsPerChunk"];
+	        this.yPositionPct = source["yPositionPct"];
+	        this.highlightRule = source["highlightRule"];
+	        this.primaryColor = source["primaryColor"];
+	        this.accentColor = source["accentColor"];
+	        this.strokePx = source["strokePx"];
+	        this.timingOffsetMs = source["timingOffsetMs"];
+	        this.animationStyle = source["animationStyle"];
+	    }
+	}
+	export class ClipItem {
+	    id: string;
+	    sourcePath: string;
+	    sourceOrigin: string;
+	    label: string;
+	    trimStartSec: number;
+	    trimEndSec: number;
+	    durationSec: number;
+	    transcript: string;
+	    framingPreset: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ClipItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.sourcePath = source["sourcePath"];
+	        this.sourceOrigin = source["sourceOrigin"];
+	        this.label = source["label"];
+	        this.trimStartSec = source["trimStartSec"];
+	        this.trimEndSec = source["trimEndSec"];
+	        this.durationSec = source["durationSec"];
+	        this.transcript = source["transcript"];
+	        this.framingPreset = source["framingPreset"];
+	    }
+	}
+	export class KinocutStatus {
+	    installed: boolean;
+	    command: string;
+	    version?: string;
+	    detail?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new KinocutStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.installed = source["installed"];
+	        this.command = source["command"];
+	        this.version = source["version"];
+	        this.detail = source["detail"];
+	    }
+	}
+	export class LearningEntry {
+	    // Go type: time
+	    ts: any;
+	    project: string;
+	    origin: string;
+	    vibe: string;
+	    beat: string;
+	    kind: string;
+	    asset?: string;
+	    action: string;
+	    swappedFrom?: string;
+	    retentionDeltaPct?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new LearningEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ts = this.convertValues(source["ts"], null);
+	        this.project = source["project"];
+	        this.origin = source["origin"];
+	        this.vibe = source["vibe"];
+	        this.beat = source["beat"];
+	        this.kind = source["kind"];
+	        this.asset = source["asset"];
+	        this.action = source["action"];
+	        this.swappedFrom = source["swappedFrom"];
+	        this.retentionDeltaPct = source["retentionDeltaPct"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Note {
+	    id: string;
+	    timestampSec: number;
+	    author: string;
+	    kind: string;
+	    text: string;
+	    assetPath?: string;
+	    resolved: boolean;
+	    // Go type: time
+	    createdAt: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new Note(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.timestampSec = source["timestampSec"];
+	        this.author = source["author"];
+	        this.kind = source["kind"];
+	        this.text = source["text"];
+	        this.assetPath = source["assetPath"];
+	        this.resolved = source["resolved"];
+	        this.createdAt = this.convertValues(source["createdAt"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class VersionRecord {
+	    version: number;
+	    specFile: string;
+	    draftMp4: string;
+	    receiptFile: string;
+	    summary: string;
+	    // Go type: time
+	    createdAt: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new VersionRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.specFile = source["specFile"];
+	        this.draftMp4 = source["draftMp4"];
+	        this.receiptFile = source["receiptFile"];
+	        this.summary = source["summary"];
+	        this.createdAt = this.convertValues(source["createdAt"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class StyleImport {
+	    profileId: string;
+	    label: string;
+	    borrow: string[];
+	    weight: number;
+	    note?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new StyleImport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profileId = source["profileId"];
+	        this.label = source["label"];
+	        this.borrow = source["borrow"];
+	        this.weight = source["weight"];
+	        this.note = source["note"];
+	    }
+	}
+	export class StyleMix {
+	    base: string;
+	    imports?: StyleImport[];
+	
+	    static createFrom(source: any = {}) {
+	        return new StyleMix(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.base = source["base"];
+	        this.imports = this.convertValues(source["imports"], StyleImport);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Scene {
+	    id: string;
+	    title: string;
+	    clips: ClipItem[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Scene(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.clips = this.convertValues(source["clips"], ClipItem);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Project {
+	    id: string;
+	    title: string;
+	    slug: string;
+	    format: string;
+	    brief: string;
+	    vibe: string;
+	    scenes: Scene[];
+	    styleMix: StyleMix;
+	    activeVersion: number;
+	    versions: VersionRecord[];
+	    // Go type: time
+	    createdAt: any;
+	    // Go type: time
+	    updatedAt: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new Project(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.slug = source["slug"];
+	        this.format = source["format"];
+	        this.brief = source["brief"];
+	        this.vibe = source["vibe"];
+	        this.scenes = this.convertValues(source["scenes"], Scene);
+	        this.styleMix = this.convertValues(source["styleMix"], StyleMix);
+	        this.activeVersion = source["activeVersion"];
+	        this.versions = this.convertValues(source["versions"], VersionRecord);
+	        this.createdAt = this.convertValues(source["createdAt"], null);
+	        this.updatedAt = this.convertValues(source["updatedAt"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class SafeZone {
+	    topPct: number;
+	    bottomPct: number;
+	    rightPct: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SafeZone(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.topPct = source["topPct"];
+	        this.bottomPct = source["bottomPct"];
+	        this.rightPct = source["rightPct"];
+	    }
+	}
+	
+	export class StyleConstants {
+	    aspectRatio: string;
+	    framingPreset: string;
+	    safeZone: SafeZone;
+	    captions: CaptionStyle;
+	    audio: AudioDefaults;
+	
+	    static createFrom(source: any = {}) {
+	        return new StyleConstants(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.aspectRatio = source["aspectRatio"];
+	        this.framingPreset = source["framingPreset"];
+	        this.safeZone = this.convertValues(source["safeZone"], SafeZone);
+	        this.captions = this.convertValues(source["captions"], CaptionStyle);
+	        this.audio = this.convertValues(source["audio"], AudioDefaults);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	export class StylePacing {
+	    targetDurationSec: number[];
+	    avgCutIntervalSec: number;
+	    deadAirCutMs: number;
+	    preserveAwkwardSilence: boolean;
+	    hookPattern: string;
+	    endingStyle?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new StylePacing(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.targetDurationSec = source["targetDurationSec"];
+	        this.avgCutIntervalSec = source["avgCutIntervalSec"];
+	        this.deadAirCutMs = source["deadAirCutMs"];
+	        this.preserveAwkwardSilence = source["preserveAwkwardSilence"];
+	        this.hookPattern = source["hookPattern"];
+	        this.endingStyle = source["endingStyle"];
+	    }
+	}
+	export class VibePreset {
+	    memeStyle: string;
+	    sfxIntensity: string;
+	    captionBurst: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VibePreset(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.memeStyle = source["memeStyle"];
+	        this.sfxIntensity = source["sfxIntensity"];
+	        this.captionBurst = source["captionBurst"];
+	    }
+	}
+	export class StyleProfile {
+	    version: number;
+	    id: string;
+	    source: string;
+	    label: string;
+	    sourceUrls?: string[];
+	    // Go type: time
+	    updatedAt: any;
+	    constants: StyleConstants;
+	    pacing: StylePacing;
+	    vibeRules?: Record<string, VibePreset>;
+	
+	    static createFrom(source: any = {}) {
+	        return new StyleProfile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.id = source["id"];
+	        this.source = source["source"];
+	        this.label = source["label"];
+	        this.sourceUrls = source["sourceUrls"];
+	        this.updatedAt = this.convertValues(source["updatedAt"], null);
+	        this.constants = this.convertValues(source["constants"], StyleConstants);
+	        this.pacing = this.convertValues(source["pacing"], StylePacing);
+	        this.vibeRules = this.convertValues(source["vibeRules"], VibePreset, true);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+
+}
+
 export namespace main {
 	
 	export class BrandBrainState {
@@ -1521,6 +2036,205 @@ export namespace main {
 		}
 	}
 	
+	export class EditorBGMConfig {
+	    path?: string;
+	    name?: string;
+	    volumeDb: number;
+	    enabled: boolean;
+	    notes?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorBGMConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.volumeDb = source["volumeDb"];
+	        this.enabled = source["enabled"];
+	        this.notes = source["notes"];
+	    }
+	}
+	export class EditorDirectorState {
+	    headConversationId?: string;
+	    understanding?: string;
+	    doing?: string;
+	    next?: string;
+	    bgmRecommendation?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorDirectorState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.headConversationId = source["headConversationId"];
+	        this.understanding = source["understanding"];
+	        this.doing = source["doing"];
+	        this.next = source["next"];
+	        this.bgmRecommendation = source["bgmRecommendation"];
+	    }
+	}
+	export class EditorChatOption {
+	    id: string;
+	    label: string;
+	    value: string;
+	    kind: string;
+	    recommended?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorChatOption(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.value = source["value"];
+	        this.kind = source["kind"];
+	        this.recommended = source["recommended"];
+	    }
+	}
+	export class EditorChatMessage {
+	    id: string;
+	    role: string;
+	    text: string;
+	    options?: EditorChatOption[];
+	    timestamp: string;
+	    tag?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorChatMessage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.role = source["role"];
+	        this.text = source["text"];
+	        this.options = this.convertValues(source["options"], EditorChatOption);
+	        this.timestamp = source["timestamp"];
+	        this.tag = source["tag"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class EditorBriefTurnResult {
+	    messages: EditorChatMessage[];
+	    project: editor.Project;
+	    notes?: editor.Note[];
+	    renderedUrl?: string;
+	    taskId?: string;
+	    pulse: EditorDirectorState;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorBriefTurnResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.messages = this.convertValues(source["messages"], EditorChatMessage);
+	        this.project = this.convertValues(source["project"], editor.Project);
+	        this.notes = this.convertValues(source["notes"], editor.Note);
+	        this.renderedUrl = source["renderedUrl"];
+	        this.taskId = source["taskId"];
+	        this.pulse = this.convertValues(source["pulse"], EditorDirectorState);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	
+	export class EditorImportableClip {
+	    id: string;
+	    title: string;
+	    videoId: string;
+	    startSec: number;
+	    endSec: number;
+	    durationSec: number;
+	    reason?: string;
+	    videoFileName?: string;
+	    localPath?: string;
+	    localExists: boolean;
+	    sizeBytes?: number;
+	    captionStatus?: string;
+	    captionCount: number;
+	    lines?: clips.CaptionLine[];
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorImportableClip(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.videoId = source["videoId"];
+	        this.startSec = source["startSec"];
+	        this.endSec = source["endSec"];
+	        this.durationSec = source["durationSec"];
+	        this.reason = source["reason"];
+	        this.videoFileName = source["videoFileName"];
+	        this.localPath = source["localPath"];
+	        this.localExists = source["localExists"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.captionStatus = source["captionStatus"];
+	        this.captionCount = source["captionCount"];
+	        this.lines = this.convertValues(source["lines"], clips.CaptionLine);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class EnqueueStandaloneResult {
 	    state: clips.DownloadState;
 	    errors?: string[];

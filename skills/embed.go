@@ -34,6 +34,10 @@ var ThumbnailOnlySkill string
 //go:embed shortflow-packaging-only/SKILL.md
 var PackagingOnlySkill string
 
+// AIEditorSkill is the updatable AI Editor & Style Grammar SKILL.md bundled inside the executable.
+//go:embed shortflow-ai-editor/SKILL.md
+var AIEditorSkill string
+
 // DefaultChannelProfile is seeded once on first launch and never overwritten on updates.
 //go:embed short-flow/channel-profile.md
 var DefaultChannelProfile string

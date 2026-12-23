@@ -5,6 +5,7 @@ export type NavSection =
   | 'assets'
   | 'notes'
   | 'clips'
+  | 'editor'
   | 'skills'
   | 'studio'
   | 'skill_studio'
@@ -1651,4 +1652,223 @@ export interface BootstrapState {
   skillStudio?: SkillStudioState;
   cacheBytes: number;
   logsDir: string;
+}
+
+export type EditorFormatMode = '9:16' | '16:9';
+
+export interface EditorClipItem {
+  id: string;
+  sourcePath: string;
+  sourceOrigin: string;
+  label: string;
+  trimStartSec: number;
+  trimEndSec: number;
+  durationSec: number;
+  transcript: string;
+  framingPreset: string;
+}
+
+export interface EditorScene {
+  id: string;
+  title: string;
+  clips: EditorClipItem[];
+}
+
+export interface EditorNote {
+  id: string;
+  timestampSec: number;
+  author: string;
+  kind: string;
+  text: string;
+  assetPath?: string;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface EditorVersionRecord {
+  version: number;
+  specFile: string;
+  draftMp4: string;
+  receiptFile: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface EditorSafeZone {
+  topPct: number;
+  bottomPct: number;
+  rightPct: number;
+}
+
+export interface EditorCaptionStyle {
+  font: string;
+  wordsPerChunk: [number, number];
+  yPositionPct: number;
+  highlightRule: string;
+  primaryColor: string;
+  accentColor: string;
+  strokePx: number;
+  timingOffsetMs: number;
+  animationStyle?: string;
+}
+
+export interface EditorAudioDefaults {
+  targetLufs: number;
+  bgmDuckDb: number;
+  cutMusicOnPunchline: boolean;
+  sfxPalette?: string;
+}
+
+export interface EditorStyleConstants {
+  aspectRatio: string;
+  framingPreset: string;
+  safeZone: EditorSafeZone;
+  captions: EditorCaptionStyle;
+  audio: EditorAudioDefaults;
+}
+
+export interface EditorStylePacing {
+  targetDurationSec: [number, number];
+  avgCutIntervalSec: number;
+  deadAirCutMs: number;
+  preserveAwkwardSilence: boolean;
+  hookPattern: string;
+  endingStyle?: string;
+}
+
+export interface EditorVibePreset {
+  memeStyle: string;
+  sfxIntensity: string;
+  captionBurst: string;
+}
+
+export interface EditorStyleProfile {
+  version: number;
+  id: string;
+  source: string;
+  label: string;
+  sourceUrls?: string[];
+  updatedAt: string;
+  constants: EditorStyleConstants;
+  pacing: EditorStylePacing;
+  vibeRules?: Record<string, EditorVibePreset>;
+}
+
+export interface EditorStyleImport {
+  profileId: string;
+  label: string;
+  borrow: string[];
+  weight: number;
+  note?: string;
+}
+
+export interface EditorStyleMix {
+  base: string;
+  imports?: EditorStyleImport[];
+}
+
+export interface EditorProject {
+  id: string;
+  title: string;
+  slug: string;
+  format: EditorFormatMode;
+  brief: string;
+  vibe: string;
+  scenes: EditorScene[];
+  styleMix: EditorStyleMix;
+  activeVersion: number;
+  versions: EditorVersionRecord[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EditorLearningEntry {
+  ts?: string;
+  project: string;
+  origin: string;
+  vibe: string;
+  beat: string;
+  kind: string;
+  asset?: string;
+  action: string;
+  swappedFrom?: string;
+  retentionDeltaPct?: number;
+}
+
+export interface EditorKinocutStatus {
+  installed: boolean;
+  command: string;
+  version?: string;
+  detail?: string;
+}
+
+export interface EditorImportableClip {
+  id: string;
+  title: string;
+  videoId: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  reason?: string;
+  videoFileName?: string;
+  localPath?: string;
+  localExists: boolean;
+  sizeBytes?: number;
+  captionStatus?: string;
+  captionCount: number;
+  lines?: ClipCaptionLine[];
+}
+
+export interface EditorChatOption {
+  id: string;
+  label: string;
+  value: string;
+  kind: string;
+  recommended?: boolean;
+}
+
+export interface EditorChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system' | string;
+  text: string;
+  options?: EditorChatOption[];
+  timestamp: string;
+  tag?: string;
+}
+
+export interface EditorBGMConfig {
+  path?: string;
+  name?: string;
+  volumeDb: number;
+  enabled: boolean;
+  notes?: string;
+}
+
+export interface EditorDirectorState {
+  headConversationId?: string;
+  understanding?: string;
+  doing?: string;
+  next?: string;
+  bgmRecommendation?: string;
+}
+
+export interface EditorProgressEvent {
+  projectId: string;
+  taskId?: string;
+  stepType: string;
+  toolName?: string;
+  detail: string;
+  understanding?: string;
+  doing?: string;
+  next?: string;
+  timestamp: string;
+}
+
+export interface EditorBriefTurnResult {
+  messages: EditorChatMessage[];
+  project: EditorProject;
+  notes?: EditorNote[];
+  renderedUrl?: string;
+  taskId?: string;
+  pulse?: EditorDirectorState;
 }
