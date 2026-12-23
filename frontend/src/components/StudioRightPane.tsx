@@ -153,6 +153,20 @@ export function StudioRightPane({
   const joinedKey = hasJoined ? `joined:${linkedIds.join('+')}` : '';
 
   useEffect(() => {
+    if (!zoomImg && !deleteTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (zoomImg) {
+        setZoomImg(null);
+      } else if (deleteTarget && !deleting) {
+        setDeleteTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomImg, deleteTarget, deleting]);
+
+  useEffect(() => {
     if (joinedKey) {
       setSelectedTab(joinedKey);
       return;

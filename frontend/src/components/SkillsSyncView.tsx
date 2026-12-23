@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -155,12 +155,24 @@ export function SkillsSyncView({
   const cfg = scan.config;
   const isMapped = Boolean(cfg?.driveFolderId);
 
-  const [mappingOpenOverride, setMappingOpenOverride] = useState<boolean | null>(null);
-  const mappingOpen = mappingOpenOverride ?? !isMapped;
-  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [mappingModalOpen, setMappingModalOpen] = useState(false);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [breadcrumbs, setBreadcrumbs] = useState<DriveBreadcrumb[]>([{ id: 'root', name: 'My Drive' }]);
+
+  useEffect(() => {
+    if (!mappingModalOpen && !pickerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (pickerOpen) {
+        setPickerOpen(false);
+      } else if (mappingModalOpen) {
+        setMappingModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mappingModalOpen, pickerOpen]);
 
   const [busyMsg, setBusyMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
@@ -405,17 +417,41 @@ export function SkillsSyncView({
         pushTitle="Push Local: Upload local/modified skill files and custom dependencies to Drive"
         onPush={() => handlePush([])}
         secondaryActions={
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => handleAnalyze('unindexed')}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-45"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-            title="AI Analyze Unindexed: Run bundled Maintainer AI on uninspected skills to extract CLI and custom dependencies"
-          >
-            <Sparkles size={12} style={{ color: 'var(--accent)' }} />
-            <span className="tabular-nums">({unindexedSkillsCount})</span>
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => handleAnalyze('unindexed')}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-45"
+              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+              title="AI Analyze Unindexed: Run bundled Maintainer AI on uninspected skills to extract CLI and custom dependencies"
+            >
+              <Sparkles size={12} style={{ color: 'var(--accent)' }} />
+              <span className="tabular-nums">({unindexedSkillsCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMappingModalOpen(true)}
+              className={`relative flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 cursor-pointer ${
+                !isMapped ? 'border-amber-500/50 bg-amber-500/10 text-amber-300' : ''
+              }`}
+              style={
+                isMapped
+                  ? { background: 'var(--bg-card)', borderColor: 'var(--border-main)' }
+                  : undefined
+              }
+              title={
+                isMapped
+                  ? `Private Skills Backup & Sources: ${cfg.driveFolderName || cfg.driveFolderId} · ${scan.sources.filter((s) => s.enabled).length} active source(s)`
+                  : 'Private Skills Backup & Sources: Setup required — map private Google Drive folder'
+              }
+            >
+              <Link2 size={12} style={isMapped ? { color: 'var(--accent)' } : undefined} />
+              {!isMapped && (
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+              )}
+            </button>
+          </>
         }
       />
 
@@ -437,281 +473,6 @@ export function SkillsSyncView({
           )}
         </div>
       )}
-
-      {/* Collapsible Private Drive Mapping Card */}
-      <div
-        className="rounded-2xl border overflow-hidden"
-        style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-      >
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => setMappingOpenOverride(!mappingOpen)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setMappingOpenOverride(!mappingOpen);
-            }
-          }}
-          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95"
-          style={{
-            background: 'var(--bg-sidebar)',
-            borderBottom: mappingOpen ? '1px solid var(--border-main)' : 'none',
-          }}
-        >
-          <div className="flex items-center gap-2 text-[11px] min-w-0">
-            {mappingOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            <span className="font-semibold">Private Skills Backup Drive Mapping</span>
-            {isMapped ? (
-              <span className="truncate" style={{ color: 'var(--text-muted)' }}>
-                → <strong>{cfg.driveFolderName || cfg.driveFolderId}</strong> ·{' '}
-                {scan.sources.filter((s) => s.enabled).length} active source(s)
-              </span>
-            ) : (
-              <span className="text-amber-400">Choose a private Google Drive backup folder</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            <span>{scan.syncedCount} synced</span>
-            {scan.outOfSyncCount > 0 && (
-              <span className="text-amber-400 font-semibold">{scan.outOfSyncCount} pending</span>
-            )}
-          </div>
-        </div>
-
-        {mappingOpen && (
-          <div className="p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Cloud size={14} style={{ color: 'var(--accent)' }} />
-                <span>
-                  Drive Folder:{' '}
-                  <strong>{cfg.driveFolderName || cfg.driveFolderId || 'Not configured'}</strong>
-                </span>
-                {scan.driveFolderUrl && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenExternalUrl(scan.driveFolderUrl!)}
-                    className="p-1 rounded border hover:opacity-80"
-                    style={{ borderColor: 'var(--border-main)' }}
-                    title="Open in Google Drive"
-                  >
-                    <ExternalLink size={11} />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {driveConnected ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleQuickPrivateFolder}
-                      className="px-2.5 py-1 rounded-lg border flex items-center gap-1 hover:opacity-85"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                    >
-                      <FolderPlus size={12} /> Use Private "ShortFlow-Skills-Backup"
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBreadcrumbs([{ id: 'root', name: 'My Drive' }]);
-                        setPickerOpen(true);
-                      }}
-                      className="px-2.5 py-1 rounded-lg border hover:opacity-85"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                    >
-                      Browse Drive Folders…
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onJumpToSetup}
-                    className="px-2.5 py-1 rounded-lg bg-amber-500 text-black font-semibold"
-                  >
-                    Connect Google Drive in Setup
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-4 pt-1 text-[11px]">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(cfg.includeEnv)}
-                  onChange={(e) => handleToggleConfigFlag('includeEnv', e.target.checked)}
-                />
-                <span>
-                  Include <code>.env*</code> &amp; <code>local.md</code> (Private backup only — still skips <code>.venv</code>/<code>node_modules</code>)
-                </span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(cfg.autoManifest)}
-                  onChange={(e) => handleToggleConfigFlag('autoManifest', e.target.checked)}
-                />
-                <span>
-                  Keep <code>skills-manifest.json</code> &amp; <code>AGENTS.md</code> catalog on Drive
-                </span>
-              </label>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Multi-Agent Sources & Brand Brain Config Card */}
-      <div
-        className="rounded-2xl border overflow-hidden"
-        style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-      >
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => setSourcesOpen(!sourcesOpen)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setSourcesOpen(!sourcesOpen);
-            }
-          }}
-          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95"
-          style={{
-            background: 'var(--bg-sidebar)',
-            borderBottom: sourcesOpen ? '1px solid var(--border-main)' : 'none',
-          }}
-        >
-          <div className="flex items-center gap-2 text-[11px]">
-            {sourcesOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            <span className="font-semibold">Agent Skill Sources &amp; Brand Brain</span>
-            <span style={{ color: 'var(--text-muted)' }}>
-              ({scan.sources.filter((s) => s.enabled).length} of {scan.sources.length} enabled)
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {scan.sources.map((s) => (
-              <span
-                key={s.id}
-                className="text-[10px] px-1.5 py-0.5 rounded border"
-                style={{
-                  borderColor: s.enabled ? 'var(--accent)' : 'var(--border-main)',
-                  background: s.enabled ? 'var(--accent-soft)' : 'transparent',
-                  color: s.enabled ? 'var(--accent)' : 'var(--text-muted)',
-                  opacity: s.enabled ? 1 : 0.65,
-                }}
-              >
-                {s.label}: {s.skillCount}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {sourcesOpen && (
-          <div className="p-4 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {scan.sources.map((s) => (
-                <div
-                  key={s.id}
-                  className="rounded-xl border p-2.5 flex items-start justify-between gap-2"
-                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <label className="flex items-center gap-2 font-medium cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={s.enabled}
-                        onChange={(e) => handleToggleSource(s.id, e.target.checked)}
-                      />
-                      <span className="truncate">{s.label}</span>
-                      <span
-                        className="text-[10px] px-1.5 py-0.5 rounded"
-                        style={{ background: 'var(--bg-card)', color: 'var(--text-muted)' }}
-                      >
-                        {s.agentType}
-                      </span>
-                    </label>
-                    <div
-                      className="text-[10px] font-mono truncate"
-                      style={{ color: s.localExists ? 'var(--text-muted)' : '#fbbf24' }}
-                      title={s.localDir}
-                    >
-                      {s.localDir || 'No local path set'} {!s.localExists && s.localDir ? '(not created yet)' : ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() =>
-                        runAction(`Updating ${s.label} folder...`, () =>
-                          onPickSkillSourceDir(s.id, s.label)
-                        )
-                      }
-                      className="px-2 py-1 rounded border text-[10px] hover:opacity-80 disabled:opacity-45"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                    >
-                      Folder…
-                    </button>
-                    {s.localExists && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenLocalPath(s.localDir)}
-                        className="p-1 rounded border hover:opacity-80"
-                        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                        title="Open in Explorer"
-                      >
-                        <FolderOpen size={11} />
-                      </button>
-                    )}
-                    {!s.builtIn && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          runAction(`Removing source ${s.label}...`, () => onRemoveCustomSource(s.id))
-                        }
-                        className="px-2 py-1 rounded border text-[10px] text-rose-300 border-rose-500/40"
-                        title="Remove custom source from list (keeps disk files)"
-                      >
-                        Unlink
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <input
-                type="text"
-                value={customSourceName}
-                onChange={(e) => setCustomSourceName(e.target.value)}
-                placeholder="Custom agent / folder label (e.g. Skill-Kit, Cursor, Repo .github/skills)"
-                className="flex-1 min-w-[240px] px-2.5 py-1.5 rounded-lg border text-[11px]"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-              />
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={async () => {
-                  const res = await runAction('Adding custom skills folder...', () =>
-                    onPickSkillSourceDir('__new__', customSourceName.trim())
-                  );
-                  if (res !== undefined) {
-                    setCustomSourceName('');
-                  }
-                }}
-                className="px-3 py-1.5 rounded-lg border flex items-center gap-1 hover:opacity-85 disabled:opacity-45"
-                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-              >
-                <Plus size={12} /> Add Custom Skills Folder…
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
 
       {/* Live Progress / Error / Status Banners */}
       {activeTask && (
@@ -1424,12 +1185,273 @@ export function SkillsSyncView({
         )
       )}
 
+      {/* Mapping & Sources Modal */}
+      {mappingModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setMappingModalOpen(false)}
+        >
+          <div
+            className="sf-modal-enter w-full max-w-3xl max-h-[85vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col text-xs"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-center justify-between px-4 py-3 border-b"
+              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-sidebar)' }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Link2 size={14} style={{ color: 'var(--accent)' }} />
+                <span className="text-sm font-semibold">
+                  Private Skills Backup &amp; Agent Sources
+                </span>
+                {!isMapped && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-medium">
+                    Setup needed
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setMappingModalOpen(false)}
+                className="p-1 rounded hover:opacity-75 cursor-pointer"
+                title="Close"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-4">
+              {/* Private Drive Backup Folder */}
+              <div
+                className="rounded-xl border p-3.5 space-y-3"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Cloud size={14} style={{ color: 'var(--accent)' }} />
+                    <span className="font-semibold">Private Backup Drive Folder:</span>
+                    <strong className="truncate">
+                      {cfg.driveFolderName || cfg.driveFolderId || 'Not configured'}
+                    </strong>
+                    {scan.driveFolderUrl && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenExternalUrl(scan.driveFolderUrl!)}
+                        className="p-1 rounded border hover:opacity-80 cursor-pointer"
+                        style={{ borderColor: 'var(--border-main)' }}
+                        title="Open in Google Drive"
+                      >
+                        <ExternalLink size={11} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {driveConnected ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleQuickPrivateFolder}
+                          className="px-2.5 py-1 rounded-lg border flex items-center gap-1 hover:opacity-85 cursor-pointer"
+                          style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                        >
+                          <FolderPlus size={12} /> Use Private "ShortFlow-Skills-Backup"
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBreadcrumbs([{ id: 'root', name: 'My Drive' }]);
+                            setPickerOpen(true);
+                          }}
+                          className="px-2.5 py-1 rounded-lg border hover:opacity-85 cursor-pointer"
+                          style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                        >
+                          Browse Drive Folders…
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={onJumpToSetup}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500 text-black font-semibold cursor-pointer"
+                      >
+                        Connect Google Drive in Setup
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-4 pt-1 text-[11px]">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(cfg.includeEnv)}
+                      onChange={(e) => handleToggleConfigFlag('includeEnv', e.target.checked)}
+                    />
+                    <span>
+                      Include <code>.env*</code> &amp; <code>local.md</code> (Private backup only — still skips <code>.venv</code>/<code>node_modules</code>)
+                    </span>
+                  </label>
+
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(cfg.autoManifest)}
+                      onChange={(e) => handleToggleConfigFlag('autoManifest', e.target.checked)}
+                    />
+                    <span>
+                      Keep <code>skills-manifest.json</code> &amp; <code>AGENTS.md</code> catalog on Drive
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Agent Skill Sources & Brand Brain */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    Agent Skill Sources &amp; Brand Brain ({scan.sources.filter((s) => s.enabled).length} of {scan.sources.length} enabled)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {scan.sources.map((s) => (
+                    <div
+                      key={s.id}
+                      className="rounded-xl border p-2.5 flex items-start justify-between gap-2"
+                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <label className="flex items-center gap-2 font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={s.enabled}
+                            onChange={(e) => handleToggleSource(s.id, e.target.checked)}
+                          />
+                          <span className="truncate">{s.label}</span>
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded"
+                            style={{ background: 'var(--bg-card)', color: 'var(--text-muted)' }}
+                          >
+                            {s.agentType}
+                          </span>
+                          <span
+                            className="text-[10px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            ({s.skillCount})
+                          </span>
+                        </label>
+                        <div
+                          className="text-[10px] font-mono truncate"
+                          style={{ color: s.localExists ? 'var(--text-muted)' : '#fbbf24' }}
+                          title={s.localDir}
+                        >
+                          {s.localDir || 'No local path set'} {!s.localExists && s.localDir ? '(not created yet)' : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            runAction(`Updating ${s.label} folder...`, () =>
+                              onPickSkillSourceDir(s.id, s.label)
+                            )
+                          }
+                          className="px-2 py-1 rounded border text-[10px] hover:opacity-80 disabled:opacity-45 cursor-pointer"
+                          style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                        >
+                          Folder…
+                        </button>
+                        {s.localExists && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenLocalPath(s.localDir)}
+                            className="p-1 rounded border hover:opacity-80 cursor-pointer"
+                            style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                            title="Open in Explorer"
+                          >
+                            <FolderOpen size={11} />
+                          </button>
+                        )}
+                        {!s.builtIn && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              runAction(`Removing source ${s.label}...`, () => onRemoveCustomSource(s.id))
+                            }
+                            className="px-2 py-1 rounded border text-[10px] text-rose-300 border-rose-500/40 cursor-pointer"
+                            title="Remove custom source from list (keeps disk files)"
+                          >
+                            Unlink
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={customSourceName}
+                    onChange={(e) => setCustomSourceName(e.target.value)}
+                    placeholder="Custom agent / folder label (e.g. Skill-Kit, Cursor, Repo .github/skills)"
+                    className="flex-1 min-w-[240px] px-2.5 py-1.5 rounded-lg border text-[11px]"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                  />
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={async () => {
+                      const res = await runAction('Adding custom skills folder...', () =>
+                        onPickSkillSourceDir('__new__', customSourceName.trim())
+                      );
+                      if (res !== undefined) {
+                        setCustomSourceName('');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg border flex items-center gap-1 hover:opacity-85 disabled:opacity-45 cursor-pointer"
+                    style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                  >
+                    <Plus size={12} /> Add Custom Skills Folder…
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div
+              className="flex items-center justify-between px-4 py-2.5 border-t text-[11px]"
+              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-sidebar)' }}
+            >
+              <span style={{ color: 'var(--text-muted)' }}>
+                {scan.syncedCount} synced{scan.outOfSyncCount > 0 ? ` · ${scan.outOfSyncCount} pending` : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMappingModalOpen(false)}
+                className="px-3 py-1 rounded-lg border font-medium hover:opacity-85 cursor-pointer"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Drive Folder Browser Modal */}
       {pickerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPickerOpen(false)}
+        >
           <div
             className="sf-modal-enter w-full max-w-xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+            onClick={(e) => e.stopPropagation()}
           >
             <div
               className="flex items-center justify-between px-4 py-3 border-b"

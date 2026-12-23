@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, onWailsEvent } from './api';
 import { AssetsSyncView } from './components/AssetsSyncView';
+import { ClipsStudioView } from './components/ClipsStudioView';
 import { DraftsView } from './components/DraftsView';
 import { NotesView } from './components/NotesView';
 import { OBSSyncView } from './components/OBSSyncView';
@@ -8,6 +9,7 @@ import { OnboardingView } from './components/OnboardingView';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { SkillsSyncView } from './components/SkillsSyncView';
+import { SkillStudioView } from './components/SkillStudioView';
 import { StagePreviewView } from './components/StagePreviewView';
 import { StudioView } from './components/StudioView';
 import { TitleBar } from './components/TitleBar';
@@ -20,6 +22,7 @@ import type {
   BootstrapState,
   BrandBrainState,
   BrandProfile,
+  ClipsScanState,
   FeedbackNote,
   MetaData,
   NavSection,
@@ -34,7 +37,9 @@ import type {
   Settings,
   SkillsScanState,
   SkillStatus,
+  SkillStudioState,
   StudioSession,
+  StudioWorkflowPreset,
   TaskItem,
   ThemeMode,
   UpdateInfo,
@@ -174,6 +179,22 @@ export function App() {
           : prev
       );
     });
+    const unsubClips = onWailsEvent<ClipsScanState>('shortflow:clips', (clips) => {
+      setBoot((prev) =>
+        prev
+          ? {
+              ...prev,
+              clips,
+              settings: {
+                ...prev.settings,
+                clipsLocalDir: clips.localDir,
+                clipsDriveFolderId: clips.driveFolderId,
+                clipsDriveFolderName: clips.driveFolderName,
+              },
+            }
+          : prev
+      );
+    });
     const unsubSkills = onWailsEvent<SkillsScanState>('shortflow:skills', (skillsSync) => {
       if (!skillsSync?.config) return;
       setBoot((prev) =>
@@ -213,6 +234,17 @@ export function App() {
         return { ...prev, studioSessions: next };
       });
     });
+    const unsubSkillStudio = onWailsEvent<SkillStudioState>('shortflow:skillstudio', (skillStudio) => {
+      if (!skillStudio) return;
+      setBoot((prev) => (prev ? { ...prev, skillStudio } : prev));
+    });
+    const unsubStudioWorkflows = onWailsEvent<StudioWorkflowPreset[]>(
+      'shortflow:studio-workflows',
+      (studioWorkflows) => {
+        if (!Array.isArray(studioWorkflows)) return;
+        setBoot((prev) => (prev ? { ...prev, studioWorkflows } : prev));
+      }
+    );
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
@@ -222,11 +254,14 @@ export function App() {
       if (typeof unsubOBS === 'function') unsubOBS();
       if (typeof unsubAssets === 'function') unsubAssets();
       if (typeof unsubNotes === 'function') unsubNotes();
+      if (typeof unsubClips === 'function') unsubClips();
       if (typeof unsubSkills === 'function') unsubSkills();
       if (typeof unsubUpdate === 'function') unsubUpdate();
       if (typeof unsubCache === 'function') unsubCache();
       if (typeof unsubOAuth === 'function') unsubOAuth();
       if (typeof unsubStudio === 'function') unsubStudio();
+      if (typeof unsubSkillStudio === 'function') unsubSkillStudio();
+      if (typeof unsubStudioWorkflows === 'function') unsubStudioWorkflows();
     };
   }, [refreshBootstrap]);
 
@@ -894,6 +929,12 @@ export function App() {
                 applyAssetsActionResult(await api.trashAssetsSyncedDrive(relPath, autoPin))
               }
               onPreparePreview={(key) => api.prepareAssetPreview(key)}
+              onAnalyzeDrafts={(hint) => api.analyzeAssetDrafts(hint)}
+              onApplyDraftOrganization={async (items, syncAfterMove) => {
+                const res = await api.applyAssetDraftOrganization(items, syncAfterMove);
+                if (res?.state) applyAssetsScan(res.state);
+                return res;
+              }}
               onCancelTask={(id) => api.cancelTask(id)}
               onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
               onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
@@ -995,6 +1036,41 @@ export function App() {
               onOpenInStudio={handleOpenNoteInStudio}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+              onJumpToSetup={() => setSection('setup')}
+            />
+          )}
+
+          {section === 'clips' && (
+            <ClipsStudioView
+              scan={
+                boot.clips ?? {
+                  localDir: boot.settings.clipsLocalDir || '',
+                  driveFolderId: boot.settings.clipsDriveFolderId || '',
+                  driveFolderName: boot.settings.clipsDriveFolderName || '',
+                  driveConnected,
+                  totalProjects: 0,
+                  outOfSyncCount: 0,
+                  projects: [],
+                }
+              }
+              driveConnected={driveConnected}
+              tasks={boot.tasks}
+              onRefreshScan={async () => {
+                const st = await api.scanClipsWithDrive();
+                setBoot((prev) => (prev ? { ...prev, clips: st } : prev));
+              }}
+              onPickLocalDir={async () => {
+                const st = await api.pickClipsLocalDir();
+                setBoot((prev) => (prev ? { ...prev, clips: st } : prev));
+              }}
+              onSaveConfig={async (localDir, driveId, driveName) => {
+                const st = await api.saveClipsConfig(localDir, driveId, driveName);
+                setBoot((prev) => (prev ? { ...prev, clips: st } : prev));
+              }}
+              onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
+              onCreateDriveFolder={(parentId, name) => api.createDriveFolder(parentId, name)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+              onCancelTask={(id) => api.cancelTask(id)}
               onJumpToSetup={() => setSection('setup')}
             />
           )}
@@ -1126,6 +1202,55 @@ export function App() {
                 applyNotesScan(await api.getNotesScanState());
               }}
               onOpenPath={(p) => api.openPath(p)}
+              onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+            />
+          )}
+
+          {section === 'skill_studio' && (
+            <SkillStudioView
+              state={
+                boot.skillStudio ?? {
+                  layouts: [],
+                  skills: [],
+                  totalStudioSessions: boot.studioSessions?.length ?? 0,
+                }
+              }
+              activeAgentName={activeAgent?.name || boot.settings.activeAgentId}
+              onRefresh={async () => {
+                const [skillStudio, studioWorkflows] = await Promise.all([
+                  api.getSkillStudioState(),
+                  api.listStudioWorkflows(),
+                ]);
+                setBoot((prev) =>
+                  prev ? { ...prev, skillStudio, studioWorkflows } : prev
+                );
+              }}
+              onSaveSkill={(req) => api.saveSkillStudioSkill(req)}
+              onResetBuiltin={(key, syncToAgent) =>
+                api.resetSkillStudioBuiltin(key, syncToAgent)
+              }
+              onDeleteCustom={(slugOrKey) => api.deleteSkillStudioCustom(slugOrKey)}
+              onSyncToAgent={(key) => api.syncSkillStudioToAgent(key)}
+              onSendMessage={(req) => api.sendSkillStudioMessage(req)}
+              onClearThread={(tk) => api.clearSkillStudioThread(tk)}
+              onMarkDraftApplied={(tk, mid) => api.markSkillStudioDraftApplied(tk, mid)}
+              onTestInStudio={async (workflowId, title) => {
+                const created = await api.createStudioSession(workflowId, title, '');
+                setBoot((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        studioSessions: [
+                          created,
+                          ...(prev.studioSessions ?? []).filter((s) => s.id !== created.id),
+                        ],
+                      }
+                    : prev
+                );
+                setActiveStudioSessionId(created.id);
+                setSection('studio');
+              }}
+              onOpenSkillDir={() => api.openSkillDir()}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
             />
           )}

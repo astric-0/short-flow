@@ -4,8 +4,10 @@ export type NavSection =
   | 'obs'
   | 'assets'
   | 'notes'
+  | 'clips'
   | 'skills'
   | 'studio'
+  | 'skill_studio'
   | 'setup'
   | 'drafts'
   | 'to_be_uploaded'
@@ -40,6 +42,14 @@ export interface Settings {
   notesLocalDir?: string;
   notesDriveFolderId?: string;
   notesDriveFolderName?: string;
+  clipsLocalDir?: string;
+  clipsDriveFolderId?: string;
+  clipsDriveFolderName?: string;
+  whisperBinaryPath?: string;
+  whisperModelName?: string;
+  whisperCaptionMode?: string;
+  ytDlpCookiesBrowser?: string;
+  ytDlpCookiesFile?: string;
   skillsDriveFolderId?: string;
   skillsDriveFolderName?: string;
   skillsIncludeEnv?: boolean;
@@ -149,6 +159,7 @@ export interface SkillFileItem {
   driveFolderId?: string;
   driveFileId?: string;
   driveUrl?: string;
+  thumbnailUrl?: string;
   syncedAt?: string;
 }
 
@@ -575,6 +586,7 @@ export interface OBSClipItem {
   driveFolderId?: string;
   driveFileId?: string;
   driveUrl?: string;
+  thumbnailUrl?: string;
   syncedAt?: string;
   noteError?: string;
   canUpload: boolean;
@@ -683,6 +695,7 @@ export interface AssetItem {
   driveFolderId?: string;
   driveFileId?: string;
   driveUrl?: string;
+  thumbnailUrl?: string;
   syncedAt?: string;
   noteError?: string;
   canUpload: boolean;
@@ -783,6 +796,71 @@ export interface AssetPreviewData {
   localPath?: string;
   driveUrl?: string;
   sizeBytes: number;
+}
+
+export interface OrganizeDraftProposal {
+  itemKey: string;
+  fileName: string;
+  relDir: string;
+  status: string;
+  localPath?: string;
+  previewUrl?: string;
+  width?: number;
+  height?: number;
+  sizeBytes: number;
+  isDuplicate: boolean;
+  duplicateOf?: string;
+  action: 'move' | 'skip' | 'trash_duplicate' | string;
+  description: string;
+  targetCategory: string;
+  createFolder: boolean;
+  newFileName: string;
+  reason: string;
+}
+
+export interface OrganizeDraftPlan {
+  summary: string;
+  existingCategories: string[];
+  proposals: OrganizeDraftProposal[];
+  warnings?: string[];
+}
+
+export interface OrganizeApplyItem {
+  itemKey: string;
+  action: string;
+  targetCategory: string;
+  newFileName: string;
+}
+
+export interface OrganizeApplyResult {
+  state: AssetsScanState;
+  movedCount: number;
+  trashedCount: number;
+  skippedCount: number;
+  createdFolders?: string[];
+  message: string;
+  warnings?: string[];
+}
+
+export interface OrganizeProgressItem {
+  itemKey: string;
+  fileName: string;
+  status: 'pending' | 'checking' | 'done' | 'duplicate' | string;
+  detail?: string;
+}
+
+export interface OrganizeProgress {
+  taskId?: string;
+  stage: 'scanning' | 'hashing' | 'analyzing' | 'complete' | 'cancelled' | 'error' | string;
+  message: string;
+  currentItem?: string;
+  currentTool?: string;
+  doneCount: number;
+  totalCount: number;
+  batchIndex?: number;
+  batchTotal?: number;
+  elapsedSec: number;
+  items?: OrganizeProgressItem[];
 }
 
 export interface CacheStats {
@@ -1157,6 +1235,397 @@ export interface NotesActionResult {
   state: NotesScanState;
 }
 
+export interface AILayoutSpec {
+  id: string;
+  name: string;
+  description: string;
+  bestFor: string[];
+  protocolSkillKey?: string;
+  available: boolean;
+}
+
+export interface CustomWorkflowPhase {
+  id: string;
+  title: string;
+}
+
+export interface CustomWorkflowOption {
+  id: string;
+  label: string;
+  hint?: string;
+  recommended?: boolean;
+}
+
+export interface CustomWorkflowSpec {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  badge?: string;
+  layoutId: string;
+  starterPrompt?: string;
+  starterPlaceholder?: string;
+  starterOptions?: CustomWorkflowOption[];
+  phases?: CustomWorkflowPhase[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type SkillStudioKind = 'builtin' | 'custom' | 'external';
+
+export interface SkillRecommendation {
+  id: string;
+  title: string;
+  rationale: string;
+  suggestedAction: 'update_skill' | 'create_skill' | 'extend_existing' | string;
+  targetSkillKey?: string;
+  draftPrompt: string;
+}
+
+export interface SessionFinding {
+  sessionId: string;
+  sessionTitle: string;
+  signalType: 'frustration' | 'flow_change' | 'removal' | 'stop' | 'error' | 'repeat_pattern' | string;
+  evidence: string;
+  recommendation: string;
+}
+
+export type SkillStudioConvoMode = 'chat' | 'draft' | 'session_audit' | 'discover_sessions';
+
+export interface SkillStudioConvoMessage {
+  id: string;
+  role: 'user' | 'assistant' | string;
+  mode: SkillStudioConvoMode | string;
+  text: string;
+  timestamp: string;
+  recommendations?: SkillRecommendation[];
+  sessionFindings?: SessionFinding[];
+  draft?: SkillAuthorDraft;
+  draftApplied?: boolean;
+}
+
+export interface SkillStudioConvoThread {
+  threadKey: string;
+  skillKey?: string;
+  headConversationId?: string;
+  messages: SkillStudioConvoMessage[];
+  updatedAt?: string;
+}
+
+export interface SkillStudioRecord {
+  key: string;
+  kind: SkillStudioKind;
+  slug: string;
+  name: string;
+  description: string;
+  filePath: string;
+  agentDirName?: string;
+  agentInstalledPath?: string;
+  agentSynced: boolean;
+  isCustomized: boolean;
+  markdown: string;
+  builtinDefaultMarkdown?: string;
+  sessionCount: number;
+  workflow?: CustomWorkflowSpec;
+}
+
+export interface SkillStudioState {
+  layouts: AILayoutSpec[];
+  skills: SkillStudioRecord[];
+  threads?: Record<string, SkillStudioConvoThread>;
+  totalStudioSessions: number;
+  agentSkillsRoot?: string;
+}
+
+export interface SaveSkillStudioRequest {
+  key?: string;
+  kind: SkillStudioKind;
+  slug: string;
+  name: string;
+  description: string;
+  badge?: string;
+  layoutId: string;
+  starterPrompt?: string;
+  starterPlaceholder?: string;
+  starterOptions?: CustomWorkflowOption[];
+  phases?: CustomWorkflowPhase[];
+  markdown: string;
+  syncToAgent: boolean;
+}
+
+export interface SaveSkillStudioResult {
+  state: SkillStudioState;
+  savedKey: string;
+}
+
+export interface SkillStudioConvoRequest {
+  threadKey: string;
+  skillKey?: string;
+  mode: SkillStudioConvoMode;
+  message: string;
+  currentMarkdown?: string;
+  preferredLayoutId?: string;
+}
+
+export interface SkillAuthorRequest {
+  skillKey?: string;
+  goalPrompt: string;
+  currentMarkdown?: string;
+  preferredLayoutId?: string;
+}
+
+export interface SkillAuthorDraft {
+  slug: string;
+  name: string;
+  description: string;
+  recommendedLayoutId: string;
+  layoutRationale: string;
+  badge?: string;
+  starterPrompt?: string;
+  starterPlaceholder?: string;
+  starterOptions?: CustomWorkflowOption[];
+  phases?: CustomWorkflowPhase[];
+  markdown: string;
+  summary: string;
+}
+
+export interface ClipVideoSource {
+  id: string;
+  url: string;
+  title: string;
+  channel?: string;
+  durationSec?: number;
+  thumbnailUrl?: string;
+  publishedAt?: string;
+  embedAllowed: boolean;
+  ingestStatus: 'pending' | 'ingesting' | 'ready' | 'error' | string;
+  ingestError?: string;
+  hasTranscript: boolean;
+  hasComments: boolean;
+  commentsCount?: number;
+  hasAudioPeaks: boolean;
+  summary?: string;
+  addedAt: string;
+  analyzedAt?: string;
+}
+
+export interface ClipCaptionLine {
+  id: string;
+  startSec: number;
+  endSec: number;
+  speaker: string;
+  text: string;
+  unclear?: boolean;
+  emojis?: string[];
+  confidence?: number;
+}
+
+export interface ClipItem {
+  id: string;
+  videoId: string;
+  title: string;
+  startSec: number;
+  endSec: number;
+  order: number;
+  tags?: string[];
+  reason?: string;
+  source: 'ai' | 'manual' | string;
+  status: 'candidate' | 'kept' | 'downloaded' | string;
+  captionStatus: 'none' | 'whisper' | 'ready' | 'used' | string;
+  verification: 'unverified' | 'verified' | 'sarcasm_or_meme' | 'false_claim' | string;
+  verificationNote?: string;
+  commentRefs?: string[];
+  videoFileName?: string;
+  videoPreviewUrl?: string;
+  srtFileName?: string;
+  captionFileName?: string;
+  speakerAliases?: Record<string, string>;
+  lines?: ClipCaptionLine[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClipChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system' | string;
+  text: string;
+  timestamp: string;
+  eventTag?: string;
+}
+
+export interface ClipScoutPulse {
+  understanding?: string;
+  doing?: string;
+  next?: string;
+}
+
+export interface ClipScoutOption {
+  id: string;
+  label: string;
+  hint?: string;
+  recommended?: boolean;
+}
+
+export interface ClipScoutQuestion {
+  id: string;
+  prompt: string;
+  multiSelect?: boolean;
+  options?: ClipScoutOption[];
+}
+
+export interface ClipProject {
+  id: string;
+  folderName: string;
+  localDir?: string;
+  title: string;
+  goal?: string;
+  createdAt: string;
+  updatedAt: string;
+  driveFolderId?: string;
+  driveUrl?: string;
+  syncStatus: 'synced' | 'local_only' | 'drive_only' | 'modified' | 'conflict' | string;
+  hasLocal: boolean;
+  hasDrive: boolean;
+  headConversationId?: string;
+  pendingEvents?: string[];
+  pulse?: ClipScoutPulse;
+  pendingQuestions?: ClipScoutQuestion[];
+  chatLog?: ClipChatMessage[];
+  videos?: ClipVideoSource[];
+  clips?: ClipItem[];
+  speakerAliases?: Record<string, string>;
+  contentIdeas?: string[];
+}
+
+export interface ClipRef {
+  id: string;
+  videoId: string;
+  title: string;
+  startSec: number;
+  endSec: number;
+  status: string;
+  captionStatus: string;
+  lineCount: number;
+}
+
+export interface ClipProjectSummary {
+  id: string;
+  folderName: string;
+  localDir?: string;
+  title: string;
+  goal?: string;
+  createdAt: string;
+  updatedAt: string;
+  videoCount: number;
+  clipCount: number;
+  downloadedCount: number;
+  readyCaptionCount: number;
+  usedCaptionCount: number;
+  driveFolderId?: string;
+  driveUrl?: string;
+  syncStatus: string;
+  hasLocal: boolean;
+  hasDrive: boolean;
+  clips?: ClipRef[];
+}
+
+export interface ClipsScanState {
+  localDir: string;
+  driveFolderId: string;
+  driveFolderName: string;
+  driveConnected: boolean;
+  lastSyncedAt?: string;
+  totalProjects: number;
+  outOfSyncCount: number;
+  error?: string;
+  projects: ClipProjectSummary[];
+}
+
+export interface ClipsActionResult {
+  action: string;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  message: string;
+  details?: string[];
+  state: ClipsScanState;
+}
+
+export interface ClipScoutTurnResult {
+  project: ClipProject;
+  assistantReply: string;
+  followUpPrompts?: string[];
+  clipsChanged: number;
+}
+
+export interface ClipToolPaths {
+  ytDlp: string;
+  ffmpeg: string;
+  ffprobe: string;
+}
+
+export interface WhisperModelSpec {
+  name: string;
+  label: string;
+  sizeLabel: string;
+  downloadUrl: string;
+  fileName: string;
+  notes: string;
+}
+
+export interface WhisperStatus {
+  installed: boolean;
+  binaryPath?: string;
+  source?: string;
+  modelsDir: string;
+  installedModels: string[];
+  activeModel: string;
+  captionMode: 'whisper_ai' | 'whisper_only' | 'ai_only' | string;
+  catalog: WhisperModelSpec[];
+}
+
+export interface YtDlpAuthConfig {
+  browser: string;
+  cookieFile: string;
+}
+
+export interface ClipDownloadItem {
+  id: string;
+  sourceType: 'project_clip' | 'standalone' | string;
+  projectId?: string;
+  projectTitle?: string;
+  clipId?: string;
+  videoId: string;
+  url: string;
+  title: string;
+  startSec?: number;
+  endSec?: number;
+  paddingSec?: number;
+  outDir: string;
+  outputFile?: string;
+  outputPath?: string;
+  status: 'queued' | 'downloading' | 'completed' | 'failed' | 'canceled' | string;
+  progress: number;
+  speed?: string;
+  eta?: string;
+  detail?: string;
+  error?: string;
+  forcedStart?: boolean;
+  createdAt: string;
+  startedAt?: string;
+  endedAt?: string;
+}
+
+export interface ClipDownloadState {
+  maxParallel: number;
+  defaultOutDir: string;
+  runningCount: number;
+  queuedCount: number;
+  completedCount: number;
+  failedCount: number;
+  items: ClipDownloadItem[];
+}
+
 export interface BootstrapState {
   version: string;
   baseDir: string;
@@ -1169,6 +1638,9 @@ export interface BootstrapState {
   obs: OBSScanState;
   assets: AssetsScanState;
   notes?: NotesScanState;
+  clips?: ClipsScanState;
+  clipDownloads?: ClipDownloadState;
+  whisper?: WhisperStatus;
   skillsSync?: SkillsScanState;
   update?: UpdateInfo;
   tasks: TaskItem[];
@@ -1176,6 +1648,7 @@ export interface BootstrapState {
   studioWorkflows?: StudioWorkflowPreset[];
   studioSessions?: StudioSession[];
   studioPermissions?: string[];
+  skillStudio?: SkillStudioState;
   cacheBytes: number;
   logsDir: string;
 }

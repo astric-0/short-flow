@@ -194,6 +194,12 @@ func TestMarkdownFormatFolderAndCopyBlocks(t *testing.T) {
 	if len(blocks) != 2 || blocks[0].Label != "Final Title" || blocks[1].Value != "Join live!" {
 		t.Fatalf("expected 2 copy blocks, got %+v", blocks)
 	}
+
+	fencedBody := "## Final Title\n\n```text\n🔴DAY 9: CHAOS\n```\n\n## Instagram Story Promo\n\nPost 15 mins before live:\n```text\nGoing live right now!\n```\n"
+	fencedBlocks := ExtractCopyBlocks(fencedBody)
+	if len(fencedBlocks) != 2 || fencedBlocks[0].Value != "🔴DAY 9: CHAOS" || fencedBlocks[1].Value != "Going live right now!" {
+		t.Fatalf("expected clean code-block extraction for copy blocks, got %+v", fencedBlocks)
+	}
 }
 
 func TestNotesLifecycleSyncAndFolderDelete(t *testing.T) {

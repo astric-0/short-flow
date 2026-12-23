@@ -100,10 +100,14 @@ export function OBSRenameModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={() => !busy && onClose()}
+    >
       <form
         onSubmit={submit}
-        className="w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
+        onClick={(e) => e.stopPropagation()}
+        className="sf-modal-enter w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border-main)' }}>
@@ -233,9 +237,13 @@ export function OBSTrashModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={() => !busy && onClose()}
+    >
       <div
-        className="w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
+        onClick={(e) => e.stopPropagation()}
+        className="sf-modal-enter w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border-main)' }}>
@@ -409,9 +417,13 @@ export function OBSConflictModal({
   if (!modal) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={() => !busy && onClose()}
+    >
       <div
-        className="w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden text-xs"
+        onClick={(e) => e.stopPropagation()}
+        className="sf-modal-enter w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border-main)' }}>
@@ -520,9 +532,13 @@ export function OBSConfirmPromptModal({
 
   if (!prompt) return null;
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={() => !busy && onClose()}
+    >
       <div
-        className="w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
+        onClick={(e) => e.stopPropagation()}
+        className="sf-modal-enter w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border-main)' }}>
@@ -602,9 +618,13 @@ export function OBSMigrationModal({
 }) {
   if (!modal) return null;
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={() => !busy && onClose()}
+    >
       <div
-        className="w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
+        onClick={(e) => e.stopPropagation()}
+        className="sf-modal-enter w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border-main)' }}>

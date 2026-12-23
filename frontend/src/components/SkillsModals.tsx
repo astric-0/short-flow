@@ -24,6 +24,7 @@ import type {
   SkillsActionResult,
 } from '../types';
 import { formatBytes } from './OBSModals';
+import { MarkdownPreviewPane } from './MarkdownRenderer';
 
 export function formatCustomDepStatus(cd: SkillCustomDependency): { label: string; cls: string } {
   switch (cd.status) {
@@ -62,13 +63,26 @@ export function SkillPreviewDrawer({
   onOpenLocalPath,
   onOpenExternalUrl,
 }: SkillPreviewDrawerProps) {
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [preview, onClose]);
+
   if (!preview) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end">
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
       <div
-        className="sf-drawer-enter w-full max-w-2xl h-full border-l shadow-2xl flex flex-col text-xs"
+        className="sf-modal-enter w-full max-w-4xl max-h-[88vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between gap-2 px-4 py-3 border-b"
@@ -113,7 +127,12 @@ export function SkillPreviewDrawer({
                 <ExternalLink size={12} /> Drive
               </button>
             )}
-            <button type="button" onClick={onClose} className="p-1 rounded hover:opacity-75">
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+              title="Close (Esc)"
+            >
               <X size={15} />
             </button>
           </div>
@@ -215,12 +234,13 @@ export function SkillPreviewDrawer({
               <span>{formatBytes(preview.sizeBytes)}</span>
             </div>
             {preview.text ? (
-              <pre
-                className="rounded-xl border p-3 text-[11px] whitespace-pre-wrap break-words font-mono max-h-[60vh] overflow-y-auto"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-              >
-                {preview.text}
-              </pre>
+              <MarkdownPreviewPane
+                content={preview.text}
+                fileName={preview.fileName}
+                frontmatterTitle="Skill Metadata (YAML Frontmatter)"
+                maxHeightClass="max-h-[58vh]"
+                onOpenExternalUrl={onOpenExternalUrl}
+              />
             ) : (
               <div
                 className="rounded-xl border p-4 text-center text-[11px]"
@@ -358,10 +378,14 @@ export function SkillInstallModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
       <div
         className="sf-modal-enter w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between px-4 py-3 border-b"
@@ -767,10 +791,14 @@ export function LinkCustomDepModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={() => !saving && onClose()}
+    >
       <div
         className="sf-modal-enter w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between px-4 py-3 border-b"

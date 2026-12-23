@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes } from './OBSModals';
+import { WhisperSettingsCard } from './WhisperSettingsCard';
 import type {
   AgentActivityEvent,
   AgentStatus,
@@ -198,10 +199,14 @@ export function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
       <div
         className="sf-modal-enter w-full max-w-2xl max-h-[88vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div
@@ -593,6 +598,8 @@ export function SettingsModal({
                   <FolderOpen size={11} /> Logs Folder
                 </button>
               </div>
+
+              <WhisperSettingsCard tasks={tasks} onCancelTask={onCancelTask} />
             </div>
           )}
 

@@ -1,27 +1,46 @@
 package media
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
-// Server serves registered local cached video files over 127.0.0.1 with HTTP 206 Range support.
+// DriveThumbFunc fetches thumbnail image bytes and MIME type for a Google Drive file ID.
+type DriveThumbFunc func(ctx context.Context, fileID, hintURL, version string) ([]byte, string, error)
+
+// Server serves registered local cached media files and proxied Drive thumbnails over 127.0.0.1.
 type Server struct {
-	mu      sync.RWMutex
-	token   string
-	baseURL string
-	files   map[string]string
-	ln      net.Listener
-	srv     *http.Server
+	mu           sync.RWMutex
+	token        string
+	baseURL      string
+	thumbBaseURL string
+	files        map[string]string
+	driveHints   map[string]string
+	thumbFailAt  map[string]time.Time
+	thumbInflight map[string]*thumbFlight
+	thumbFn      DriveThumbFunc
+	ln           net.Listener
+	srv          *http.Server
+}
+
+type thumbFlight struct {
+	done chan struct{}
+	data []byte
+	ct   string
+	err  error
 }
 
 // Start launches a loopback HTTP server bound to 127.0.0.1 on an ephemeral port.
@@ -37,21 +56,69 @@ func Start() (*Server, error) {
 		return nil, fmt.Errorf("listen loopback media server: %w", err)
 	}
 
+	addr := ln.Addr().String()
 	s := &Server{
-		token:   token,
-		baseURL: fmt.Sprintf("http://%s/media/%s", ln.Addr().String(), token),
-		files:   make(map[string]string),
-		ln:      ln,
+		token:         token,
+		baseURL:       fmt.Sprintf("http://%s/media/%s", addr, token),
+		thumbBaseURL:  fmt.Sprintf("http://%s/thumb/%s", addr, token),
+		files:         make(map[string]string),
+		driveHints:    make(map[string]string),
+		thumbFailAt:   make(map[string]time.Time),
+		thumbInflight: make(map[string]*thumbFlight),
+		ln:            ln,
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/media/", s.handleMedia)
+	mux.HandleFunc("/thumb/", s.handleDriveThumb)
 	s.srv = &http.Server{Handler: mux}
 
 	go func() {
 		_ = s.srv.Serve(ln)
 	}()
 	return s, nil
+}
+
+// SetDriveThumbnailHandler registers the callback used to fetch/cache Google Drive thumbnails lazily.
+func (s *Server) SetDriveThumbnailHandler(fn DriveThumbFunc) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.thumbFn = fn
+	s.mu.Unlock()
+}
+
+// RegisterDriveThumbnail stores an optional Drive thumbnailLink hint and returns a tokenized loopback URL.
+func (s *Server) RegisterDriveThumbnail(fileID, hintURL, version string) string {
+	if s == nil || strings.TrimSpace(fileID) == "" {
+		return ""
+	}
+	cleanID := strings.TrimSpace(fileID)
+	s.mu.Lock()
+	if strings.TrimSpace(hintURL) != "" {
+		s.driveHints[cleanID] = strings.TrimSpace(hintURL)
+	}
+	s.mu.Unlock()
+	u := s.thumbBaseURL + "/" + url.PathEscape(cleanID)
+	if v := strings.TrimSpace(version); v != "" {
+		u += "?v=" + url.QueryEscape(v)
+	}
+	return u
+}
+
+// RegisterSafe hashes uniqueKey so filenames containing #, %, ?, or spaces always yield valid loopback URLs.
+func (s *Server) RegisterSafe(prefix, uniqueKey, localPath string) string {
+	if s == nil {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(uniqueKey))
+	ext := strings.ToLower(filepath.Ext(localPath))
+	if len(ext) > 10 {
+		ext = ""
+	}
+	safeKey := strings.Trim(prefix, "/") + "/" + hex.EncodeToString(sum[:12]) + ext
+	return s.Register(safeKey, localPath)
 }
 
 // Register exposes localPath under key and returns its tokenized loopback URL.
@@ -148,4 +215,84 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, filepath.Base(path), info.ModTime(), f)
+}
+
+func (s *Server) handleDriveThumb(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	prefix := "/thumb/" + s.token + "/"
+	if !strings.HasPrefix(r.URL.Path, prefix) {
+		http.NotFound(w, r)
+		return
+	}
+	fileID := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, prefix))
+	if fileID == "" || strings.Contains(fileID, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	version := strings.TrimSpace(r.URL.Query().Get("v"))
+	flightKey := fileID + "@" + version
+
+	s.mu.RLock()
+	fn := s.thumbFn
+	hint := s.driveHints[fileID]
+	failAt, hasFail := s.thumbFailAt[flightKey]
+	s.mu.RUnlock()
+
+	if fn == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if hasFail && time.Since(failAt) < 60*time.Second {
+		http.NotFound(w, r)
+		return
+	}
+
+	s.mu.Lock()
+	if existing, ok := s.thumbInflight[flightKey]; ok {
+		s.mu.Unlock()
+		<-existing.done
+		if existing.err != nil || len(existing.data) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		serveThumbBytes(w, existing.data, existing.ct)
+		return
+	}
+	fl := &thumbFlight{done: make(chan struct{})}
+	s.thumbInflight[flightKey] = fl
+	s.mu.Unlock()
+
+	data, ct, err := fn(r.Context(), fileID, hint, version)
+	fl.data = data
+	fl.ct = ct
+	fl.err = err
+	close(fl.done)
+
+	s.mu.Lock()
+	delete(s.thumbInflight, flightKey)
+	if err != nil || len(data) == 0 {
+		s.thumbFailAt[flightKey] = time.Now()
+	} else {
+		delete(s.thumbFailAt, flightKey)
+	}
+	s.mu.Unlock()
+
+	if err != nil || len(data) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	serveThumbBytes(w, data, ct)
+}
+
+func serveThumbBytes(w http.ResponseWriter, data []byte, contentType string) {
+	if contentType == "" {
+		contentType = http.DetectContentType(data)
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }

@@ -21,6 +21,7 @@ import {
   Layers,
   Music,
   Pin,
+  Sparkles,
   Trash2,
   Type as TypeIcon,
   Upload,
@@ -30,7 +31,9 @@ import {
   AssetPreviewDrawer,
   MoveCategoryModal,
   NewCategoryModal,
+  OrganizeDraftsModal,
 } from './AssetsModals';
+import { buildAssetFolderTree, type AssetTreeNode } from '../utils/assetTree';
 import { FolderMappingCard } from './FolderMappingCard';
 import { FolderPinPill } from './FolderPinPill';
 import { SyncBatchToolbar, SyncFilterBar, SyncPageHeader, SyncRowMenu } from './SyncSharedBars';
@@ -57,6 +60,9 @@ import type {
   OBSFolderPin,
   OBSMigrationInfo,
   OBSTrashTarget,
+  OrganizeApplyItem,
+  OrganizeApplyResult,
+  OrganizeDraftPlan,
   TaskItem,
 } from '../types';
 
@@ -96,6 +102,11 @@ interface AssetsSyncViewProps {
   onFreeUpSyncedLocal: (relPath: string, autoPinDriveOnly: boolean) => Promise<AssetsFreeUpResult>;
   onTrashSyncedDrive: (relPath: string, autoPinLocalOnly: boolean) => Promise<AssetsFreeUpResult>;
   onPreparePreview: (itemKey: string) => Promise<AssetPreviewData>;
+  onAnalyzeDrafts: (userHint: string) => Promise<OrganizeDraftPlan>;
+  onApplyDraftOrganization: (
+    items: OrganizeApplyItem[],
+    syncAfterMove: boolean
+  ) => Promise<OrganizeApplyResult>;
   onCancelTask: (taskId: string) => void;
   onBrowseFolders: (parentId: string) => Promise<DriveItem[]>;
   onCreateFolder: (parentId: string, name: string) => Promise<DriveItem>;
@@ -140,6 +151,41 @@ function previewIcon(kind: string) {
   return <Layers size={13} style={{ color: 'var(--text-muted)' }} className="shrink-0" />;
 }
 
+function AssetRowThumb({ item, onClick }: { item: AssetItem; onClick: () => void }) {
+  const [failed, setFailed] = useState(false);
+  const src = !failed ? item.thumbnailUrl : '';
+  if (src) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="w-7 h-7 rounded-md overflow-hidden border shrink-0 bg-black/25 hover:opacity-85 cursor-pointer flex items-center justify-center"
+        style={{ borderColor: 'var(--border-main)' }}
+        title={item.isGoogleDoc ? `Open "${item.fileName}" in browser` : `Preview ${item.fileName}`}
+      >
+        <img
+          src={src}
+          alt={item.fileName}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-7 h-7 rounded-md border shrink-0 bg-white/[0.03] hover:bg-white/[0.08] cursor-pointer flex items-center justify-center"
+      style={{ borderColor: 'var(--border-main)' }}
+      title={item.isGoogleDoc ? `Open "${item.fileName}" in browser` : `Preview ${item.fileName}`}
+    >
+      {previewIcon(item.previewKind)}
+    </button>
+  );
+}
+
 export function AssetsSyncView({
   scan,
   driveConnected,
@@ -159,6 +205,8 @@ export function AssetsSyncView({
   onFreeUpSyncedLocal,
   onTrashSyncedDrive,
   onPreparePreview,
+  onAnalyzeDrafts,
+  onApplyDraftOrganization,
   onCancelTask,
   onBrowseFolders,
   onCreateFolder,
@@ -178,6 +226,7 @@ export function AssetsSyncView({
   const [previewError, setPreviewError] = useState('');
 
   const [moveTargets, setMoveTargets] = useState<AssetItem[]>([]);
+  const [organizeOpen, setOrganizeOpen] = useState(false);
   const [newCategoryOpen, setNewCategoryOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<AssetItem | null>(null);
   const [trashSingle, setTrashSingle] = useState<AssetItem | null>(null);
@@ -189,6 +238,11 @@ export function AssetsSyncView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  const totalDraftOrRootCount = useMemo(
+    () => (scan.drafts ?? []).reduce((sum, g) => sum + (g.items?.length ?? 0), 0),
+    [scan.drafts]
+  );
 
   const runningAssetsTask = useMemo(
     () => (tasks ?? []).find((t) => t.status === 'running' && t.stage === 'assets'),
@@ -216,33 +270,47 @@ export function AssetsSyncView({
 
   const filterGroups = (groups: AssetFolderGroup[]) => {
     const q = search.trim().toLowerCase();
-    return (groups ?? [])
-      .map((grp) => {
-        if (filter === 'out_of_sync' && grp.folderStatus !== 'out_of_sync') {
-          return { ...grp, items: [] };
+    const mapped = (groups ?? []).map((grp) => {
+      if (filter === 'out_of_sync' && grp.folderStatus !== 'out_of_sync') {
+        return { grp: { ...grp, items: [] }, keepEmpty: false };
+      }
+      if (filter === 'drafts_new' && !grp.isDrafts && !grp.isRoot) {
+        return { grp: { ...grp, items: [] }, keepEmpty: false };
+      }
+      const matchedFolder = !q || grp.relPath.toLowerCase().includes(q) || grp.displayName.toLowerCase().includes(q);
+      const items = (grp.items ?? []).filter((it) => {
+        if (filter === 'out_of_sync' && it.status === 'synced') return false;
+        if (filter === 'local_only' && it.status !== 'local_only') return false;
+        if (filter === 'drive_only' && it.status !== 'drive_only') return false;
+        if (filter === 'drafts_new' && it.status !== 'drive_only' && !grp.isRoot) return false;
+        if (filter === 'synced' && it.status !== 'synced') return false;
+        if (!q) return true;
+        return matchedFolder || it.fileName.toLowerCase().includes(q) || it.relDir.toLowerCase().includes(q);
+      });
+      const keepEmpty =
+        items.length === 0 &&
+        (filter === 'all' || filter === 'synced') &&
+        !grp.isRoot &&
+        matchedFolder &&
+        (grp.items?.length ?? 0) === 0;
+      return { grp: { ...grp, items }, keepEmpty };
+    });
+
+    const visiblePaths = new Set<string>();
+    for (const entry of mapped) {
+      if (entry.grp.items.length > 0 || entry.keepEmpty) {
+        const lower = (entry.grp.relPath || '').toLowerCase();
+        visiblePaths.add(lower);
+        const parts = lower.split('/');
+        for (let i = 1; i < parts.length; i++) {
+          visiblePaths.add(parts.slice(0, i).join('/'));
         }
-        if (filter === 'drafts_new' && !grp.isDrafts && !grp.isRoot) {
-          return { ...grp, items: [] };
-        }
-        const matchedFolder = !q || grp.relPath.toLowerCase().includes(q) || grp.displayName.toLowerCase().includes(q);
-        const items = (grp.items ?? []).filter((it) => {
-          if (filter === 'out_of_sync' && it.status === 'synced') return false;
-          if (filter === 'local_only' && it.status !== 'local_only') return false;
-          if (filter === 'drive_only' && it.status !== 'drive_only') return false;
-          if (filter === 'drafts_new' && it.status !== 'drive_only' && !grp.isRoot) return false;
-          if (filter === 'synced' && it.status !== 'synced') return false;
-          if (!q) return true;
-          return matchedFolder || it.fileName.toLowerCase().includes(q) || it.relDir.toLowerCase().includes(q);
-        });
-        const keepEmptyFolder =
-          items.length === 0 &&
-          (filter === 'all' || filter === 'synced') &&
-          !grp.isRoot &&
-          matchedFolder &&
-          (grp.items?.length ?? 0) === 0;
-        return { ...grp, items, _keepEmpty: keepEmptyFolder };
-      })
-      .filter((grp) => grp.items.length > 0 || (grp as any)._keepEmpty);
+      }
+    }
+
+    return mapped
+      .filter((entry) => visiblePaths.has((entry.grp.relPath || '').toLowerCase()))
+      .map((entry) => entry.grp);
   };
 
   const filteredDrafts = useMemo(
@@ -252,6 +320,10 @@ export function AssetsSyncView({
   const filteredFolders = useMemo(
     () => filterGroups(scan?.folders ?? []),
     [scan?.folders, filter, search]
+  );
+  const filteredCategoryTree = useMemo(
+    () => buildAssetFolderTree(filteredFolders),
+    [filteredFolders]
   );
 
   const applyActionFeedback = (res: AssetsActionResult, defaultNotice: string) => {
@@ -489,7 +561,7 @@ export function AssetsSyncView({
     setBusy(true);
     try {
       const res = await onSetFolderPin(grp.relPath, nextPin, true);
-      setExpandedOverrides((prev) => ({ ...prev, [grp.relPath]: nextPin === '' ? grp.outOfSyncCount > 0 : false }));
+      setExpandedOverrides((prev) => ({ ...prev, [grp.relPath]: false }));
       applyActionFeedback(
         res,
         nextPin === ''
@@ -559,8 +631,8 @@ export function AssetsSyncView({
     });
   };
 
-  const toggleGroupExpand = (grp: AssetFolderGroup) => {
-    const cur = expandedOverrides[grp.relPath] ?? grp.autoExpanded;
+  const toggleGroupExpand = (grp: AssetFolderGroup, defaultExpanded = false) => {
+    const cur = expandedOverrides[grp.relPath] ?? defaultExpanded;
     setExpandedOverrides((prev) => ({ ...prev, [grp.relPath]: !cur }));
   };
 
@@ -568,37 +640,56 @@ export function AssetsSyncView({
     setSelectedMap((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const renderGroup = (grp: AssetFolderGroup, isGatewaySection: boolean) => {
-    const isExpanded = expandedOverrides[grp.relPath] ?? grp.autoExpanded;
-    const fBadge = FOLDER_BADGE[grp.folderStatus] || FOLDER_BADGE.synced;
+  const renderGroup = (
+    grp: AssetFolderGroup,
+    isGatewaySection: boolean,
+    treeNode?: AssetTreeNode
+  ) => {
+    const children = treeNode?.children ?? [];
+    const subtreeOutOfSync = treeNode ? treeNode.subtreeOutOfSyncCount : grp.outOfSyncCount;
+    const defaultExpanded = Boolean(search.trim());
+    const isExpanded = expandedOverrides[grp.relPath] ?? defaultExpanded;
+    const effectiveStatus =
+      children.length > 0 && subtreeOutOfSync > 0 && grp.folderStatus === 'synced'
+        ? 'out_of_sync'
+        : grp.folderStatus;
+    const fBadge = FOLDER_BADGE[effectiveStatus] || FOLDER_BADGE.synced;
     const canPin = !grp.isDrafts && !grp.isRoot;
-    const pushKeys = grp.items.filter((i) => i.canUpload).map((i) => i.key);
-    const pullKeys = grp.items.filter((i) => i.canDownload).map((i) => i.key);
+    const pushKeys = treeNode ? treeNode.subtreePushKeys : grp.items.filter((i) => i.canUpload).map((i) => i.key);
+    const pullKeys = treeNode ? treeNode.subtreePullKeys : grp.items.filter((i) => i.canDownload).map((i) => i.key);
     const groupItemKeys = grp.items.filter((i) => !i.isActiveWriter).map((i) => i.key);
     const allGroupSelected =
       groupItemKeys.length > 0 && groupItemKeys.every((k) => Boolean(selectedMap[k]));
+    const totalFilesCount = treeNode ? treeNode.subtreeFileCount : grp.items.length;
+    const totalFolderCount = treeNode ? treeNode.subtreeFolderCount : 0;
+    const titleLabel = grp.isDrafts
+      ? 'drafts/ · Shared Review Inbox'
+      : grp.isRoot
+        ? 'Unsorted Root Drops'
+        : treeNode
+          ? treeNode.segmentName
+          : grp.relPath;
 
     return (
       <div
         key={grp.relPath}
         className="rounded-2xl border"
         style={{
-          background: 'var(--bg-card)',
+          background: isGatewaySection || !treeNode || grp.depth === 0 ? 'var(--bg-card)' : 'var(--bg-sidebar)',
           borderColor:
             grp.isDrafts && (grp.driveOnlyCount > 0 || grp.outOfSyncCount > 0)
               ? 'var(--accent)'
               : 'var(--border-main)',
-          marginLeft: !isGatewaySection && grp.depth > 0 ? `${Math.min(grp.depth, 4) * 18}px` : '0px',
         }}
       >
         <div
           role="button"
           tabIndex={0}
-          onClick={() => toggleGroupExpand(grp)}
+          onClick={() => toggleGroupExpand(grp, defaultExpanded)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              toggleGroupExpand(grp);
+              toggleGroupExpand(grp, defaultExpanded);
             }
           }}
           className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer select-none hover:opacity-95 ${
@@ -623,11 +714,7 @@ export function AssetsSyncView({
               className="shrink-0"
             />
             <span className="font-semibold text-[13px] truncate" title={grp.relPath}>
-              {grp.isDrafts
-                ? 'drafts/ · Shared Review Inbox'
-                : grp.isRoot
-                ? 'Unsorted Root Drops'
-                : grp.relPath}
+              {titleLabel}
             </span>
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${fBadge.cls}`}>
               {fBadge.label}
@@ -651,7 +738,8 @@ export function AssetsSyncView({
               </span>
             )}
             <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              {grp.items.length} file{grp.items.length === 1 ? '' : 's'}
+              {totalFolderCount > 0 ? `${totalFolderCount} subfolder${totalFolderCount === 1 ? '' : 's'} · ` : ''}
+              {totalFilesCount} file{totalFilesCount === 1 ? '' : 's'}
             </span>
           </div>
 
@@ -766,13 +854,16 @@ export function AssetsSyncView({
         </div>
 
         {isExpanded && (
-          <div className="divide-y rounded-b-2xl overflow-hidden" style={{ borderColor: 'var(--border-main)' }}>
-            {grp.items.length === 0 ? (
+          <div className="rounded-b-2xl overflow-hidden">
+            {grp.items.length === 0 && children.length === 0 ? (
               <div className="px-4 py-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 Empty category folder — move or drop assets here anytime.
               </div>
             ) : (
-              grp.items.map((it) => {
+              <>
+                {grp.items.length > 0 && (
+                  <div className="divide-y" style={{ borderColor: 'var(--border-main)' }}>
+                    {grp.items.map((it) => {
                 const badge = ITEM_STATUS_BADGE[it.status] || ITEM_STATUS_BADGE.synced;
                 const checked = Boolean(selectedMap[it.key]);
                 return (
@@ -788,7 +879,14 @@ export function AssetsSyncView({
                         onChange={() => toggleSelectKey(it.key)}
                         className="shrink-0 cursor-pointer"
                       />
-                      {previewIcon(it.previewKind)}
+                      <AssetRowThumb
+                        item={it}
+                        onClick={() =>
+                          it.isGoogleDoc && it.driveUrl
+                            ? onOpenExternalUrl(it.driveUrl)
+                            : handleOpenPreview(it)
+                        }
+                      />
                       <button
                         type="button"
                         onClick={() =>
@@ -960,8 +1058,20 @@ export function AssetsSyncView({
                       )}
                     </div>
                   </div>
-                );
-              })
+                    );
+                  })}
+                  </div>
+                )}
+
+                {children.length > 0 && (
+                  <div
+                    className={`p-2.5 space-y-2 ${grp.items.length > 0 ? 'border-t' : ''}`}
+                    style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                  >
+                    {children.map((ch) => renderGroup(ch.group, false, ch))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -1027,6 +1137,20 @@ export function AssetsSyncView({
 
             <button
               type="button"
+              disabled={busy || !scan.localDir || totalDraftOrRootCount === 0 || Boolean(runningAssetsTask)}
+              onClick={() => setOrganizeOpen(true)}
+              title="Organize Drafts (AI): Inspect drafts, detect duplicates, create categories, rename & move across Local and Drive"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-90 disabled:opacity-45 border-amber-400/40 bg-amber-500/15 text-amber-200 cursor-pointer"
+            >
+              <Sparkles size={12} />
+              <span>Organize Drafts</span>
+              {totalDraftOrRootCount > 0 && (
+                <span className="tabular-nums opacity-90">({totalDraftOrRootCount})</span>
+              )}
+            </button>
+
+            <button
+              type="button"
               disabled={busy || !scan.localDir || Boolean(runningAssetsTask)}
               onClick={() => setNewCategoryOpen(true)}
               title="New Category: Create a new category or nested subfolder"
@@ -1035,26 +1159,26 @@ export function AssetsSyncView({
             >
               <FolderPlus size={12} />
             </button>
+
+            <FolderMappingCard
+              mode="button"
+              title="Assets Folder ↔ Drive Mapping"
+              localLabel="Local Assets Root Folder"
+              localPlaceholder="Choose your local Assets root folder (contains drafts/ + categories)..."
+              localDir={scan.localDir || ''}
+              driveFolderId={scan.driveFolderId || ''}
+              driveFolderName={scan.driveFolderName || ''}
+              driveConnected={driveConnected}
+              onPickLocalDir={onPickLocalDir}
+              onSelectDriveFolder={handleSelectDriveFolder}
+              onBrowseFolders={onBrowseFolders}
+              onCreateFolder={onCreateFolder}
+              onOpenLocalPath={handleOpenLocalPath}
+              onOpenExternalUrl={onOpenExternalUrl}
+              onJumpToSetup={onJumpToSetup}
+            />
           </>
         }
-      />
-
-      {/* Collapsible Folder <-> Drive Mapping Setup Card */}
-      <FolderMappingCard
-        title="Assets Folder ↔ Drive Mapping"
-        localLabel="Local Assets Root Folder"
-        localPlaceholder="Choose your local Assets root folder (contains drafts/ + categories)..."
-        localDir={scan.localDir || ''}
-        driveFolderId={scan.driveFolderId || ''}
-        driveFolderName={scan.driveFolderName || ''}
-        driveConnected={driveConnected}
-        onPickLocalDir={onPickLocalDir}
-        onSelectDriveFolder={handleSelectDriveFolder}
-        onBrowseFolders={onBrowseFolders}
-        onCreateFolder={onCreateFolder}
-        onOpenLocalPath={handleOpenLocalPath}
-        onOpenExternalUrl={onOpenExternalUrl}
-        onJumpToSetup={onJumpToSetup}
       />
 
       {/* Filter Pills + Search */}
@@ -1167,13 +1291,24 @@ export function AssetsSyncView({
           {/* Pinned Gateway Section */}
           {filteredDrafts.length > 0 && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between px-1">
+              <div className="flex items-center justify-between px-1 gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
                   Drafts Gateway &amp; Unsorted Root
                 </h2>
-                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Synced items inside drafts/ stay quiet until categorized
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy || !scan.localDir || Boolean(runningAssetsTask)}
+                    onClick={() => setOrganizeOpen(true)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-400/40 bg-amber-500/10 text-amber-200 text-[10px] font-medium hover:bg-amber-500/20 cursor-pointer disabled:opacity-45"
+                  >
+                    <Sparkles size={10} />
+                    <span>Organize with AI</span>
+                  </button>
+                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Synced items inside drafts/ stay quiet until categorized
+                  </span>
+                </div>
               </div>
               <div className="space-y-2.5">
                 {filteredDrafts.map((grp) => renderGroup(grp, true))}
@@ -1192,7 +1327,7 @@ export function AssetsSyncView({
               </span>
             </div>
 
-            {filteredFolders.length === 0 ? (
+            {filteredCategoryTree.length === 0 ? (
               <div
                 className="rounded-2xl border p-6 text-center text-[11px]"
                 style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
@@ -1201,7 +1336,7 @@ export function AssetsSyncView({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {filteredFolders.map((grp) => renderGroup(grp, false))}
+                {filteredCategoryTree.map((node) => renderGroup(node.group, false, node))}
               </div>
             )}
           </div>
@@ -1265,6 +1400,27 @@ export function AssetsSyncView({
           try {
             await onCreateCategory(relPath);
             setNotice(`Created category folder "${relPath}".`);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+
+      <OrganizeDraftsModal
+        open={organizeOpen}
+        draftsCount={totalDraftOrRootCount}
+        categories={scan.categories ?? []}
+        driveConnected={driveConnected && Boolean(scan.driveFolderId)}
+        onClose={() => setOrganizeOpen(false)}
+        onAnalyze={(hint) => onAnalyzeDrafts(hint)}
+        onApply={async (items, syncAfterMove) => {
+          setBusy(true);
+          try {
+            const res = await onApplyDraftOrganization(items, syncAfterMove);
+            setNotice(res.message || `Organized ${res.movedCount} draft(s).`);
+            if (res.warnings?.length) {
+              setError(res.warnings.join(' · '));
+            }
           } finally {
             setBusy(false);
           }

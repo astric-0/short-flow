@@ -65,7 +65,48 @@ type SkillStatus struct {
 	LearningsCount      int    `json:"learningsCount"`
 }
 
-// SkillStore manages the updatable embedded SKILL.md alongside preserved client memory files.
+// CustomWorkflowPhase defines one starter phase declared by a Skill Studio workflow.
+type CustomWorkflowPhase struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// CustomWorkflowOption defines one starter quick-pick option for a custom Skill Studio workflow.
+type CustomWorkflowOption struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Hint        string `json:"hint,omitempty"`
+	Recommended bool   `json:"recommended,omitempty"`
+}
+
+// CustomWorkflowSpec links a custom Skill Studio SKILL.md to a ShortFlow AI layout (e.g. "studio-3pane").
+type CustomWorkflowSpec struct {
+	ID                 string                 `json:"id"`
+	Slug               string                 `json:"slug"`
+	Name               string                 `json:"name"`
+	Description        string                 `json:"description"`
+	Badge              string                 `json:"badge,omitempty"`
+	LayoutID           string                 `json:"layoutId"` // "studio-3pane" | "none"
+	StarterPrompt      string                 `json:"starterPrompt,omitempty"`
+	StarterPlaceholder string                 `json:"starterPlaceholder,omitempty"`
+	StarterOptions     []CustomWorkflowOption `json:"starterOptions,omitempty"`
+	Phases             []CustomWorkflowPhase  `json:"phases,omitempty"`
+	CreatedAt          string                 `json:"createdAt,omitempty"`
+	UpdatedAt          string                 `json:"updatedAt,omitempty"`
+}
+
+// BuiltinSkillSpec describes one embedded ShortFlow skill and where it lives on disk.
+type BuiltinSkillSpec struct {
+	Key            string
+	AgentDirName   string
+	DisplayName    string
+	Description    string
+	LayoutID       string
+	DefaultPath    string
+	DefaultContent string
+}
+
+// SkillStore manages the updatable embedded SKILL.md alongside preserved client memory files and user overrides.
 type SkillStore struct {
 	mu            sync.Mutex
 	baseDir       string
@@ -78,6 +119,296 @@ func NewSkillStore(baseDir, agentSkillDir string) *SkillStore {
 		baseDir:       filepath.Join(baseDir, "skill"),
 		agentSkillDir: agentSkillDir,
 	}
+}
+
+// BaseDir returns the root ShortFlow skill directory (%LOCALAPPDATA%/short-flow/skill).
+func (s *SkillStore) BaseDir() string {
+	return s.baseDir
+}
+
+// AgentSkillsRoot returns the parent directory containing agent skill folders (e.g. ~/.gemini/config/skills).
+func (s *SkillStore) AgentSkillsRoot() string {
+	if strings.TrimSpace(s.agentSkillDir) == "" {
+		return ""
+	}
+	return filepath.Dir(s.agentSkillDir)
+}
+
+// BuiltinSkillSpecs returns ShortFlow's embedded skills ordered cleanly for Skill Studio.
+func (s *SkillStore) BuiltinSkillSpecs() []BuiltinSkillSpec {
+	return []BuiltinSkillSpec{
+		{
+			Key:            "shortflow-go-live-prep",
+			AgentDirName:   "shortflow-go-live-prep",
+			DisplayName:    "Go-Live Prep",
+			Description:    "3-phase livestream prep: Packaging copy + Photopea/AI Thumbnail Studio + Promo & Notes save.",
+			LayoutID:       "studio-3pane",
+			DefaultPath:    filepath.Join(s.baseDir, "go-live-prep", "SKILL.md"),
+			DefaultContent: skills.GoLivePrepSkill,
+		},
+		{
+			Key:            "shortflow-thumbnail-only",
+			AgentDirName:   "shortflow-thumbnail-only",
+			DisplayName:    "Thumbnail Only",
+			Description:    "Focused 2-phase thumbnail creation via Photopea MCP or AI Full-Blend.",
+			LayoutID:       "studio-3pane",
+			DefaultPath:    filepath.Join(s.baseDir, "thumbnail-only", "SKILL.md"),
+			DefaultContent: skills.ThumbnailOnlySkill,
+		},
+		{
+			Key:            "shortflow-packaging-only",
+			AgentDirName:   "shortflow-packaging-only",
+			DisplayName:    "Title & Copy",
+			Description:    "Title, Thumbnail Concept, Description, Tags, Pinned Chat, Promo & Notes export.",
+			LayoutID:       "studio-3pane",
+			DefaultPath:    filepath.Join(s.baseDir, "packaging-only", "SKILL.md"),
+			DefaultContent: skills.PackagingOnlySkill,
+		},
+		{
+			Key:            "shortflow-studio",
+			AgentDirName:   "shortflow-studio",
+			DisplayName:    "AI Studio Protocol",
+			Description:    "Core 3-pane interactive UI protocol, live.jsonl streaming, and output.json guardrails.",
+			LayoutID:       "none",
+			DefaultPath:    filepath.Join(s.baseDir, "studio", "SKILL.md"),
+			DefaultContent: skills.StudioSkill,
+		},
+		{
+			Key:            "short-flow",
+			AgentDirName:   "short-flow",
+			DisplayName:    "Shorts Packaging Core",
+			Description:    "Packaging skill used by To Be Uploaded Shorts AI metadata runs.",
+			LayoutID:       "none",
+			DefaultPath:    filepath.Join(s.baseDir, "SKILL.md"),
+			DefaultContent: skills.CoreSkill,
+		},
+		{
+			Key:            "short-flow-channel-audit",
+			AgentDirName:   "short-flow-channel-audit",
+			DisplayName:    "Channel Audit",
+			Description:    "Audits live YouTube Analytics + learnings to fill the 4-field Channel Profile.",
+			LayoutID:       "none",
+			DefaultPath:    filepath.Join(s.baseDir, "channel-audit", "SKILL.md"),
+			DefaultContent: skills.ChannelAuditSkill,
+		},
+		{
+			Key:            "short-flow-skill-maintainer",
+			AgentDirName:   "short-flow-skill-maintainer",
+			DisplayName:    "Skill Maintainer",
+			Description:    "Inspects dependencies & ports skills across agy, Claude, Gemini, and Copilot.",
+			LayoutID:       "none",
+			DefaultPath:    filepath.Join(s.baseDir, "skill-maintainer", "SKILL.md"),
+			DefaultContent: skills.SkillMaintainerSkill,
+		},
+		{
+			Key:            "short-flow-asset-organizer",
+			AgentDirName:   "short-flow-asset-organizer",
+			DisplayName:    "Draft Asset Organizer",
+			Description:    "Visual triage, SHA-256 duplicate check, folder routing/creation, and snake_case renaming for Drafts.",
+			LayoutID:       "none",
+			DefaultPath:    filepath.Join(s.baseDir, "asset-organizer", "SKILL.md"),
+			DefaultContent: skills.AssetOrganizerSkill,
+		},
+	}
+}
+
+// OverrideSkillPath returns the user-owned override SKILL.md path for a built-in skill key.
+func (s *SkillStore) OverrideSkillPath(key string) string {
+	clean := strings.TrimSpace(strings.ToLower(key))
+	if clean == "" {
+		return ""
+	}
+	return filepath.Join(s.baseDir, "overrides", clean, "SKILL.md")
+}
+
+// EffectiveSkillPath returns the user override path if customized, otherwise the built-in default path.
+func (s *SkillStore) EffectiveSkillPath(key string) (string, bool) {
+	for _, spec := range s.BuiltinSkillSpecs() {
+		if spec.Key == key {
+			ovPath := s.OverrideSkillPath(key)
+			if ovPath != "" {
+				if st, err := os.Stat(ovPath); err == nil && !st.IsDir() && st.Size() > 0 {
+					return ovPath, true
+				}
+			}
+			return spec.DefaultPath, false
+		}
+	}
+	return "", false
+}
+
+// EffectiveSkillContent reads customized override markdown when present, falling back to the embedded default.
+func (s *SkillStore) EffectiveSkillContent(key string) (string, bool) {
+	for _, spec := range s.BuiltinSkillSpecs() {
+		if spec.Key == key {
+			ovPath := s.OverrideSkillPath(key)
+			if ovPath != "" {
+				if raw, err := os.ReadFile(ovPath); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+					return string(raw), true
+				}
+			}
+			return spec.DefaultContent, false
+		}
+	}
+	return "", false
+}
+
+// SaveBuiltinOverride persists a user-owned customization for a built-in skill without touching embedded defaults.
+func (s *SkillStore) SaveBuiltinOverride(key, markdown string) (string, error) {
+	ovPath := s.OverrideSkillPath(key)
+	if ovPath == "" {
+		return "", fmt.Errorf("unknown built-in skill %q", key)
+	}
+	if strings.TrimSpace(markdown) == "" {
+		return "", errors.New("skill markdown cannot be empty")
+	}
+	if err := os.MkdirAll(filepath.Dir(ovPath), 0o755); err != nil {
+		return "", err
+	}
+	norm := strings.ReplaceAll(markdown, "\r\n", "\n")
+	if !strings.HasSuffix(norm, "\n") {
+		norm += "\n"
+	}
+	return ovPath, WriteAtomic(ovPath, []byte(norm))
+}
+
+// CustomSkillDir returns the directory for one Skill Studio custom skill slug.
+func (s *SkillStore) CustomSkillDir(slug string) string {
+	return filepath.Join(s.baseDir, "custom", strings.TrimSpace(strings.ToLower(slug)))
+}
+
+// ListCustomWorkflows returns all user-created Skill Studio skills and workflow bindings.
+func (s *SkillStore) ListCustomWorkflows() []CustomWorkflowSpec {
+	root := filepath.Join(s.baseDir, "custom")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	out := make([]CustomWorkflowSpec, 0, len(entries))
+	for _, ent := range entries {
+		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
+			continue
+		}
+		slug := ent.Name()
+		dir := filepath.Join(root, slug)
+		if st, err := os.Stat(filepath.Join(dir, "SKILL.md")); err != nil || st.IsDir() {
+			continue
+		}
+		spec := CustomWorkflowSpec{
+			ID:       "custom:" + slug,
+			Slug:     slug,
+			Name:     slug,
+			LayoutID: "studio-3pane",
+			Badge:    "Custom",
+		}
+		if raw, rErr := os.ReadFile(filepath.Join(dir, "studio-workflow.json")); rErr == nil {
+			var parsed CustomWorkflowSpec
+			if json.Unmarshal(raw, &parsed) == nil {
+				if parsed.ID != "" {
+					spec.ID = parsed.ID
+				}
+				if parsed.Slug != "" {
+					spec.Slug = parsed.Slug
+				}
+				if parsed.Name != "" {
+					spec.Name = parsed.Name
+				}
+				spec.Description = parsed.Description
+				if parsed.Badge != "" {
+					spec.Badge = parsed.Badge
+				}
+				if parsed.LayoutID != "" {
+					spec.LayoutID = parsed.LayoutID
+				}
+				spec.StarterPrompt = parsed.StarterPrompt
+				spec.StarterPlaceholder = parsed.StarterPlaceholder
+				spec.StarterOptions = parsed.StarterOptions
+				spec.Phases = parsed.Phases
+				spec.CreatedAt = parsed.CreatedAt
+				spec.UpdatedAt = parsed.UpdatedAt
+			}
+		}
+		out = append(out, spec)
+	}
+	return out
+}
+
+// GetCustomWorkflow looks up one custom skill by workflow ID ("custom:<slug>") or raw slug.
+func (s *SkillStore) GetCustomWorkflow(idOrSlug string) (CustomWorkflowSpec, string, bool) {
+	clean := strings.TrimSpace(strings.ToLower(idOrSlug))
+	clean = strings.TrimPrefix(clean, "custom:")
+	for _, wf := range s.ListCustomWorkflows() {
+		if strings.EqualFold(wf.Slug, clean) || strings.EqualFold(wf.ID, idOrSlug) {
+			return wf, filepath.Join(s.CustomSkillDir(wf.Slug), "SKILL.md"), true
+		}
+	}
+	return CustomWorkflowSpec{}, "", false
+}
+
+// SaveCustomSkill writes or updates a Skill Studio custom skill and its workflow binding atomically.
+func (s *SkillStore) SaveCustomSkill(spec CustomWorkflowSpec, markdown string) (CustomWorkflowSpec, string, error) {
+	slug := strings.TrimSpace(strings.ToLower(spec.Slug))
+	slug = strings.TrimPrefix(slug, "custom:")
+	if slug == "" {
+		return CustomWorkflowSpec{}, "", errors.New("custom skill slug cannot be empty")
+	}
+	if strings.TrimSpace(markdown) == "" {
+		return CustomWorkflowSpec{}, "", errors.New("skill markdown cannot be empty")
+	}
+	spec.Slug = slug
+	if strings.TrimSpace(spec.ID) == "" {
+		spec.ID = "custom:" + slug
+	}
+	if strings.TrimSpace(spec.Name) == "" {
+		spec.Name = slug
+	}
+	if strings.TrimSpace(spec.LayoutID) == "" {
+		spec.LayoutID = "studio-3pane"
+	}
+	if strings.TrimSpace(spec.Badge) == "" {
+		spec.Badge = "Custom"
+	}
+	dir := s.CustomSkillDir(slug)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return CustomWorkflowSpec{}, "", err
+	}
+	norm := strings.ReplaceAll(markdown, "\r\n", "\n")
+	if !strings.HasSuffix(norm, "\n") {
+		norm += "\n"
+	}
+	mdPath := filepath.Join(dir, "SKILL.md")
+	if err := WriteAtomic(mdPath, []byte(norm)); err != nil {
+		return CustomWorkflowSpec{}, "", err
+	}
+	rawCfg, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		return CustomWorkflowSpec{}, "", err
+	}
+	if err := WriteAtomic(filepath.Join(dir, "studio-workflow.json"), append(rawCfg, '\n')); err != nil {
+		return CustomWorkflowSpec{}, "", err
+	}
+	return spec, mdPath, nil
+}
+
+// InstallSkillToAgentDir writes markdown into ~/.gemini/config/skills/<dirName>/SKILL.md cleanly.
+func (s *SkillStore) InstallSkillToAgentDir(dirName, markdown string) (string, error) {
+	root := s.AgentSkillsRoot()
+	if root == "" {
+		return "", errors.New("agent skill directory is not configured")
+	}
+	cleanDir := strings.TrimSpace(dirName)
+	if cleanDir == "" {
+		return "", errors.New("target skill directory name cannot be empty")
+	}
+	target := filepath.Join(root, cleanDir, "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return "", err
+	}
+	norm := strings.ReplaceAll(markdown, "\r\n", "\n")
+	if !strings.HasSuffix(norm, "\n") {
+		norm += "\n"
+	}
+	return target, WriteAtomic(target, []byte(norm))
 }
 
 // EnsureFiles updates the bundled core SKILL.md + channel-audit SKILL.md while seeding client-owned files ONLY when missing.
@@ -113,6 +444,10 @@ func (s *SkillStore) EnsureFiles() (SkillStatus, error) {
 	if err := WriteAtomic(packOnlyPath, []byte(skills.PackagingOnlySkill)); err != nil {
 		return SkillStatus{}, fmt.Errorf("sync packaging-only SKILL.md: %w", err)
 	}
+	assetOrgPath := filepath.Join(s.baseDir, "asset-organizer", "SKILL.md")
+	if err := WriteAtomic(assetOrgPath, []byte(skills.AssetOrganizerSkill)); err != nil {
+		return SkillStatus{}, fmt.Errorf("sync asset-organizer SKILL.md: %w", err)
+	}
 
 	profilePath := filepath.Join(s.baseDir, "channel-profile.md")
 	if _, err := os.Stat(profilePath); errors.Is(err, os.ErrNotExist) {
@@ -142,7 +477,8 @@ func (s *SkillStore) EnsureFiles() (SkillStatus, error) {
 	return s.Status(), nil
 }
 
-// InstallCoreToAgentDir writes/refreshes only the core SKILL.md files inside the client's agent skills folder.
+// InstallCoreToAgentDir writes/refreshes ShortFlow skills in the client's agent skills folder,
+// preserving any user customizations saved via Skill Studio overrides.
 func (s *SkillStore) InstallCoreToAgentDir() (SkillStatus, error) {
 	if s.agentSkillDir == "" {
 		return SkillStatus{}, errors.New("agent skill directory is not configured")
@@ -150,33 +486,13 @@ func (s *SkillStore) InstallCoreToAgentDir() (SkillStatus, error) {
 	if _, err := s.EnsureFiles(); err != nil {
 		return SkillStatus{}, err
 	}
-	target := filepath.Join(s.agentSkillDir, "SKILL.md")
-	if err := WriteAtomic(target, []byte(skills.CoreSkill)); err != nil {
-		return SkillStatus{}, fmt.Errorf("install SKILL.md to %s: %w", target, err)
-	}
-	auditTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "short-flow-channel-audit", "SKILL.md")
-	if err := WriteAtomic(auditTarget, []byte(skills.ChannelAuditSkill)); err != nil {
-		return SkillStatus{}, fmt.Errorf("install channel-audit SKILL.md to %s: %w", auditTarget, err)
-	}
-	maintainerTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "short-flow-skill-maintainer", "SKILL.md")
-	if err := WriteAtomic(maintainerTarget, []byte(skills.SkillMaintainerSkill)); err != nil {
-		return SkillStatus{}, fmt.Errorf("install skill-maintainer SKILL.md to %s: %w", maintainerTarget, err)
-	}
-	studioTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "shortflow-studio", "SKILL.md")
-	if err := WriteAtomic(studioTarget, []byte(skills.StudioSkill)); err != nil {
-		return SkillStatus{}, fmt.Errorf("install shortflow-studio SKILL.md to %s: %w", studioTarget, err)
-	}
-	goLiveTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "shortflow-go-live-prep", "SKILL.md")
-	if err := WriteAtomic(goLiveTarget, []byte(skills.GoLivePrepSkill)); err != nil {
-		return SkillStatus{}, fmt.Errorf("install shortflow-go-live-prep SKILL.md to %s: %w", goLiveTarget, err)
-	}
-	thumbTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "shortflow-thumbnail-only", "SKILL.md")
-	if err := WriteAtomic(thumbTarget, []byte(skills.ThumbnailOnlySkill)); err != nil {
-		return SkillStatus{}, fmt.Errorf("install shortflow-thumbnail-only SKILL.md to %s: %w", thumbTarget, err)
-	}
-	packTarget := filepath.Join(filepath.Dir(s.agentSkillDir), "shortflow-packaging-only", "SKILL.md")
-	if err := WriteAtomic(packTarget, []byte(skills.PackagingOnlySkill)); err != nil {
-		return SkillStatus{}, fmt.Errorf("install shortflow-packaging-only SKILL.md to %s: %w", packTarget, err)
+	root := filepath.Dir(s.agentSkillDir)
+	for _, spec := range s.BuiltinSkillSpecs() {
+		content, _ := s.EffectiveSkillContent(spec.Key)
+		target := filepath.Join(root, spec.AgentDirName, "SKILL.md")
+		if err := WriteAtomic(target, []byte(content)); err != nil {
+			return SkillStatus{}, fmt.Errorf("install %s SKILL.md to %s: %w", spec.AgentDirName, target, err)
+		}
 	}
 	return s.Status(), nil
 }
@@ -532,11 +848,14 @@ func (s *SkillStore) Status() SkillStatus {
 			agentInstalled = true
 		}
 	}
+	corePath, _ := s.EffectiveSkillPath("short-flow")
+	auditPath, _ := s.EffectiveSkillPath("short-flow-channel-audit")
+	maintainerPath, _ := s.EffectiveSkillPath("short-flow-skill-maintainer")
 	learningsPath := filepath.Join(s.baseDir, "learnings.jsonl")
 	return SkillStatus{
-		CoreSkillPath:       filepath.Join(s.baseDir, "SKILL.md"),
-		AuditSkillPath:      filepath.Join(s.baseDir, "channel-audit", "SKILL.md"),
-		MaintainerSkillPath: filepath.Join(s.baseDir, "skill-maintainer", "SKILL.md"),
+		CoreSkillPath:       corePath,
+		AuditSkillPath:      auditPath,
+		MaintainerSkillPath: maintainerPath,
 		AgentSkillPath:      agentSkillPath,
 		AgentSkillInstalled: agentInstalled,
 		ChannelProfilePath:  filepath.Join(s.baseDir, "channel-profile.md"),

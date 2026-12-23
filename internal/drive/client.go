@@ -14,14 +14,20 @@ const (
 
 // Item represents a file or folder inside Google Drive.
 type Item struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	MimeType     string   `json:"mimeType"`
-	SizeBytes    int64    `json:"sizeBytes"`
-	ModifiedTime string   `json:"modifiedTime"`
-	CreatedTime  string   `json:"createdTime"`
-	Parents      []string `json:"parents,omitempty"`
-	WebViewLink  string   `json:"webViewLink,omitempty"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	MimeType      string   `json:"mimeType"`
+	SizeBytes     int64    `json:"sizeBytes"`
+	ModifiedTime  string   `json:"modifiedTime"`
+	CreatedTime   string   `json:"createdTime"`
+	Parents       []string `json:"parents,omitempty"`
+	WebViewLink   string   `json:"webViewLink,omitempty"`
+	ThumbnailLink string   `json:"thumbnailLink,omitempty"`
+}
+
+// ThumbnailFetcher is optionally implemented by Drive clients capable of fetching authenticated thumbnails.
+type ThumbnailFetcher interface {
+	FetchThumbnail(ctx context.Context, fileID, hintURL string) ([]byte, string, error)
 }
 
 // RootLayout records the resolved Drive folder IDs for a ShortFlow root.

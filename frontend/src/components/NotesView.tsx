@@ -16,6 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { MarkdownRenderer } from './MarkdownRenderer';
 import type {
   DriveItem,
   NoteCard,
@@ -70,20 +71,50 @@ const STATUS_META: Record<NoteStatus, { label: string; cls: string }> = {
   used: { label: 'Used', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30' },
 };
 
-const SYNC_BADGE: Record<string, { label: string; cls: string }> = {
-  synced: { label: 'Synced', cls: 'bg-emerald-500/15 text-emerald-300' },
-  local_only: { label: 'Local Only', cls: 'bg-amber-500/15 text-amber-300' },
-  drive_only: { label: 'Drive Only', cls: 'bg-sky-500/15 text-sky-300' },
-  modified: { label: 'Modified', cls: 'bg-purple-500/15 text-purple-300' },
-  conflict: { label: 'Conflict', cls: 'bg-rose-500/15 text-rose-300' },
+const SYNC_BADGE: Record<string, { label: string; cls: string; title: string }> = {
+  synced: {
+    label: 'Synced',
+    cls: 'bg-emerald-500/15 text-emerald-300',
+    title: 'Synced with Google Drive',
+  },
+  local_only: {
+    label: 'Local Only',
+    cls: 'bg-purple-500/15 text-purple-300',
+    title: 'Pinned Local Only (kept local without uploading)',
+  },
+  drive_only: {
+    label: 'Drive Only',
+    cls: 'bg-purple-500/15 text-purple-300',
+    title: 'Pinned Drive Only (local copy omitted)',
+  },
+  modified: {
+    label: 'Modified',
+    cls: 'bg-purple-500/15 text-purple-300',
+    title: 'Modified since last sync',
+  },
+  conflict: {
+    label: 'Conflict',
+    cls: 'bg-rose-500/15 text-rose-300',
+    title: 'Edited on both Local and Google Drive',
+  },
 };
 
-function renderSimpleMarkdown(md: string): string {
-  return md
-    .split('\n')
-    .filter((l) => !l.trim().startsWith('```'))
-    .join('\n')
-    .trim();
+function getNoteSyncBadge(card: NoteCard): { label: string; cls: string; title: string } {
+  if (card.syncStatus === 'local_only' && card.effectivePin !== 'local_only') {
+    return {
+      label: 'To Push',
+      cls: 'bg-amber-500/15 text-amber-300',
+      title: 'Waiting to push to Google Drive (2-Way sync)',
+    };
+  }
+  if (card.syncStatus === 'drive_only' && card.effectivePin !== 'drive_only') {
+    return {
+      label: 'To Pull',
+      cls: 'bg-sky-500/15 text-sky-300',
+      title: 'Available on Google Drive — pull to sync locally (2-Way sync)',
+    };
+  }
+  return SYNC_BADGE[card.syncStatus] ?? SYNC_BADGE.local_only;
 }
 
 export function NotesView({
@@ -173,6 +204,24 @@ export function NotesView({
   );
 
   useEffect(() => {
+    if (!editingNote && !lightbox && !createOpen && !newSectionOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (lightbox) {
+        setLightbox(null);
+      } else if (newSectionOpen) {
+        setNewSectionOpen(false);
+      } else if (createOpen) {
+        setCreateOpen(false);
+      } else if (editingNote && !dirty) {
+        setEditingId('');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingNote, lightbox, createOpen, newSectionOpen, dirty]);
+
+  useEffect(() => {
     if (editingNote && !dirty) {
       setEditTitle(editingNote.title);
       setEditContext(editingNote.context ?? '');
@@ -187,7 +236,7 @@ export function NotesView({
     setEditContext(note.context ?? '');
     setEditStatus(note.status);
     setEditBody(note.bodyMarkdown);
-    setEditTab(note.copyBlocks && note.copyBlocks.length > 0 ? 'copy' : 'edit');
+    setEditTab('preview');
     setDirty(false);
   };
 
@@ -365,42 +414,41 @@ export function NotesView({
                 <Plus size={12} />
                 <span>Note</span>
               </button>
+              <FolderMappingCard
+                mode="button"
+                title="Notes Folder ↔ Drive Mapping"
+                localLabel="Local Notes Folder"
+                localPlaceholder="Choose or create local Notes root"
+                localDir={scan?.localDir || ''}
+                driveFolderId={scan?.driveFolderId || ''}
+                driveFolderName={scan?.driveFolderName || ''}
+                driveConnected={driveConnected}
+                onPickLocalDir={onPickLocalDir}
+                onSelectDriveFolder={(id, name) => onSaveConfig(scan?.localDir || '', id, name)}
+                onBrowseFolders={onBrowseFolders}
+                onCreateFolder={onCreateDriveFolder}
+                onOpenLocalPath={onOpenPath}
+                onOpenExternalUrl={onOpenExternalUrl}
+                onJumpToSetup={onJumpToSetup}
+                extraExpandedContent={
+                  driveConnected && !scan?.driveFolderId ? (
+                    <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        Quick setup: auto-create <span className="font-mono">notes</span> under your ShortFlow Drive root
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onConnectDriveFolder('notes')}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-white cursor-pointer hover:opacity-90"
+                        style={{ background: 'var(--accent)' }}
+                      >
+                        Auto-Create & Link "notes"
+                      </button>
+                    </div>
+                  ) : undefined
+                }
+              />
             </>
-          }
-        />
-
-        {/* Standard Folder Mapping Bar at Top */}
-        <FolderMappingCard
-          title="Notes Folder ↔ Drive Mapping"
-          localLabel="Local Notes Folder"
-          localPlaceholder="Choose or create local Notes root"
-          localDir={scan?.localDir || ''}
-          driveFolderId={scan?.driveFolderId || ''}
-          driveFolderName={scan?.driveFolderName || ''}
-          driveConnected={driveConnected}
-          onPickLocalDir={onPickLocalDir}
-          onSelectDriveFolder={(id, name) => onSaveConfig(scan?.localDir || '', id, name)}
-          onBrowseFolders={onBrowseFolders}
-          onCreateFolder={onCreateDriveFolder}
-          onOpenLocalPath={onOpenPath}
-          onOpenExternalUrl={onOpenExternalUrl}
-          onJumpToSetup={onJumpToSetup}
-          extraExpandedContent={
-            driveConnected && !scan?.driveFolderId ? (
-              <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
-                <span style={{ color: 'var(--text-muted)' }}>
-                  Quick setup: auto-create <span className="font-mono">notes</span> under your ShortFlow Drive root
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onConnectDriveFolder('notes')}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-white cursor-pointer hover:opacity-90"
-                  style={{ background: 'var(--accent)' }}
-                >
-                  Auto-Create & Link "notes"
-                </button>
-              </div>
-            ) : undefined
           }
         />
 
@@ -513,8 +561,8 @@ export function NotesView({
         )}
       </div>
 
-      {/* Google Keep-Style Card Grid */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-5 select-text">
+      {/* Google Keep-Style Compact Card Grid */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 select-text">
         {filteredNotes.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-2.5 opacity-80">
             <StickyNote size={34} className="opacity-40" />
@@ -524,10 +572,10 @@ export function NotesView({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 items-start">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-2.5 items-start">
             {filteredNotes.map((card) => {
               const stMeta = STATUS_META[card.status] ?? STATUS_META.draft;
-              const syncMeta = SYNC_BADGE[card.syncStatus] ?? SYNC_BADGE.local_only;
+              const syncMeta = getNoteSyncBadge(card);
               const imgCount = card.images?.length ?? 0;
               return (
                 <div
@@ -539,7 +587,7 @@ export function NotesView({
                   {/* Compact cover image strip (anti-clutter) */}
                   {card.coverUrl && (
                     <div
-                      className="relative w-full h-28 bg-black/30 overflow-hidden border-b"
+                      className="relative w-full h-20 bg-black/30 overflow-hidden border-b"
                       style={{ borderColor: 'var(--border-main)' }}
                     >
                       <img
@@ -548,16 +596,16 @@ export function NotesView({
                         className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
                       />
                       {imgCount > 1 && (
-                        <span className="absolute bottom-1.5 right-1.5 text-[9px] px-1.5 py-0.5 rounded-full bg-black/75 text-white border border-white/15">
+                        <span className="absolute bottom-1 right-1 text-[8px] px-1.5 py-0.5 rounded-full bg-black/75 text-white border border-white/15">
                           +{imgCount - 1}
                         </span>
                       )}
                     </div>
                   )}
 
-                  <div className="p-2.5 space-y-1.5 flex-1 flex flex-col">
+                  <div className="p-2 space-y-1 flex flex-col">
                     {/* Header row: Done/Used checkbox + Title + Status/Sync chips */}
-                    <div className="flex items-start justify-between gap-1.5">
+                    <div className="flex items-start justify-between gap-1">
                       <div className="flex items-start gap-1.5 min-w-0">
                         <button
                           type="button"
@@ -576,7 +624,7 @@ export function NotesView({
                           {card.status === 'used' && <Check size={9} />}
                         </button>
                         <h3
-                          className={`text-[11px] font-semibold leading-snug line-clamp-2 ${
+                          className={`text-[11px] font-semibold leading-tight line-clamp-2 ${
                             card.status === 'used' ? 'line-through opacity-60' : ''
                           }`}
                         >
@@ -584,11 +632,14 @@ export function NotesView({
                         </h3>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className={`text-[8px] px-1.5 py-0.5 rounded-full border font-medium ${stMeta.cls}`}>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <span className={`text-[8px] px-1 py-0.5 rounded-full border font-medium leading-none ${stMeta.cls}`}>
                           {stMeta.label}
                         </span>
-                        <span className={`text-[8px] px-1.5 py-0.5 rounded-full ${syncMeta.cls}`}>
+                        <span
+                          className={`text-[8px] px-1 py-0.5 rounded-full leading-none ${syncMeta.cls}`}
+                          title={syncMeta.title}
+                        >
                           {syncMeta.label}
                         </span>
                       </div>
@@ -596,16 +647,16 @@ export function NotesView({
 
                     {/* Compact Meta Row */}
                     {(card.dateTime || card.context || activeSection === 'all' || (!card.coverUrl && imgCount > 0)) && (
-                      <div className="flex items-center gap-1 flex-wrap text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                      <div className="flex items-center gap-1 flex-wrap text-[9px] leading-tight" style={{ color: 'var(--text-muted)' }}>
                         {card.dateTime && <span>{card.dateTime}</span>}
                         {card.context && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-purple-500/15 text-purple-300">
+                          <span className="px-1.5 py-0 rounded-full bg-purple-500/15 text-purple-300">
                             {card.context}
                           </span>
                         )}
                         {activeSection === 'all' && (
                           <span
-                            className="px-1.5 py-0.5 rounded-full border"
+                            className="px-1.5 py-0 rounded-full border"
                             style={{ borderColor: 'var(--border-main)' }}
                           >
                             {card.section}
@@ -618,7 +669,7 @@ export function NotesView({
                     {/* Compact Text Snippet */}
                     {card.snippet && (
                       <p
-                        className="text-[10px] leading-snug line-clamp-2"
+                        className="text-[10px] leading-snug line-clamp-1"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {card.snippet}
@@ -670,7 +721,7 @@ export function NotesView({
 
                     {/* Single Compact Footer Row: 3-Way Pill + Quick Actions */}
                     <div
-                      className="pt-1.5 mt-auto border-t flex items-center justify-between gap-1.5"
+                      className="pt-1 border-t flex items-center justify-between gap-1"
                       style={{ borderColor: 'var(--border-main)' }}
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -892,21 +943,21 @@ export function NotesView({
               <div className="flex items-center gap-1 text-[11px]">
                 <button
                   type="button"
+                  onClick={() => setEditTab('preview')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                    editTab === 'preview' ? 'bg-white/10 font-medium' : 'opacity-65 hover:opacity-100'
+                  }`}
+                >
+                  Markdown View
+                </button>
+                <button
+                  type="button"
                   onClick={() => setEditTab('edit')}
                   className={`px-2.5 py-1 rounded-md cursor-pointer ${
                     editTab === 'edit' ? 'bg-white/10 font-medium' : 'opacity-65 hover:opacity-100'
                   }`}
                 >
                   Edit Markdown
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditTab('preview')}
-                  className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                    editTab === 'preview' ? 'bg-white/10 font-medium' : 'opacity-65 hover:opacity-100'
-                  }`}
-                >
-                  Clean View
                 </button>
                 {(editingNote.copyBlocks?.length ?? 0) > 0 && (
                   <button
@@ -949,12 +1000,10 @@ export function NotesView({
               )}
 
               {editTab === 'preview' && (
-                <pre
-                  className="text-xs whitespace-pre-wrap leading-relaxed font-sans"
-                  style={{ color: 'var(--text-main)' }}
-                >
-                  {renderSimpleMarkdown(editBody) || '(Empty note)'}
-                </pre>
+                <MarkdownRenderer
+                  content={editBody}
+                  onOpenExternalUrl={onOpenExternalUrl}
+                />
               )}
 
               {editTab === 'copy' && (

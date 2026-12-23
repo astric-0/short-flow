@@ -397,8 +397,14 @@ func buildMarkdownFromStudioSession(sess studio.Session) (body, title, ctxLabel 
 		b.WriteString("## ")
 		b.WriteString(heading)
 		b.WriteString("\n\n")
-		b.WriteString(content)
-		b.WriteString("\n\n")
+		if out.Kind == "copy" && !strings.Contains(content, "```") {
+			b.WriteString("```text\n")
+			b.WriteString(content)
+			b.WriteString("\n```\n\n")
+		} else {
+			b.WriteString(content)
+			b.WriteString("\n\n")
+		}
 	}
 
 	if len(imagePaths) == 0 {

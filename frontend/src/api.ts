@@ -10,7 +10,17 @@ import type {
   BrandBrainState,
   BrandProfile,
   CacheClearResult,
+  ClipCaptionLine,
+  ClipDownloadState,
+  ClipItem,
+  ClipProject,
+  ClipsActionResult,
+  ClipScoutTurnResult,
+  ClipsScanState,
+  ClipToolPaths,
   DriveItem,
+  WhisperStatus,
+  YtDlpAuthConfig,
   FeedbackNote,
   FeedbackResult,
   LocalFileInfo,
@@ -23,6 +33,9 @@ import type {
   NoteSectionPin,
   NoteStatus,
   NoteTrashTarget,
+  OrganizeApplyItem,
+  OrganizeApplyResult,
+  OrganizeDraftPlan,
   OAuthStatus,
   OBSActionResult,
   OBSConflictResolution,
@@ -33,13 +46,19 @@ import type {
   OBSTrashTarget,
   PipelineSnapshot,
   PlaybackResult,
+  SaveSkillStudioRequest,
+  SaveSkillStudioResult,
   Settings,
   SkillAnalyzeResult,
+  SkillAuthorDraft,
+  SkillAuthorRequest,
   SkillExecuteInstallRequest,
   SkillExportResult,
   SkillInstallPlan,
   SkillInstallPlanRequest,
   SkillPreviewData,
+  SkillStudioConvoRequest,
+  SkillStudioState,
   SkillsActionResult,
   SkillSourceConfig,
   SkillsScanState,
@@ -261,6 +280,15 @@ export const api = {
     getApp().TrashAssetsSyncedDrive(relPath, autoPinLocalOnly),
   prepareAssetPreview: (itemKey: string): Promise<AssetPreviewData> =>
     getApp().PrepareAssetPreview(itemKey),
+  analyzeAssetDrafts: (userHint: string): Promise<OrganizeDraftPlan> =>
+    getApp().AnalyzeAssetDrafts(userHint),
+  cancelAssetDraftAnalysis: (): Promise<boolean> =>
+    getApp().CancelAssetDraftAnalysis(),
+  applyAssetDraftOrganization: (
+    items: OrganizeApplyItem[],
+    syncAfterMove: boolean
+  ): Promise<OrganizeApplyResult> =>
+    getApp().ApplyAssetDraftOrganization(items, syncAfterMove),
   scanSkillsWithDrive: (): Promise<SkillsScanState> => getApp().ScanSkillsWithDrive(),
   saveSkillsConfig: (
     driveFolderId: string,
@@ -406,6 +434,148 @@ export const api = {
     getApp().PullNotes(noteIds, confirmOverwrite),
   saveStudioSessionToNote: (sessionId: string, section: string): Promise<NoteCard> =>
     getApp().SaveStudioSessionToNote(sessionId, section),
+  getClipsScanState: (): Promise<ClipsScanState> => getApp().GetClipsScanState(),
+  scanClipsWithDrive: (): Promise<ClipsScanState> => getApp().ScanClipsWithDrive(),
+  pickClipsLocalDir: (): Promise<ClipsScanState> => getApp().PickClipsLocalDir(),
+  saveClipsConfig: (
+    localDir: string,
+    driveFolderId: string,
+    driveFolderName: string
+  ): Promise<ClipsScanState> => getApp().SaveClipsConfig(localDir, driveFolderId, driveFolderName),
+  createClipProject: (title: string, goal: string): Promise<ClipProject> =>
+    getApp().CreateClipProject(title, goal),
+  loadClipProject: (idOrFolder: string): Promise<ClipProject> =>
+    getApp().LoadClipProject(idOrFolder),
+  deleteClipProject: (idOrFolder: string, target: NoteTrashTarget): Promise<ClipsActionResult> =>
+    getApp().DeleteClipProject(idOrFolder, target),
+  pushClipProject: (idOrFolder: string): Promise<ClipsActionResult> =>
+    getApp().PushClipProject(idOrFolder),
+  pullClipProject: (folderName: string): Promise<ClipsActionResult> =>
+    getApp().PullClipProject(folderName),
+  addClipVideo: (projectId: string, rawUrl: string, customTitle: string): Promise<ClipProject> =>
+    getApp().AddClipVideo(projectId, rawUrl, customTitle),
+  removeClipVideo: (
+    projectId: string,
+    videoId: string,
+    removeClips: boolean
+  ): Promise<ClipProject> => getApp().RemoveClipVideo(projectId, videoId, removeClips),
+  ingestClipVideo: (
+    projectId: string,
+    videoId: string,
+    commentMode: string,
+    maxComments: number
+  ): Promise<ClipProject> => getApp().IngestClipVideo(projectId, videoId, commentMode, maxComments),
+  upsertClipItem: (projectId: string, clip: ClipItem): Promise<ClipProject> =>
+    getApp().UpsertClipItem(projectId, clip),
+  removeClipItem: (
+    projectId: string,
+    clipId: string,
+    trashFiles: boolean
+  ): Promise<ClipProject> => getApp().RemoveClipItem(projectId, clipId, trashFiles),
+  reorderClipItems: (projectId: string, orderedIds: string[]): Promise<ClipProject> =>
+    getApp().ReorderClipItems(projectId, orderedIds),
+  downloadClipVideos: (
+    projectId: string,
+    clipIds: string[],
+    paddingSec: number
+  ): Promise<ClipProject> => getApp().DownloadClipVideos(projectId, clipIds, paddingSec),
+  saveClipCaptions: (
+    projectId: string,
+    clipId: string,
+    lines: ClipCaptionLine[],
+    status: string,
+    writeSrt: boolean
+  ): Promise<ClipProject> => getApp().SaveClipCaptions(projectId, clipId, lines, status, writeSrt),
+  setClipCaptionStatus: (
+    projectId: string,
+    clipId: string,
+    status: string
+  ): Promise<ClipProject> => getApp().SetClipCaptionStatus(projectId, clipId, status),
+  renameClipSpeaker: (
+    projectId: string,
+    clipId: string,
+    oldName: string,
+    newName: string
+  ): Promise<ClipProject> => getApp().RenameClipSpeaker(projectId, clipId, oldName, newName),
+  runClipScoutTurn: (
+    projectId: string,
+    message: string,
+    focusVideoId: string
+  ): Promise<ClipScoutTurnResult> => getApp().RunClipScoutTurn(projectId, message, focusVideoId),
+  generateClipCaptions: (
+    projectId: string,
+    clipId: string,
+    writeSrt: boolean
+  ): Promise<ClipProject> => getApp().GenerateClipCaptions(projectId, clipId, writeSrt),
+  generateBatchClipCaptions: (
+    projectId: string,
+    clipIds: string[],
+    writeSrt: boolean
+  ): Promise<ClipProject> => getApp().GenerateBatchClipCaptions(projectId, clipIds, writeSrt),
+  getClipMediaTools: (): Promise<ClipToolPaths> => getApp().GetClipMediaTools(),
+  getWhisperStatus: (): Promise<WhisperStatus> => getApp().GetWhisperStatus(),
+  saveWhisperSettings: (
+    activeModel: string,
+    captionMode: string,
+    customBinary: string
+  ): Promise<WhisperStatus> => getApp().SaveWhisperSettings(activeModel, captionMode, customBinary),
+  installWhisperBinary: (): Promise<WhisperStatus> => getApp().InstallWhisperBinary(),
+  downloadWhisperModel: (modelName: string): Promise<WhisperStatus> =>
+    getApp().DownloadWhisperModel(modelName),
+  openClipProjectFolder: (projectId: string, sub: string): Promise<void> =>
+    getApp().OpenClipProjectFolder(projectId, sub),
+  getClipDownloads: (): Promise<ClipDownloadState> => getApp().GetClipDownloads(),
+  enqueueStandaloneClipDownloads: (
+    rawLines: string,
+    outDir: string,
+    paddingSec: number
+  ): Promise<{ state: ClipDownloadState; errors?: string[] }> =>
+    getApp().EnqueueStandaloneClipDownloads(rawLines, outDir, paddingSec),
+  enqueueProjectClipDownloads: (
+    projectId: string,
+    clipIds: string[],
+    paddingSec: number
+  ): Promise<ClipDownloadState> =>
+    getApp().EnqueueProjectClipDownloads(projectId, clipIds, paddingSec),
+  startClipDownloadNow: (id: string): Promise<ClipDownloadState> =>
+    getApp().StartClipDownloadNow(id),
+  cancelClipDownload: (id: string): Promise<ClipDownloadState> =>
+    getApp().CancelClipDownload(id),
+  retryClipDownload: (id: string): Promise<ClipDownloadState> =>
+    getApp().RetryClipDownload(id),
+  retryFailedClipDownloads: (): Promise<ClipDownloadState> =>
+    getApp().RetryFailedClipDownloads(),
+  setClipDownloadMaxParallel: (n: number): Promise<ClipDownloadState> =>
+    getApp().SetClipDownloadMaxParallel(n),
+  pickClipDownloadDefaultDir: (): Promise<ClipDownloadState> =>
+    getApp().PickClipDownloadDefaultDir(),
+  clearCompletedClipDownloads: (): Promise<ClipDownloadState> =>
+    getApp().ClearCompletedClipDownloads(),
+  removeClipDownloadItem: (id: string): Promise<ClipDownloadState> =>
+    getApp().RemoveClipDownloadItem(id),
+  openClipDownloadFolder: (id: string, openFile: boolean): Promise<void> =>
+    getApp().OpenClipDownloadFolder(id, openFile),
+  getYtDlpAuth: (): Promise<YtDlpAuthConfig> => getApp().GetYtDlpAuth(),
+  saveYtDlpAuth: (browser: string, cookieFile: string): Promise<YtDlpAuthConfig> =>
+    getApp().SaveYtDlpAuth(browser, cookieFile),
+  pickYtDlpCookieFile: (): Promise<YtDlpAuthConfig> => getApp().PickYtDlpCookieFile(),
+  getSkillStudioState: (): Promise<SkillStudioState> => getApp().GetSkillStudioState(),
+  saveSkillStudioSkill: (req: SaveSkillStudioRequest): Promise<SaveSkillStudioResult> =>
+    getApp().SaveSkillStudioSkill(req),
+  resetSkillStudioBuiltin: (key: string, syncToAgent: boolean): Promise<SkillStudioState> =>
+    getApp().ResetSkillStudioBuiltin(key, syncToAgent),
+  deleteSkillStudioCustom: (slugOrKey: string): Promise<SkillStudioState> =>
+    getApp().DeleteSkillStudioCustom(slugOrKey),
+  syncSkillStudioToAgent: (key: string): Promise<SkillStudioState> =>
+    getApp().SyncSkillStudioToAgent(key),
+  sendSkillStudioMessage: (req: SkillStudioConvoRequest): Promise<SkillStudioState> =>
+    getApp().SendSkillStudioMessage(req),
+  clearSkillStudioThread: (threadKey: string): Promise<SkillStudioState> =>
+    getApp().ClearSkillStudioThread(threadKey),
+  markSkillStudioDraftApplied: (threadKey: string, messageId: string): Promise<SkillStudioState> =>
+    getApp().MarkSkillStudioDraftApplied(threadKey, messageId),
+  draftSkillWithAI: (req: SkillAuthorRequest): Promise<SkillAuthorDraft> =>
+    getApp().DraftSkillWithAI(req),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),
   checkForUpdates: (): Promise<UpdateInfo> => getApp().CheckForUpdates(),
   applySelfUpdate: (): Promise<UpdateInfo> => getApp().ApplySelfUpdate(),

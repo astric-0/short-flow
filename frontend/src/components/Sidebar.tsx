@@ -4,6 +4,7 @@ import {
   Bot,
   Boxes,
   CheckCircle2,
+  Clapperboard,
   Film,
   Layers,
   PanelLeftClose,
@@ -12,6 +13,7 @@ import {
   Sparkles,
   StickyNote,
   Video,
+  Wand2,
   Wrench,
 } from 'lucide-react';
 import type {
@@ -126,12 +128,24 @@ export function Sidebar({
     },
   ];
 
-  const studioItem: SidebarNavItem = {
-    id: 'studio',
-    label: 'AI Studio',
-    badge: 'Live',
-    icon: <Bot size={16} />,
-  };
+  const studioItems: SidebarNavItem[] = [
+    {
+      id: 'studio',
+      label: 'AI Studio',
+      badge: 'Live',
+      icon: <Bot size={16} />,
+    },
+    {
+      id: 'clips',
+      label: 'Clips Studio',
+      icon: <Clapperboard size={16} />,
+    },
+    {
+      id: 'skill_studio',
+      label: 'Skill Studio',
+      icon: <Wand2 size={16} />,
+    },
+  ];
 
   const setupItem: SidebarNavItem = {
     id: 'setup',
@@ -281,9 +295,9 @@ export function Sidebar({
           <div
             className="rounded-xl border p-1 space-y-0.5"
             style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-            title={collapsed ? 'AI Studio (Interactive 3-Pane Agent Workspace)' : undefined}
+            title={collapsed ? 'AI Studio & Skill Studio' : undefined}
           >
-            {renderNavButton(studioItem)}
+            {studioItems.map(renderNavButton)}
           </div>
         </div>
       </div>

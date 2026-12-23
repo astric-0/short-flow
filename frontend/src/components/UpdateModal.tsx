@@ -44,10 +44,14 @@ export function UpdateModal({
   const available = Boolean(update?.updateAvailable);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={() => !runningUpdate && onClose()}
+    >
       <div
         className="sf-modal-enter w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between px-4 py-3 border-b"

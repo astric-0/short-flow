@@ -14,6 +14,10 @@ var ChannelAuditSkill string
 //go:embed short-flow-skill-maintainer/SKILL.md
 var SkillMaintainerSkill string
 
+// AssetOrganizerSkill is the Assets Library Sync draft triage & categorization SKILL.md bundled inside the executable.
+//go:embed short-flow-asset-organizer/SKILL.md
+var AssetOrganizerSkill string
+
 // StudioSkill is the updatable runtime protocol SKILL.md powering ShortFlow's 3-pane AI Studio.
 //go:embed shortflow-studio/SKILL.md
 var StudioSkill string

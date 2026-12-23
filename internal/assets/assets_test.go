@@ -3,14 +3,19 @@ package assets
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"short-flow/internal/ai"
 	"short-flow/internal/cache"
 	"short-flow/internal/drive"
+	"short-flow/internal/logs"
 	"short-flow/internal/media"
+	"short-flow/internal/store"
 	"short-flow/internal/tasks"
 	"sort"
 	"strings"
@@ -371,5 +376,316 @@ func TestAssetsNestedTreeDraftsGatewayCategorizePinsAndPreview(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+type stubOrgRunner struct {
+	capturedPrompt string
+	capturedInput  map[string]any
+	handler        func(ctx context.Context, req ai.RunRequest) (ai.RawRunResult, error)
+}
+
+func (s *stubOrgRunner) Run(ctx context.Context, req ai.RunRequest) (ai.RunResult, error) {
+	return ai.RunResult{}, nil
+}
+
+func (s *stubOrgRunner) RunJSON(ctx context.Context, req ai.RunRequest) (ai.RawRunResult, error) {
+	s.capturedPrompt = req.Prompt
+	if raw, err := os.ReadFile(req.ContextPath); err == nil {
+		_ = json.Unmarshal(raw, &s.capturedInput)
+	}
+	return s.handler(ctx, req)
+}
+
+func TestAssetOrganizerAnalyzeDuplicatesAndNewFolders(t *testing.T) {
+	baseDir := t.TempDir()
+	localAssets := filepath.Join(t.TempDir(), "assets")
+	if err := os.MkdirAll(filepath.Join(localAssets, "Mascot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(localAssets, "drafts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	heroBytes := []byte("mascot-hero-png-bytes")
+	newMascotBytes := []byte("distinct-smile-mascot-bytes")
+	overlayBytes := []byte("distinct-neon-overlay-bytes")
+
+	if err := os.WriteFile(filepath.Join(localAssets, "Mascot", "hero.png"), heroBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localAssets, "drafts", "dup_copy.png"), heroBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localAssets, "drafts", "IMG_999.png"), newMascotBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localAssets, "drafts", "border.png"), overlayBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fd := newFakeAssetsDrive()
+	assetsRootDrive, err := fd.EnsureFolder(context.Background(), "root", "Assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{LocalDir: localAssets, DriveFolderID: assetsRootDrive.ID, DriveFolderName: "Assets"}
+
+	cacheMgr := cache.NewManager(filepath.Join(baseDir, "cache"))
+	mediaSrv, err := media.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mediaSrv.Close()
+
+	skillStore := store.NewSkillStore(baseDir, filepath.Join(t.TempDir(), "agent-skills", "short-flow"))
+	if _, err := skillStore.EnsureFiles(); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := NewManager(baseDir, cacheMgr, mediaSrv, tasks.NewTracker(nil), logs.New(filepath.Join(baseDir, "logs")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.trashLocal = os.RemoveAll
+
+	runner := &stubOrgRunner{
+		handler: func(_ context.Context, req ai.RunRequest) (ai.RawRunResult, error) {
+			out := organizerLLMResponse{
+				Summary: "Reviewed 3 drafts: 1 exact duplicate, 1 existing Mascot match, 1 new Overlays_OBS/Neon category.",
+			}
+			out.Proposals = append(out.Proposals,
+				struct {
+					ItemKey        string `json:"itemKey"`
+					Action         string `json:"action"`
+					Description    string `json:"description"`
+					TargetCategory string `json:"targetCategory"`
+					CreateFolder   bool   `json:"createFolder"`
+					NewFileName    string `json:"newFileName"`
+					Reason         string `json:"reason"`
+				}{
+					ItemKey:        "drafts/dup_copy.png",
+					Action:         "skip",
+					Description:    "Duplicate hero mascot",
+					TargetCategory: "Mascot",
+					CreateFolder:   false,
+					NewFileName:    "dup_copy.png",
+					Reason:         "Exact duplicate",
+				},
+				struct {
+					ItemKey        string `json:"itemKey"`
+					Action         string `json:"action"`
+					Description    string `json:"description"`
+					TargetCategory string `json:"targetCategory"`
+					CreateFolder   bool   `json:"createFolder"`
+					NewFileName    string `json:"newFileName"`
+					Reason         string `json:"reason"`
+				}{
+					ItemKey:        "drafts/img_999.png",
+					Action:         "move",
+					Description:    "Smiling anime mascot bust",
+					TargetCategory: "mascot", // lowercase to verify canonical normalization -> "Mascot"
+					CreateFolder:   false,
+					NewFileName:    "mascot_smile.png",
+					Reason:         "Fits Mascot category",
+				},
+				struct {
+					ItemKey        string `json:"itemKey"`
+					Action         string `json:"action"`
+					Description    string `json:"description"`
+					TargetCategory string `json:"targetCategory"`
+					CreateFolder   bool   `json:"createFolder"`
+					NewFileName    string `json:"newFileName"`
+					Reason         string `json:"reason"`
+				}{
+					ItemKey:        "drafts/border.png",
+					Action:         "move",
+					Description:    "Neon webcam overlay frame",
+					TargetCategory: "Overlays_OBS/Neon",
+					CreateFolder:   true,
+					NewFileName:    "overlay_neon_glow.png",
+					Reason:         "Distinct overlay asset needing new Overlays_OBS/Neon category",
+				},
+			)
+			raw, _ := json.Marshal(out)
+			return ai.RawRunResult{JSON: raw}, nil
+		},
+	}
+	mgr.ConfigureAI(skillStore, runner)
+
+	// Push initial state so Drive has Mascot/hero.png + drafts/* mirrored too.
+	if _, err := mgr.PushLocal(context.Background(), fd, cfg, []string{
+		"mascot/hero.png",
+		"drafts/dup_copy.png",
+		"drafts/img_999.png",
+		"drafts/border.png",
+	}, nil, nil); err != nil {
+		t.Fatalf("initial PushLocal failed: %v", err)
+	}
+
+	var progressEvents []OrganizeProgress
+	plan, err := mgr.AnalyzeDraftsWithAI(
+		context.Background(),
+		fd,
+		cfg,
+		"",
+		store.AgentConfig{ID: "agy", Name: "Antigravity"},
+		"",
+		"",
+		func(p OrganizeProgress) {
+			progressEvents = append(progressEvents, p)
+		},
+	)
+	if err != nil {
+		t.Fatalf("AnalyzeDraftsWithAI failed: %v", err)
+	}
+	if len(progressEvents) == 0 || progressEvents[len(progressEvents)-1].Stage != "complete" {
+		t.Fatalf("expected streamed progress events ending with complete, got %+v", progressEvents)
+	}
+	if len(plan.Proposals) != 3 {
+		t.Fatalf("expected 3 draft proposals, got %+v", plan.Proposals)
+	}
+	byKey := map[string]OrganizeDraftProposal{}
+	for _, p := range plan.Proposals {
+		byKey[p.ItemKey] = p
+	}
+	if !byKey["drafts/dup_copy.png"].IsDuplicate || byKey["drafts/dup_copy.png"].DuplicateOf != "Mascot/hero.png" {
+		t.Fatalf("expected SHA-256 duplicate flag against Mascot/hero.png, got %+v", byKey["drafts/dup_copy.png"])
+	}
+	if byKey["drafts/img_999.png"].TargetCategory != "Mascot" || byKey["drafts/img_999.png"].CreateFolder {
+		t.Fatalf("expected canonical Mascot category with CreateFolder=false, got %+v", byKey["drafts/img_999.png"])
+	}
+	if byKey["drafts/border.png"].TargetCategory != "Overlays_OBS/Neon" || !byKey["drafts/border.png"].CreateFolder {
+		t.Fatalf("expected new folder Overlays_OBS/Neon with CreateFolder=true, got %+v", byKey["drafts/border.png"])
+	}
+
+	// Apply approved plan: move IMG_999 -> Mascot/mascot_smile.png, create Overlays_OBS/Neon & move border -> overlay_neon_glow.png, trash duplicate.
+	applyRes, err := mgr.ApplyOrganizePlan(context.Background(), fd, cfg, []OrganizeApplyItem{
+		{ItemKey: "drafts/dup_copy.png", Action: "trash_duplicate"},
+		{ItemKey: "drafts/img_999.png", Action: "move", TargetCategory: "Mascot", NewFileName: "mascot_smile.png"},
+		{ItemKey: "drafts/border.png", Action: "move", TargetCategory: "Overlays_OBS/Neon", NewFileName: "overlay_neon_glow.png"},
+	}, true, nil)
+	if err != nil {
+		t.Fatalf("ApplyOrganizePlan failed: %v", err)
+	}
+	if applyRes.MovedCount != 2 || applyRes.TrashedCount != 1 || len(applyRes.CreatedFolders) != 1 || applyRes.CreatedFolders[0] != "Overlays_OBS/Neon" {
+		t.Fatalf("unexpected ApplyOrganizePlan result: %+v", applyRes)
+	}
+	if _, err := os.Stat(filepath.Join(localAssets, "Mascot", "mascot_smile.png")); err != nil {
+		t.Fatalf("expected renamed mascot_smile.png in Mascot/: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(localAssets, "Overlays_OBS", "Neon", "overlay_neon_glow.png")); err != nil {
+		t.Fatalf("expected overlay_neon_glow.png in newly created Overlays_OBS/Neon/: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(localAssets, "drafts", "dup_copy.png")); !os.IsNotExist(err) {
+		t.Fatalf("expected trashed duplicate removed locally, got %v", err)
+	}
+	if applyRes.State.DraftsCount != 0 {
+		t.Fatalf("expected DraftsCount=0 after organizing all items, got %d", applyRes.State.DraftsCount)
+	}
+}
+
+func TestAssetOrganizerBatchingAndCancel(t *testing.T) {
+	baseDir := t.TempDir()
+	localAssets := filepath.Join(t.TempDir(), "assets")
+	if err := os.MkdirAll(filepath.Join(localAssets, "drafts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		name := fmt.Sprintf("item_%d.png", i)
+		if err := os.WriteFile(filepath.Join(localAssets, "drafts", name), []byte(fmt.Sprintf("unique-%d", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cacheMgr := cache.NewManager(filepath.Join(baseDir, "cache"))
+	mediaSrv, err := media.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mediaSrv.Close()
+
+	skillStore := store.NewSkillStore(baseDir, filepath.Join(t.TempDir(), "agent-skills", "short-flow"))
+	if _, err := skillStore.EnsureFiles(); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := NewManager(baseDir, cacheMgr, mediaSrv, tasks.NewTracker(nil), logs.New(filepath.Join(baseDir, "logs")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var calls int
+	runner := &stubOrgRunner{
+		handler: func(ctx context.Context, req ai.RunRequest) (ai.RawRunResult, error) {
+			calls++
+			if calls == 1 && req.OnProgress != nil {
+				req.OnProgress(ai.ProgressEvent{StepType: "tool", ToolName: "read_file", Detail: "Reading item_1.png"})
+			}
+			if calls == 2 {
+				if !mgr.CancelDraftAnalysis() {
+					return ai.RawRunResult{}, errors.New("expected active cancel hook")
+				}
+				<-ctx.Done()
+				return ai.RawRunResult{}, ctx.Err()
+			}
+			out := organizerLLMResponse{
+				Summary: "Batch 1 checked",
+			}
+			for i := 1; i <= 4; i++ {
+				out.Proposals = append(out.Proposals, struct {
+					ItemKey        string `json:"itemKey"`
+					Action         string `json:"action"`
+					Description    string `json:"description"`
+					TargetCategory string `json:"targetCategory"`
+					CreateFolder   bool   `json:"createFolder"`
+					NewFileName    string `json:"newFileName"`
+					Reason         string `json:"reason"`
+				}{
+					ItemKey:        fmt.Sprintf("drafts/item_%d.png", i),
+					Action:         "move",
+					Description:    "Batch 1 item",
+					TargetCategory: "Mascot",
+					NewFileName:    fmt.Sprintf("mascot_%d.png", i),
+					Reason:         "Batch 1 classification",
+				})
+			}
+			raw, _ := json.Marshal(out)
+			return ai.RawRunResult{JSON: raw}, nil
+		},
+	}
+	mgr.ConfigureAI(skillStore, runner)
+
+	var evs []OrganizeProgress
+	_, err = mgr.AnalyzeDraftsWithAI(
+		context.Background(),
+		nil,
+		Config{LocalDir: localAssets},
+		"",
+		store.AgentConfig{ID: "agy", Name: "Antigravity"},
+		"",
+		"",
+		func(p OrganizeProgress) {
+			evs = append(evs, p)
+		},
+	)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled after CancelDraftAnalysis, got %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("expected 5 items to split across 2 batches (4 + 1), got %d calls", calls)
+	}
+	sawItemProgress := false
+	sawCancelled := false
+	for _, ev := range evs {
+		if ev.CurrentItem == "item_1.png" && ev.CurrentTool == "read_file" {
+			sawItemProgress = true
+		}
+		if ev.Stage == "cancelled" {
+			sawCancelled = true
+		}
+	}
+	if !sawItemProgress || !sawCancelled {
+		t.Fatalf("expected streamed read_file progress and cancelled stage, got %+v", evs)
 	}
 }

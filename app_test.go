@@ -489,6 +489,9 @@ func TestAppBootstrapDriveSyncPlaybackAndSidebarToggle(t *testing.T) {
 	if trAs, err := app.TrashAssetsSyncedDrive("Avatars", true); err != nil || trAs.FreedCount != 1 {
 		t.Fatalf("TrashAssetsSyncedDrive failed: %+v err=%v", trAs, err)
 	}
+	if _, err := app.AnalyzeAssetDrafts(""); err != nil {
+		t.Fatalf("expected app.AnalyzeAssetDrafts to have wired AI runner cleanly, got err=%v", err)
+	}
 
 	// Verify task emissions still work cleanly.
 	id, _ := app.tasks.Start(nil, tasks.KindCache, "Caching test", "0%", "clip", "drafts", 0, true)

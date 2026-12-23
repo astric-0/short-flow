@@ -732,19 +732,61 @@ export function OBSSyncView({
           handlePushBatch([], null, 'Pushed all local-only & modified clips/notes to Drive.')
         }
         secondaryActions={
-          (scan.freeableLocalCount ?? 0) > 0 ? (
-            <button
-              type="button"
-              disabled={busy || !driveConnected || Boolean(runningOBSTask)}
-              onClick={() => promptFreeUpLocal()}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-45 text-sky-300"
-              style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-              title="Free Up Local: Move verified-synced local copies to Recycle Bin while keeping Google Drive copies (skips Local Only folders and today's live .txt)"
-            >
-              <Trash2 size={12} />
-              <span className="tabular-nums">({formatBytes(scan.freeableLocalBytes ?? 0)})</span>
-            </button>
-          ) : undefined
+          <>
+            {(scan.freeableLocalCount ?? 0) > 0 && (
+              <button
+                type="button"
+                disabled={busy || !driveConnected || Boolean(runningOBSTask)}
+                onClick={() => promptFreeUpLocal()}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-45 text-sky-300"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                title="Free Up Local: Move verified-synced local copies to Recycle Bin while keeping Google Drive copies (skips Local Only folders and today's live .txt)"
+              >
+                <Trash2 size={12} />
+                <span className="tabular-nums">({formatBytes(scan.freeableLocalBytes ?? 0)})</span>
+              </button>
+            )}
+            <FolderMappingCard
+              mode="button"
+              title="Folder ↔ Drive Mapping"
+              localLabel="Local OBS Clips Folder"
+              localPlaceholder="Choose local OBS replay/clips folder (e.g. C:\\obs-clips)..."
+              localDir={scan.localDir || ''}
+              driveFolderId={scan.driveFolderId || ''}
+              driveFolderName={scan.driveFolderName || ''}
+              driveConnected={driveConnected}
+              quickPickId={pipeline?.layout?.dumpId}
+              quickPickLabel={
+                pipeline?.layout?.dumpId
+                  ? `${pipeline.layout.rootName || 'ShortFlow'} / dump`
+                  : undefined
+              }
+              onPickLocalDir={onPickLocalDir}
+              onSelectDriveFolder={handleSelectDriveFolder}
+              onBrowseFolders={onBrowseFolders}
+              onCreateFolder={onCreateFolder}
+              onOpenLocalPath={handleOpenLocalPath}
+              onOpenExternalUrl={onOpenExternalUrl}
+              onJumpToSetup={onJumpToSetup}
+              extraExpandedContent={
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={scan.organizeLocal ?? true}
+                      onChange={(e) => handleToggleOrganize(e.target.checked)}
+                    />
+                    <span>
+                      Organize open files into <code>&lt;YYYY-MM-DD&gt;/</code> folders
+                    </span>
+                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      (Moves settled clips; copies today&apos;s live <code>.txt</code> safely so OBS continues writing)
+                    </span>
+                  </label>
+                </div>
+              }
+            />
+          </>
         }
         extraPrimary={
           <button
@@ -758,47 +800,6 @@ export function OBSSyncView({
             <FolderInput size={12} />
             <span className="tabular-nums">({openRootCount})</span>
           </button>
-        }
-      />
-
-      {/* Collapsible Folder <-> Drive Mapping Setup Card */}
-      <FolderMappingCard
-        title="Folder ↔ Drive Mapping"
-        localLabel="Local OBS Clips Folder"
-        localPlaceholder="Choose local OBS replay/clips folder (e.g. C:\\obs-clips)..."
-        localDir={scan.localDir || ''}
-        driveFolderId={scan.driveFolderId || ''}
-        driveFolderName={scan.driveFolderName || ''}
-        driveConnected={driveConnected}
-        quickPickId={pipeline?.layout?.dumpId}
-        quickPickLabel={
-          pipeline?.layout?.dumpId
-            ? `${pipeline.layout.rootName || 'ShortFlow'} / dump`
-            : undefined
-        }
-        onPickLocalDir={onPickLocalDir}
-        onSelectDriveFolder={handleSelectDriveFolder}
-        onBrowseFolders={onBrowseFolders}
-        onCreateFolder={onCreateFolder}
-        onOpenLocalPath={handleOpenLocalPath}
-        onOpenExternalUrl={onOpenExternalUrl}
-        onJumpToSetup={onJumpToSetup}
-        extraExpandedContent={
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={scan.organizeLocal ?? true}
-                onChange={(e) => handleToggleOrganize(e.target.checked)}
-              />
-              <span>
-                Organize open files into <code>&lt;YYYY-MM-DD&gt;/</code> folders
-              </span>
-              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                (Moves settled clips; copies today&apos;s live <code>.txt</code> safely so OBS continues writing)
-              </span>
-            </label>
-          </div>
         }
       />
 

@@ -19,7 +19,7 @@ Follow **`shortflow-studio`** for all UI formatting, `live.jsonl` streaming, and
 
 ## Core Continuity Rules
 
-1. **Respect `input.json -> attachments[]` & `role`:** Whenever the user attaches assets from the Left Merged Asset Explorer (especially via **`Add as`** with an explicit `role`), prioritize those exact `localPath` files immediately and explain their role in `rightPane.selectedAssets[]`.
+1. **Respect `input.json -> attachments[]` & `role`:** Whenever the user attaches assets from the Left Merged Asset Explorer (especially via **`Add as`** with an explicit `role`), honor exact direct roles (`hero`, `background`, `font_style`, `badge`, `signature`) vs `*_reference` roles (`background_reference` = inspiration only, do not composite directly), and explain every asset's role in `rightPane.selectedAssets[]`.
 2. **Use `recentNotes` + `youtube-readonly` Together:** Check `input.json -> recentNotes[]` (saved in `<notesRootDir>\streams\`) alongside recent YouTube uploads so you never repeat hooks and can continue from existing `draft`/`ready` Notes if requested.
 3. **Keep Context Tight in `contextPatch`:** Persist locked `game`, `streamDate`, `titleStyle`, `dayNumber`, `finalTitle`, `thumbnailText`, `thumbnailConcept`, `description`, `tags`, `pinnedComment`, `promoText`, `draftChecked`, `keptCharacterPath`, `fontStyle`, `psdPath`, and `pngPath` so Phase transitions never re-ask answered details.
 4. **Never Self-Approve Gates:** Stop with `status: "waiting_input"` and focused approval questions before touching `Draft` / thumbnail generation and before writing the final package to ShortFlow Notes.
@@ -53,5 +53,11 @@ Follow **`shortflow-studio`** for all UI formatting, `live.jsonl` streaming, and
    - Ask confirmation (`Save as Ready Note`, `Save as Draft Note`, or `Skip saving note`).
    - Create `<notesRootDir>\streams\<YYYY-MM-DD_HH-mm> - <safe-slug> - <game>\`:
      - Copy the exported `.png` thumbnail (if generated) directly into that folder (keep heavy `.psd` in `Draft`).
-     - Write `note.md` with YAML frontmatter (`title`, `status`, `context`, `dateTime`, `coverImage`, `sessionId`) and standardized headings (`## Final Title`, `## Thumbnail Concept`, `## Description`, `## Tags`, `## Pinned Comment`, `## Promo`) so ShortFlow renders clean Google Keep cards and 1-click Copy buttons automatically.
+     - Write `note.md` with YAML frontmatter (`title`, `status`, `context`, `dateTime`, `coverImage`, `sessionId`) using **dedicated `##` sections** and **fenced ```` ```text ```` code blocks for every copyable item**:
+       - `## Final Title` (fenced ```` ```text ```` block)
+       - `## Thumbnail Concept` (concise visual notes + fenced ```` ```text ```` headline overlay text if applicable)
+       - `## Description` (fenced ```` ```text ```` block)
+       - `## Tags` (fenced ```` ```text ```` block)
+       - `## Pinned Comment` (fenced ```` ```text ```` block)
+       - **Separate `##` section per generated promo platform** (never combine promo platforms into one heading): e.g., `## YouTube Community Post`, `## YouTube Community Poll`, `## Discord Going-Live Promo`, `## Instagram Story Promo`, each wrapping its copyable text in its own fenced ```` ```text ```` code block!
    - Surface `{"id":"open-note-dir","label":"Open Note Folder","kind":"open_path","target":"<noteDir>"}` in `rightPane.actions[]`, mark `status: "completed"`, and include a concise IST readiness reminder in `turnSummary`.

@@ -10,6 +10,7 @@ import (
 	"short-flow/internal/ai"
 	assetsync "short-flow/internal/assets"
 	"short-flow/internal/cache"
+	"short-flow/internal/clips"
 	"short-flow/internal/drive"
 	"short-flow/internal/logs"
 	"short-flow/internal/media"
@@ -17,6 +18,7 @@ import (
 	"short-flow/internal/obs"
 	"short-flow/internal/pipeline"
 	"short-flow/internal/skillsync"
+	"short-flow/internal/skillstudio"
 	"short-flow/internal/store"
 	"short-flow/internal/studio"
 	"short-flow/internal/tasks"
@@ -28,7 +30,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-var AppVersion = "0.7.0"
+var AppVersion = "0.8.0"
 
 // BrandBrainState packages structured Brand Profile, format presets, raw markdown, and recent learnings.
 type BrandBrainState struct {
@@ -62,6 +64,9 @@ type BootstrapState struct {
 	OBS            obs.ScanState       `json:"obs"`
 	Assets         assetsync.ScanState `json:"assets"`
 	Notes          notes.ScanState     `json:"notes"`
+	Clips          clips.ScanState     `json:"clips"`
+	ClipDownloads  clips.DownloadState `json:"clipDownloads"`
+	Whisper        clips.WhisperStatus `json:"whisper"`
 	SkillsSync     skillsync.ScanState `json:"skillsSync"`
 	Update         updater.UpdateInfo  `json:"update"`
 	Tasks           []tasks.Task            `json:"tasks"`
@@ -69,6 +74,7 @@ type BootstrapState struct {
 	StudioWorkflows   []studio.WorkflowPreset `json:"studioWorkflows"`
 	StudioSessions    []studio.Session        `json:"studioSessions"`
 	StudioPermissions []string                `json:"studioPermissions,omitempty"`
+	SkillStudio       skillstudio.StudioState `json:"skillStudio"`
 	CacheBytes        int64                   `json:"cacheBytes"`
 	LogsDir        string              `json:"logsDir"`
 }
@@ -92,8 +98,11 @@ type App struct {
 	media       *media.Server
 	obs         *obs.Manager
 	assets      *assetsync.Manager
-	notesMgr    *notes.Manager
-	skillsMgr   *skillsync.Manager
+	notesMgr     *notes.Manager
+	clipsMgr     *clips.Manager
+	downloadsMgr *clips.DownloadManager
+	skillsMgr    *skillsync.Manager
+	skillStudio *skillstudio.Manager
 	studio      *studio.Manager
 	updater     *updater.Manager
 	pipeline    *pipeline.Service
@@ -195,6 +204,48 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		agentRunner: d.agentRunner,
 		emitEvents:  d.emitEvents,
 	}
+	mediaSrv.SetDriveThumbnailHandler(func(ctx context.Context, fileID, hintURL, version string) ([]byte, string, error) {
+		cacheRoot := a.settings.Get().CacheDir
+		thumbsDir := ""
+		if strings.TrimSpace(cacheRoot) != "" {
+			thumbsDir = filepath.Join(cacheRoot, "thumbs")
+			safeName := fileID
+			if version != "" {
+				safeName += "_" + version
+			}
+			safeName = strings.NewReplacer("/", "_", "\\", "_", ":", "_", "..", "_").Replace(safeName)
+			dataPath := filepath.Join(thumbsDir, safeName+".bin")
+			metaPath := filepath.Join(thumbsDir, safeName+".mime")
+			if raw, err := os.ReadFile(dataPath); err == nil && len(raw) > 0 {
+				ct, _ := os.ReadFile(metaPath)
+				return raw, strings.TrimSpace(string(ct)), nil
+			}
+		}
+		cli, err := a.driveClient(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		fetcher, ok := cli.(drive.ThumbnailFetcher)
+		if !ok {
+			return nil, "", errors.New("drive client does not support thumbnails")
+		}
+		data, ct, err := fetcher.FetchThumbnail(ctx, fileID, hintURL)
+		if err != nil {
+			return nil, "", err
+		}
+		if thumbsDir != "" && len(data) > 0 {
+			if err := os.MkdirAll(thumbsDir, 0o755); err == nil {
+				safeName := fileID
+				if version != "" {
+					safeName += "_" + version
+				}
+				safeName = strings.NewReplacer("/", "_", "\\", "_", ":", "_", "..", "_").Replace(safeName)
+				_ = os.WriteFile(filepath.Join(thumbsDir, safeName+".bin"), data, 0o644)
+				_ = os.WriteFile(filepath.Join(thumbsDir, safeName+".mime"), []byte(ct), 0o644)
+			}
+		}
+		return data, ct, nil
+	})
 	if a.lookPath == nil {
 		a.lookPath = exec.LookPath
 	}
@@ -258,6 +309,7 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		_ = mediaSrv.Close()
 		return nil, err
 	}
+	assetsMgr.ConfigureAI(skillStore, a.agentRunner)
 	a.assets = assetsMgr
 
 	notesMgr, err := notes.NewManager(d.baseDir, mediaSrv, logger)
@@ -267,6 +319,41 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	}
 	_ = notesMgr.EnsureDefaultSections(initSettings.NotesLocalDir)
 	a.notesMgr = notesMgr
+
+	clipsMgr, err := clips.NewManager(d.baseDir, mediaSrv, logger)
+	if err != nil {
+		_ = mediaSrv.Close()
+		return nil, err
+	}
+	a.clipsMgr = clipsMgr
+
+	defaultDLDir := filepath.Join(initSettings.ClipsLocalDir, "standalone-downloads")
+	downloadsMgr, err := clips.NewDownloadManager(
+		d.baseDir,
+		defaultDLDir,
+		a.lookPath,
+		func(st clips.DownloadState) {
+			a.emit("shortflow:clip-downloads", st)
+		},
+		func(projectID, clipID, fileName string) {
+			if p, mErr := a.clipsMgr.MarkClipDownloaded(a.currentClipsConfig(), projectID, clipID, fileName); mErr == nil {
+				a.emitClipProject(p)
+				a.emitClips(a.GetClipsScanState())
+			}
+		},
+	)
+	if err != nil {
+		_ = mediaSrv.Close()
+		return nil, err
+	}
+	downloadsMgr.SetAuthProvider(func() clips.YtDlpAuthConfig {
+		cur := a.settings.Get()
+		return clips.YtDlpAuthConfig{
+			Browser:    cur.YtDlpCookiesBrowser,
+			CookieFile: cur.YtDlpCookiesFile,
+		}
+	})
+	a.downloadsMgr = downloadsMgr
 
 	skillsSyncMgr, err := skillsync.NewManager(d.baseDir, a.tasks, logger, a.lookPath)
 	if err != nil {
@@ -283,6 +370,14 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		return nil, err
 	}
 	a.studio = studioMgr
+
+	skillStudioMgr, err := skillstudio.NewManager(d.baseDir, skillStore, a.agentRunner, logger)
+	if err != nil {
+		_ = mediaSrv.Close()
+		return nil, err
+	}
+	skillStudioMgr.SetSessionsFunc(studioMgr.ListSessions)
+	a.skillStudio = skillStudioMgr
 
 	a.updater = updater.NewManager(updater.ManagerConfig{
 		BaseDir:        d.baseDir,
@@ -393,6 +488,9 @@ func (a *App) GetBootstrapState() BootstrapState {
 		OBS:            a.GetOBSScanState(),
 		Assets:         a.GetAssetsScanState(),
 		Notes:          a.GetNotesScanState(),
+		Clips:          a.GetClipsScanState(),
+		ClipDownloads:  a.GetClipDownloads(),
+		Whisper:        a.GetWhisperStatus(),
 		SkillsSync:      a.GetSkillsScanState(),
 		Update:          a.GetUpdateState(),
 		Tasks:           a.tasks.List(),
@@ -400,6 +498,7 @@ func (a *App) GetBootstrapState() BootstrapState {
 		StudioWorkflows:   a.ListStudioWorkflows(),
 		StudioSessions:    a.ListStudioSessions(),
 		StudioPermissions: a.ListStudioGlobalPermissions(),
+		SkillStudio:       a.GetSkillStudioState(),
 		CacheBytes:        cacheBytes,
 		LogsDir:        a.logs.Dir(),
 	}
@@ -1643,6 +1742,52 @@ func (a *App) PrepareAssetPreview(itemKey string) (assetsync.PreviewData, error)
 	return a.assets.PreparePreview(a.baseCtx(), cli, a.currentAssetsConfig(), itemKey)
 }
 
+// AnalyzeAssetDrafts inspects drafts/ & unsorted root items via AI with live progress streaming and cancellation.
+func (a *App) AnalyzeAssetDrafts(userHint string) (assetsync.OrganizeDraftPlan, error) {
+	if a.assets == nil {
+		return assetsync.OrganizeDraftPlan{}, errors.New("Assets manager is not initialized")
+	}
+	cfg := a.settings.Get()
+	ag, ok := a.agents.Find(cfg.ActiveAgentID)
+	if !ok {
+		return assetsync.OrganizeDraftPlan{}, fmt.Errorf("active agent %q not found in agents.json", cfg.ActiveAgentID)
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	return a.assets.AnalyzeDraftsWithAI(
+		a.baseCtx(),
+		cli,
+		a.currentAssetsConfig(),
+		userHint,
+		ag,
+		cfg.AgentModels[ag.ID],
+		cfg.AgentEffort,
+		func(p assetsync.OrganizeProgress) {
+			a.emit("shortflow:assets-organizer-progress", p)
+		},
+	)
+}
+
+// CancelAssetDraftAnalysis immediately cancels any in-flight AI draft inspection.
+func (a *App) CancelAssetDraftAnalysis() bool {
+	if a.assets == nil {
+		return false
+	}
+	return a.assets.CancelDraftAnalysis()
+}
+
+// ApplyAssetDraftOrganization moves, renames, creates missing category folders, and optionally syncs approved draft assets.
+func (a *App) ApplyAssetDraftOrganization(items []assetsync.OrganizeApplyItem, syncAfterMove bool) (assetsync.OrganizeApplyResult, error) {
+	if a.assets == nil {
+		return assetsync.OrganizeApplyResult{}, errors.New("Assets manager is not initialized")
+	}
+	cli, _ := a.driveClient(a.baseCtx())
+	res, err := a.assets.ApplyOrganizePlan(a.baseCtx(), cli, a.currentAssetsConfig(), items, syncAfterMove, func(s assetsync.ScanState) {
+		a.emit("shortflow:assets", s)
+	})
+	a.emitAssetsScan(res.State)
+	return res, err
+}
+
 // OpenAgentsFile opens agents.json in Windows Explorer.
 func (a *App) OpenAgentsFile() error {
 	return a.openPath(a.agents.Path())
@@ -1650,7 +1795,7 @@ func (a *App) OpenAgentsFile() error {
 
 // OpenSkillDir opens the ShortFlow skill folder in Windows Explorer.
 func (a *App) OpenSkillDir() error {
-	return a.openPath(filepath.Dir(a.skill.Status().CoreSkillPath))
+	return a.openPath(a.skill.BaseDir())
 }
 
 // OpenLogsDir opens the diagnostic log directory in Windows Explorer.

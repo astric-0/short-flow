@@ -42,7 +42,7 @@ Follow **`shortflow-studio`** for all UI formatting, `live.jsonl` streaming, and
 1. **Targeted Promo Selection (`questions[]`, multi-select):** Ask which promo formats the creator wants (`YouTube Community Post`, `YouTube Community Poll`, `Discord Going-Live`, `Instagram Story caption`, or `Skip Promo`) and generate **only** requested formats.
 2. **Confirmed Save to ShortFlow Notes (`<notesRootDir>\<section>\`):**
    - Ask confirmation (`Save as Ready Note in streams`, `Save to clip-caption`, `Save as Draft`, or `Skip saving note`).
-   - Create `<notesRootDir>\<section>\<YYYY-MM-DD_HH-mm> - <safe-slug> - <context>\note.md` using YAML frontmatter (`title`, `status`, `context`, `dateTime`, `sessionId`) and standardized headings:
-     - For **`streams`**: `## Final Title`, `## Thumbnail Concept`, `## Description`, `## Tags`, `## Pinned Comment`, `## Promo`
-     - For **`clip-caption`**: `## Clip Hook`, `## Caption`, `## Hashtags`, `## Source Clip`
+   - Create `<notesRootDir>\<section>\<YYYY-MM-DD_HH-mm> - <safe-slug> - <context>\note.md` using YAML frontmatter (`title`, `status`, `context`, `dateTime`, `sessionId`), **dedicated `##` sections**, and **fenced ```` ```text ```` code blocks for every copyable item**:
+     - For **`streams`**: `## Final Title`, `## Thumbnail Concept` (prose + optional ```` ```text ```` text overlay), `## Description`, `## Tags`, `## Pinned Comment`, plus **separate `##` sections per generated promo** (`## YouTube Community Post`, `## YouTube Community Poll`, `## Discord Going-Live Promo`, `## Instagram Story Promo`, never merged under one `## Promo` header)—with each copyable block inside a fenced ```` ```text ```` code block.
+     - For **`clip-caption`**: `## Clip Hook`, `## Caption`, `## Hashtags`, `## Source Clip`, plus separate promo sections if generated—each copyable block inside a fenced ```` ```text ```` code block.
    - Surface `{"id":"open-note-dir","label":"Open Note Folder","kind":"open_path","target":"<noteDir>"}` in `rightPane.actions[]`, mark `status: "completed"`, and return a concise readiness summary.

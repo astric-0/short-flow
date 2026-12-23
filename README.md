@@ -29,6 +29,15 @@ Download the latest signed/checksummed build from [**GitHub Releases**](https://
 
 ---
 
+## Optional Dependencies (Clips Studio)
+
+ShortFlow's **Clips Studio** (YouTube VOD Scout + Clip Captions) uses these optional external tools when installed:
+- **`yt-dlp`** — Fetches YouTube metadata, auto/manual `.vtt` captions, comments, and downloads selected clip ranges (`winget install yt-dlp.yt-dlp`).
+- **`ffmpeg` / `ffprobe`** — Cuts clip audio slices, detects silence/energy windows, and normalizes WAV files for Whisper (`winget install Gyan.FFmpeg`).
+- **`whisper.cpp` (optional, saves AI tokens)** — Local offline speech-to-text with timestamps (`tiny.en`, `base.en`, `small.en`, `medium.en`). Install and manage models directly from **Settings → General & Agent → Local Whisper (Clips Studio)**.
+
+---
+
 ## First-Time Client Setup (Google Cloud OAuth)
 
 ShortFlow uses each creator's own Google Cloud Desktop OAuth `client_secret.json` (secrets stay strictly local in `%LOCALAPPDATA%\short-flow\oauth\`):

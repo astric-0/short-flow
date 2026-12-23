@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"short-flow/internal/ai"
 	"short-flow/internal/cache"
 	"short-flow/internal/drive"
 	"short-flow/internal/logs"
@@ -16,6 +17,7 @@ import (
 	"short-flow/internal/sync2way"
 	"short-flow/internal/tasks"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,12 +38,16 @@ type ledgerDoc struct {
 // Move-to-Category organization, folder pins, Free Up Local Space, and inline previews.
 type Manager struct {
 	mu         sync.Mutex
+	baseDir    string
 	ledgerPath string
 	ledger     ledgerDoc
 	cache      *cache.Manager
 	media      *media.Server
 	tracker    *tasks.Tracker
 	logger     *logs.Logger
+	skills     *store.SkillStore
+	runner     ai.Runner
+	cancelOrg  context.CancelFunc
 	now        func() time.Time
 	checkBusy  func(path string) bool
 	trashLocal func(path string) error
@@ -56,6 +62,7 @@ func NewManager(
 	logger *logs.Logger,
 ) (*Manager, error) {
 	m := &Manager{
+		baseDir:    baseDir,
 		ledgerPath: filepath.Join(baseDir, "assets_sync_ledger.json"),
 		ledger: ledgerDoc{
 			Entries:    map[string]LedgerEntry{},
@@ -90,6 +97,26 @@ func NewManager(
 		m.ledger = doc
 	}
 	return m, nil
+}
+
+// ConfigureAI connects SkillStore and the active AI runner for intelligent Draft triage and categorization.
+func (m *Manager) ConfigureAI(skills *store.SkillStore, runner ai.Runner) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.skills = skills
+	m.runner = runner
+}
+
+// CancelDraftAnalysis cancels any in-flight AI draft inspection immediately.
+func (m *Manager) CancelDraftAnalysis() bool {
+	m.mu.Lock()
+	cancel := m.cancelOrg
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		return true
+	}
+	return false
 }
 
 // Scan inspects cfg.LocalDir locally without calling Google Drive.
@@ -293,6 +320,13 @@ func (m *Manager) scanInternal(ctx context.Context, cli drive.Client, cfg Config
 		if hasLedger && item.SyncedAt == "" {
 			item.SyncedAt = entry.SyncedAt
 		}
+		if m.media != nil {
+			if item.PreviewKind == "image" && item.LocalPath != "" {
+				item.ThumbnailURL = m.media.RegisterSafe("assets_thumb", key+"|"+strconv.FormatInt(loc.modUnix, 10), item.LocalPath)
+			} else if remoteMatch != nil && remoteMatch.item.ID != "" && (remoteMatch.item.ThumbnailLink != "" || item.PreviewKind == "video" || item.PreviewKind == "pdf") {
+				item.ThumbnailURL = m.media.RegisterDriveThumbnail(remoteMatch.item.ID, remoteMatch.item.ThumbnailLink, strconv.FormatInt(loc.modUnix, 10))
+			}
+		}
 
 		switch {
 		case loc.busy:
@@ -368,6 +402,9 @@ func (m *Manager) scanInternal(ctx context.Context, cli drive.Client, cfg Config
 				item.NoteError = "Native Google Doc — open in browser"
 			} else if item.MimeType == "" {
 				item.MimeType = sync2way.DetectMimeType(chosen.item.Name)
+			}
+			if m.media != nil && item.DriveFileID != "" && (chosen.item.ThumbnailLink != "" || item.PreviewKind == "image" || item.PreviewKind == "video" || item.PreviewKind == "pdf" || item.IsGoogleDoc) {
+				item.ThumbnailURL = m.media.RegisterDriveThumbnail(item.DriveFileID, chosen.item.ThumbnailLink, strconv.FormatInt(modUnix, 10))
 			}
 			applyAssetCapabilities(&item, grp.EffectivePin, driveScanned)
 			grp.Items = append(grp.Items, item)

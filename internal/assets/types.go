@@ -80,6 +80,7 @@ type AssetItem struct {
 	DriveFolderID  string     `json:"driveFolderId,omitempty"`
 	DriveFileID    string     `json:"driveFileId,omitempty"`
 	DriveURL       string     `json:"driveUrl,omitempty"`
+	ThumbnailURL   string     `json:"thumbnailUrl,omitempty"`
 	SyncedAt       string     `json:"syncedAt,omitempty"`
 	NoteError      string     `json:"noteError,omitempty"`
 	CanUpload      bool       `json:"canUpload"`
@@ -207,4 +208,75 @@ type PreviewData struct {
 	LocalPath   string   `json:"localPath,omitempty"`
 	DriveURL    string   `json:"driveUrl,omitempty"`
 	SizeBytes   int64    `json:"sizeBytes"`
+}
+
+// OrganizeDraftProposal holds one AI triage recommendation for an item in Drafts or Root.
+type OrganizeDraftProposal struct {
+	ItemKey        string `json:"itemKey"`
+	FileName       string `json:"fileName"`
+	RelDir         string `json:"relDir"`
+	Status         string `json:"status"`
+	LocalPath      string `json:"localPath,omitempty"`
+	PreviewURL     string `json:"previewUrl,omitempty"`
+	Width          int    `json:"width,omitempty"`
+	Height         int    `json:"height,omitempty"`
+	SizeBytes      int64  `json:"sizeBytes"`
+	IsDuplicate    bool   `json:"isDuplicate"`
+	DuplicateOf    string `json:"duplicateOf,omitempty"`
+	Action         string `json:"action"` // "move" | "skip" | "trash_duplicate"
+	Description    string `json:"description"`
+	TargetCategory string `json:"targetCategory"`
+	CreateFolder   bool   `json:"createFolder"`
+	NewFileName    string `json:"newFileName"`
+	Reason         string `json:"reason"`
+}
+
+// OrganizeDraftPlan is the reviewed AI triage batch produced from AnalyzeDraftsWithAI.
+type OrganizeDraftPlan struct {
+	Summary            string                  `json:"summary"`
+	ExistingCategories []string                `json:"existingCategories"`
+	Proposals          []OrganizeDraftProposal `json:"proposals"`
+	Warnings           []string                `json:"warnings,omitempty"`
+}
+
+// OrganizeApplyItem describes one user-confirmed organization action from the triage modal.
+type OrganizeApplyItem struct {
+	ItemKey        string `json:"itemKey"`
+	Action         string `json:"action"` // "move" | "skip" | "trash_duplicate"
+	TargetCategory string `json:"targetCategory"`
+	NewFileName    string `json:"newFileName"`
+}
+
+// OrganizeApplyResult summarizes all Local + Drive moves, renames, folder creations, and trash actions.
+type OrganizeApplyResult struct {
+	State          ScanState `json:"state"`
+	MovedCount     int       `json:"movedCount"`
+	TrashedCount   int       `json:"trashedCount"`
+	SkippedCount   int       `json:"skippedCount"`
+	CreatedFolders []string  `json:"createdFolders,omitempty"`
+	Message        string    `json:"message"`
+	Warnings       []string  `json:"warnings,omitempty"`
+}
+
+// OrganizeProgressItem tracks one draft item's live triage status while inspecting.
+type OrganizeProgressItem struct {
+	ItemKey  string `json:"itemKey"`
+	FileName string `json:"fileName"`
+	Status   string `json:"status"` // "pending" | "checking" | "done" | "duplicate"
+	Detail   string `json:"detail,omitempty"`
+}
+
+// OrganizeProgress streams live scan/hash/AI inspection state to AssetsSyncView & OrganizeDraftsModal.
+type OrganizeProgress struct {
+	TaskID      string                 `json:"taskId,omitempty"`
+	Stage       string                 `json:"stage"` // "scanning" | "hashing" | "analyzing" | "complete" | "cancelled" | "error"
+	Message     string                 `json:"message"`
+	CurrentItem string                 `json:"currentItem,omitempty"`
+	CurrentTool string                 `json:"currentTool,omitempty"`
+	DoneCount   int                    `json:"doneCount"`
+	TotalCount  int                    `json:"totalCount"`
+	BatchIndex  int                    `json:"batchIndex,omitempty"`
+	BatchTotal  int                    `json:"batchTotal,omitempty"`
+	ElapsedSec  int                    `json:"elapsedSec"`
+	Items       []OrganizeProgressItem `json:"items,omitempty"`
 }

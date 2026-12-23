@@ -125,7 +125,7 @@ export function StudioView({
   const leftColRef = useRef<HTMLDivElement>(null);
 
   const [centerMode, setCenterMode] = useState<'session' | 'history'>('session');
-  const [phasesCollapsed, setPhasesCollapsed] = useState(false);
+  const [phasesCollapsed, setPhasesCollapsed] = useState(true);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
@@ -149,6 +149,10 @@ export function StudioView({
       onSelectSessionId(activeSession.id);
     }
   }, [activeSession, activeSessionId, onSelectSessionId]);
+
+  useEffect(() => {
+    setPhasesCollapsed(true);
+  }, [activeSession?.id]);
 
   useEffect(() => {
     setQIndex(0);
@@ -1019,7 +1023,7 @@ export function StudioView({
                       <span className="max-w-[140px] truncate">{att.name}</span>
                       {att.role && (
                         <span className="text-[8px] px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 uppercase">
-                          {att.role.replace('_', ' ')}
+                          {att.role.replace(/_/g, ' ')}
                         </span>
                       )}
                       <button

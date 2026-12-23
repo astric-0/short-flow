@@ -122,7 +122,18 @@ Shared between `internal/obs` and `internal/assets` to eliminate duplicated OS/D
 
 ---
 
-## 8. Build & Test Verification
+## 8. Clips Studio & Optional Local Whisper (`internal/clips/`)
+
+- **Self-contained project folders (`<ClipsLocalDir>/<YYYY-MM-DD> - <slug>/`):**
+  - `session.json`: videos queue, clips, storyboard order, speaker aliases, comment verification verdicts, `headConversationId`, `chatLog[]`, and `pendingEvents[]`.
+  - `videos/`: downloaded MP4 clips + optional `.srt` sidecars.
+  - `captions/`: human-readable pure-dialogue Markdown (`01_<slug>.md`) with frontmatter, pure-text code block, and separate `Time | Speaker | Dialogue | Emojis` table (emojis are strictly excluded from dialogue text and `.srt`).
+  - `cache/`: **local only** (excluded from Drive sync on both push and pull).
+- **Optional dependencies:** `yt-dlp`, `ffmpeg`, `ffprobe` on `PATH`, and `whisper.cpp` (`whisper-cli.exe` + GGML `.bin` model managed in `baseDir/tools/whisper/` via Settings).
+
+---
+
+## 9. Build & Test Verification
 
 - **Mocked Offline Testability (`go test -count=1 ./...`):** Covers `app_test.go` plus all unit/integration packages (`ai`, `assets`, `cache`, `media`, `obs`, `pipeline`, `store`, `sync2way`, `tasks`, `updater`) using `httptest` / mock `drive.Client` / `t.TempDir()`.
 - **Release Pipeline:**

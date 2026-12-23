@@ -42,7 +42,11 @@ func DefaultNoteTemplate(section string) string {
 
 ## Pinned Comment
 
-## Promo`) + "\n"
+## YouTube Community Post
+
+## Discord Going-Live Promo
+
+## Instagram Story Promo`) + "\n"
 	case "clip-caption":
 		return strings.TrimSpace(`## Clip Hook
 
@@ -278,11 +282,21 @@ func ExtractCopyBlocks(body string) []CopyBlock {
 			return
 		}
 		val := strings.TrimSpace(strings.Join(curLines, "\n"))
-		// Strip surrounding fenced ```text / ``` block if an agent wrapped the section.
-		if strings.HasPrefix(val, "```") {
-			if nl := strings.IndexByte(val, '\n'); nl >= 0 && strings.HasSuffix(val, "```") {
-				inner := strings.TrimSuffix(val[nl+1:], "```")
-				val = strings.TrimSpace(inner)
+		// Prefer inner fenced code block payload when a section includes one so 1-click Copy gives clean raw text.
+		if fenceStart := strings.Index(val, "```"); fenceStart >= 0 {
+			afterFence := val[fenceStart+3:]
+			if nl := strings.IndexByte(afterFence, '\n'); nl >= 0 {
+				bodyAfterLang := afterFence[nl+1:]
+				if fenceEnd := strings.Index(bodyAfterLang, "\n```"); fenceEnd >= 0 {
+					if inner := strings.TrimSpace(bodyAfterLang[:fenceEnd]); inner != "" {
+						val = inner
+					}
+				} else if strings.HasSuffix(strings.TrimSpace(bodyAfterLang), "```") {
+					trimmedBody := strings.TrimSpace(bodyAfterLang)
+					if inner := strings.TrimSpace(strings.TrimSuffix(trimmedBody, "```")); inner != "" {
+						val = inner
+					}
+				}
 			}
 		}
 		if val != "" {

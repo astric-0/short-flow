@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes } from './OBSModals';
+import { MarkdownPreviewPane } from './MarkdownRenderer';
 import { useVideoScrubKeys } from '../hooks/useVideoScrubKeys';
 
 export interface PreviewableItem {
@@ -89,6 +90,15 @@ export function FilePreviewDrawer({
   }, [preview?.key, preview?.url]);
 
   useEffect(() => {
+    if (!item) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [item, onClose]);
+
+  useEffect(() => {
     if (!preview || preview.previewKind !== 'font' || !preview.url || !fontFamilyName) return;
     const styleEl = document.createElement('style');
     styleEl.textContent = `@font-face { font-family: '${fontFamilyName}'; src: url('${preview.url}'); font-display: swap; }`;
@@ -105,10 +115,14 @@ export function FilePreviewDrawer({
   const driveUrl = preview?.driveUrl || item.driveUrl || '';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end">
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
       <div
-        className="sf-drawer-enter w-full max-w-2xl h-full border-l shadow-2xl flex flex-col text-xs"
+        className="sf-modal-enter w-full max-w-4xl max-h-[88vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col text-xs"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between gap-3 px-4 py-3 border-b"
@@ -144,7 +158,12 @@ export function FilePreviewDrawer({
             </div>
           </div>
 
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:opacity-75">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer shrink-0"
+            title="Close (Esc)"
+          >
             <X size={16} />
           </button>
         </div>
@@ -243,12 +262,13 @@ export function FilePreviewDrawer({
               )}
 
               {preview.previewKind === 'text' && (
-                <pre
-                  className="p-3 rounded-xl border text-[11px] font-mono whitespace-pre-wrap break-words max-h-[460px] overflow-y-auto"
-                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                >
-                  {preview.text || '(empty file)'}
-                </pre>
+                <MarkdownPreviewPane
+                  content={preview.text || ''}
+                  fileName={preview.fileName}
+                  mimeType={preview.mimeType}
+                  maxHeightClass="max-h-[60vh]"
+                  onOpenExternalUrl={onOpenDrive}
+                />
               )}
 
               {preview.previewKind === 'pdf' && preview.url && (

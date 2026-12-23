@@ -553,3 +553,100 @@ func TestStudioRemovalContextAndCacheBustedOutputs(t *testing.T) {
 		t.Fatalf("expected cache-busted previewUrl distinct from oldURL (%q), got %q", oldURL, newURL)
 	}
 }
+
+func TestStudioCustomWorkflowAndOverrideResolution(t *testing.T) {
+	baseDir := t.TempDir()
+	skillStore := store.NewSkillStore(filepath.Join(baseDir, "skill"), filepath.Join(baseDir, "agent-skills", "short-flow"))
+	if _, err := skillStore.EnsureFiles(); err != nil {
+		t.Fatal(err)
+	}
+	mediaSrv, err := media.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mediaSrv.Close()
+
+	// Create custom workflow targeting studio-3pane and override shortflow-studio.
+	if _, err := skillStore.SaveBuiltinOverride("shortflow-studio", "---\nname: shortflow-studio\ndescription: Custom Studio\n---\n# Studio Override"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := skillStore.SaveCustomSkill(store.CustomWorkflowSpec{
+		Slug:          "clip-hook",
+		Name:          "Clip Hook Studio",
+		Description:   "Interactive viral hook session",
+		Badge:         "Custom",
+		LayoutID:      "studio-3pane",
+		StarterPrompt: "Tell me about your Short clip.",
+		Phases: []store.CustomWorkflowPhase{
+			{ID: "phase-1", Title: "Hook Concept"},
+			{ID: "phase-2", Title: "Caption & Notes"},
+		},
+	}, "---\nname: clip-hook\ndescription: Interactive viral hook session\n---\n# Clip Hook Workflow"); err != nil {
+		t.Fatal(err)
+	}
+
+	var capturedExtraDirs []string
+	var capturedPrompt string
+	runner := &stubRunner{
+		handler: func(_ int, req ai.RunRequest) (ai.RawRunResult, error) {
+			capturedExtraDirs = req.ExtraDirs
+			capturedPrompt = req.Prompt
+			out := map[string]any{
+				"turnSummary": "Starting Hook Concept phase.",
+				"pulse": map[string]any{
+					"understanding": "Clip topic needed",
+					"doing":         "Asking first question",
+					"next":          "Select hook angle",
+				},
+				"questions": []map[string]any{{
+					"id":     "q1",
+					"prompt": "What game or moment is in this clip?",
+					"type":   "single_select",
+					"options": []map[string]any{
+						{"id": "clutch", "label": "1v4 Clutch"},
+					},
+				}},
+			}
+			raw, _ := json.Marshal(out)
+			return ai.RawRunResult{JSON: raw, ConversationID: "conv-custom"}, nil
+		},
+	}
+
+	mgr, err := NewManager(baseDir, runner, skillStore, mediaSrv, logs.New(filepath.Join(baseDir, "logs")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	workflows := mgr.ListWorkflows()
+	var found bool
+	for _, wf := range workflows {
+		if wf.ID == "custom:clip-hook" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected custom:clip-hook in ListWorkflows(), got %+v", workflows)
+	}
+
+	sess, err := mgr.CreateSession("custom:clip-hook", "", "")
+	if err != nil {
+		t.Fatalf("CreateSession custom:clip-hook failed: %v", err)
+	}
+	if len(sess.Phases) != 2 || sess.Phases[0].Title != "Hook Concept" || len(sess.PendingQuestions) != 1 {
+		t.Fatalf("unexpected custom session initialization: %+v", sess)
+	}
+
+	if _, err := mgr.SubmitTurn(context.Background(), SubmitTurnRequest{
+		SessionID: sess.ID,
+		WriteIn:   "1v4 Erangel final zone",
+	}, AgentRunParams{Agent: store.AgentConfig{ID: "agy", Name: "Antigravity"}}); err != nil {
+		t.Fatalf("SubmitTurn custom workflow failed: %v", err)
+	}
+
+	if !strings.Contains(capturedPrompt, "clip-hook") || !strings.Contains(filepath.ToSlash(capturedPrompt), "/overrides/shortflow-studio/SKILL.md") {
+		t.Fatalf("expected custom workflow and override paths in prompt, got %q", capturedPrompt)
+	}
+	if len(capturedExtraDirs) < 2 {
+		t.Fatalf("expected custom skill dirs in ExtraDirs, got %+v", capturedExtraDirs)
+	}
+}

@@ -72,9 +72,9 @@ func NewManager(
 	}, nil
 }
 
-// ListWorkflows returns available Studio starter templates (plus Ad-Hoc dynamic mode).
+// ListWorkflows returns built-in Studio starter templates plus custom Skill Studio workflows targeting studio-3pane.
 func (m *Manager) ListWorkflows() []WorkflowPreset {
-	return []WorkflowPreset{
+	out := []WorkflowPreset{
 		{
 			ID:          "adhoc",
 			Name:        "Brainstorm",
@@ -103,6 +103,21 @@ func (m *Manager) ListWorkflows() []WorkflowPreset {
 			Badge:        "Copy+",
 		},
 	}
+	if m.skills != nil {
+		for _, cwf := range m.skills.ListCustomWorkflows() {
+			if cwf.LayoutID != "" && cwf.LayoutID != "studio-3pane" {
+				continue
+			}
+			out = append(out, WorkflowPreset{
+				ID:           cwf.ID,
+				Name:         cwf.Name,
+				Description:  nonEmptyOr(cwf.Description, "Custom workflow created in Skill Studio"),
+				DefaultSkill: cwf.Slug,
+				Badge:        nonEmptyOr(cwf.Badge, "Custom"),
+			})
+		}
+	}
+	return out
 }
 
 // ListSessions returns saved Studio sessions ordered newest-updated first.
@@ -161,6 +176,14 @@ func (m *Manager) CreateSession(workflowID, title, initialPrompt string) (Sessio
 	}
 	now := m.now().UTC().Format(time.RFC3339)
 	id := fmt.Sprintf("sess-%d", m.now().UnixMilli())
+	var customSpec *store.CustomWorkflowSpec
+	if m.skills != nil {
+		if cwf, _, ok := m.skills.GetCustomWorkflow(wf); ok {
+			wf = cwf.ID
+			customSpec = &cwf
+		}
+	}
+
 	baseTitle := "Ad-Hoc Brainstorm"
 	switch wf {
 	case "go-live-prep":
@@ -169,6 +192,10 @@ func (m *Manager) CreateSession(workflowID, title, initialPrompt string) (Sessio
 		baseTitle = "Thumbnail Studio"
 	case "packaging-only":
 		baseTitle = "Title & Copy"
+	default:
+		if customSpec != nil && strings.TrimSpace(customSpec.Name) != "" {
+			baseTitle = customSpec.Name
+		}
 	}
 	if strings.TrimSpace(title) != "" {
 		baseTitle = strings.TrimSpace(title)
@@ -203,10 +230,26 @@ func (m *Manager) CreateSession(workflowID, title, initialPrompt string) (Sessio
 		activePhaseID = "phase-1"
 		rightTitle = "Title, Copy, Promo & Notes"
 	default:
-		phases = []PhaseNode{
-			{ID: "phase-1", Title: "Framing & Discovery", Status: "active"},
+		if customSpec != nil && len(customSpec.Phases) > 0 {
+			for idx, ph := range customSpec.Phases {
+				st := "pending"
+				if idx == 0 {
+					st = "active"
+				}
+				pid := nonEmptyOr(ph.ID, fmt.Sprintf("phase-%d", idx+1))
+				phases = append(phases, PhaseNode{ID: pid, Title: nonEmptyOr(ph.Title, pid), Status: st})
+			}
+			activePhaseID = phases[0].ID
+			rightTitle = nonEmptyOr(customSpec.Name, "Dynamic Blueprint & Outputs")
+		} else {
+			phases = []PhaseNode{
+				{ID: "phase-1", Title: "Framing & Discovery", Status: "active"},
+			}
+			activePhaseID = "phase-1"
+			if customSpec != nil && strings.TrimSpace(customSpec.Name) != "" {
+				rightTitle = customSpec.Name
+			}
 		}
-		activePhaseID = "phase-1"
 	}
 
 	promptHint := strings.TrimSpace(initialPrompt)
@@ -237,6 +280,26 @@ func (m *Manager) CreateSession(workflowID, title, initialPrompt string) (Sessio
 			opts = []QuestionOption{
 				{ID: "live-stream", Label: "YouTube Livestream", Hint: "Title, Description, Studio Tags, Pinned Chat, Promo & Save to Notes", Recommended: true},
 				{ID: "yt-short", Label: "YouTube Short", Hint: "Retention/loop critique, Hook, Caption, Tags & Promo"},
+			}
+		default:
+			if customSpec != nil {
+				if strings.TrimSpace(customSpec.StarterPrompt) != "" {
+					qPrompt = customSpec.StarterPrompt
+				}
+				if strings.TrimSpace(customSpec.StarterPlaceholder) != "" {
+					qPlaceholder = customSpec.StarterPlaceholder
+				}
+				for idx, co := range customSpec.StarterOptions {
+					if strings.TrimSpace(co.Label) == "" {
+						continue
+					}
+					opts = append(opts, QuestionOption{
+						ID:          nonEmptyOr(co.ID, fmt.Sprintf("opt-%d", idx+1)),
+						Label:       co.Label,
+						Hint:        co.Hint,
+						Recommended: co.Recommended,
+					})
+				}
 			}
 		}
 		pending = []QuestionItem{
@@ -425,6 +488,12 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 	})
 
 	extraDirs := append([]string(nil), params.ExtraDirs...)
+	if studioSkillPath != "" {
+		extraDirs = append(extraDirs, filepath.Dir(studioSkillPath))
+	}
+	if workflowSkillPath != "" {
+		extraDirs = append(extraDirs, filepath.Dir(workflowSkillPath))
+	}
 	if params.AssetsRootDir != "" {
 		extraDirs = append(extraDirs, params.AssetsRootDir)
 	}
@@ -1331,14 +1400,40 @@ func (m *Manager) markStoppedOrErr(sess *Session, err error, canceled bool) {
 
 func (m *Manager) resolveSkillPaths(workflowID string) (string, string) {
 	studioPath := filepath.Join(m.baseDir, "skill", "studio", "SKILL.md")
+	if m.skills != nil {
+		if p, _ := m.skills.EffectiveSkillPath("shortflow-studio"); p != "" {
+			studioPath = p
+		}
+	}
 	wfPath := ""
 	switch workflowID {
 	case "go-live-prep":
-		wfPath = filepath.Join(m.baseDir, "skill", "go-live-prep", "SKILL.md")
+		if m.skills != nil {
+			wfPath, _ = m.skills.EffectiveSkillPath("shortflow-go-live-prep")
+		}
+		if wfPath == "" {
+			wfPath = filepath.Join(m.baseDir, "skill", "go-live-prep", "SKILL.md")
+		}
 	case "thumbnail-only":
-		wfPath = filepath.Join(m.baseDir, "skill", "thumbnail-only", "SKILL.md")
+		if m.skills != nil {
+			wfPath, _ = m.skills.EffectiveSkillPath("shortflow-thumbnail-only")
+		}
+		if wfPath == "" {
+			wfPath = filepath.Join(m.baseDir, "skill", "thumbnail-only", "SKILL.md")
+		}
 	case "packaging-only":
-		wfPath = filepath.Join(m.baseDir, "skill", "packaging-only", "SKILL.md")
+		if m.skills != nil {
+			wfPath, _ = m.skills.EffectiveSkillPath("shortflow-packaging-only")
+		}
+		if wfPath == "" {
+			wfPath = filepath.Join(m.baseDir, "skill", "packaging-only", "SKILL.md")
+		}
+	default:
+		if m.skills != nil {
+			if _, p, ok := m.skills.GetCustomWorkflow(workflowID); ok {
+				wfPath = p
+			}
+		}
 	}
 	return studioPath, wfPath
 }
@@ -1456,7 +1551,7 @@ func buildUICapabilities() map[string]any {
 		"doNotIncludeOtherOption": true,
 		"rightPanePhaseLinked":   true,
 		"rightPaneSupportsJoin":  true,
-		"rightPaneAssetRoles":    []string{"background", "hero", "font_style", "badge", "signature", "reference", "other"},
+		"rightPaneAssetRoles":    []string{"background", "hero", "font_style", "badge", "signature", "reference", "background_reference", "hero_reference", "font_style_reference", "badge_reference", "signature_reference", "other"},
 		"rightPaneOutputKinds":   []string{"copy", "markdown", "image", "file"},
 		"rightPaneActionKinds":   []string{"open_photopea", "open_path", "open_url", "approve_gate", "restart_phase", "custom"},
 		"guardrails": []string{
@@ -1464,7 +1559,7 @@ func buildUICapabilities() map[string]any {
 			"Tag rightPane items with phaseId matching the phase they belong to (defaults to activePhaseId).",
 			"Set rightPane.linkedPhaseIds (and optional joinedTabTitle) when a question spans multiple phases.",
 			"Always explain WHY each asset in rightPane.selectedAssets is selected via its purpose field.",
-			"Respect attachments[].role when the user picks 'Add as' (e.g. hero, background, font_style).",
+			"Respect attachments[].role when the user picks 'Add as' (direct role like 'background'/'hero' means use the exact file; '*_reference' like 'background_reference' means inspiration/reference only for that role, not direct compositing).",
 			"Never emit raw HTML/JS or self-approve user approval gates.",
 			"Do not call ask_question; express all questions via output.json questions[].",
 		},

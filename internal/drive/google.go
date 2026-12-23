@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -15,19 +16,21 @@ import (
 	"google.golang.org/api/option"
 )
 
-const defaultFileFields = "id, name, mimeType, size, modifiedTime, createdTime, parents, webViewLink"
+const defaultFileFields = "id, name, mimeType, size, modifiedTime, createdTime, parents, webViewLink, thumbnailLink"
 
 // GoogleClient implements Client over Google Drive API v3.
 type GoogleClient struct {
-	svc *gdrive.Service
+	svc        *gdrive.Service
+	httpClient *http.Client
 }
 
 func newGoogleClient(ctx context.Context, ts oauth2.TokenSource) (*GoogleClient, error) {
-	svc, err := gdrive.NewService(ctx, option.WithTokenSource(ts))
+	httpCli := oauth2.NewClient(ctx, ts)
+	svc, err := gdrive.NewService(ctx, option.WithHTTPClient(httpCli))
 	if err != nil {
 		return nil, fmt.Errorf("create Google Drive service: %w", err)
 	}
-	return &GoogleClient{svc: svc}, nil
+	return &GoogleClient{svc: svc, httpClient: httpCli}, nil
 }
 
 // ListTopFolders lists non-trashed folders directly under Google Drive My Drive root.
@@ -348,15 +351,93 @@ func (g *GoogleClient) listQuery(ctx context.Context, q string) ([]Item, error) 
 
 func toItem(f *gdrive.File) Item {
 	return Item{
-		ID:           f.Id,
-		Name:         f.Name,
-		MimeType:     f.MimeType,
-		SizeBytes:    f.Size,
-		ModifiedTime: f.ModifiedTime,
-		CreatedTime:  f.CreatedTime,
-		Parents:      f.Parents,
-		WebViewLink:  f.WebViewLink,
+		ID:            f.Id,
+		Name:          f.Name,
+		MimeType:      f.MimeType,
+		SizeBytes:     f.Size,
+		ModifiedTime:  f.ModifiedTime,
+		CreatedTime:   f.CreatedTime,
+		Parents:       f.Parents,
+		WebViewLink:   f.WebViewLink,
+		ThumbnailLink: f.ThumbnailLink,
 	}
+}
+
+// FetchThumbnail downloads a Google Drive file's thumbnail image bytes via the authenticated OAuth client.
+func (g *GoogleClient) FetchThumbnail(ctx context.Context, fileID, hintURL string) ([]byte, string, error) {
+	if strings.TrimSpace(fileID) == "" {
+		return nil, "", fmt.Errorf("missing Drive file ID")
+	}
+	thumbURL := strings.TrimSpace(hintURL)
+	refreshed := false
+	if thumbURL == "" {
+		fresh, err := g.fetchThumbnailLink(ctx, fileID)
+		if err != nil {
+			return nil, "", err
+		}
+		thumbURL = fresh
+		refreshed = true
+	}
+	if thumbURL == "" {
+		return nil, "", fmt.Errorf("no thumbnail available for %s", fileID)
+	}
+
+	data, ct, status, err := g.getThumbnailURL(ctx, thumbURL)
+	if (err != nil || status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound || status == http.StatusGone) && !refreshed {
+		fresh, fErr := g.fetchThumbnailLink(ctx, fileID)
+		if fErr == nil && fresh != "" {
+			data, ct, status, err = g.getThumbnailURL(ctx, fresh)
+		}
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if status != http.StatusOK || len(data) == 0 {
+		return nil, "", fmt.Errorf("thumbnail fetch returned HTTP %d", status)
+	}
+	if ct == "" {
+		ct = http.DetectContentType(data)
+	}
+	return data, ct, nil
+}
+
+func (g *GoogleClient) fetchThumbnailLink(ctx context.Context, fileID string) (string, error) {
+	f, err := g.svc.Files.Get(fileID).Fields("thumbnailLink").SupportsAllDrives(true).Context(ctx).Do()
+	if err != nil {
+		return "", fmt.Errorf("fetch thumbnailLink for %s: %w", fileID, err)
+	}
+	return strings.TrimSpace(f.ThumbnailLink), nil
+}
+
+func (g *GoogleClient) getThumbnailURL(ctx context.Context, rawURL string) ([]byte, string, int, error) {
+	targetURL := rawURL
+	if strings.HasSuffix(targetURL, "=s220") {
+		targetURL = strings.TrimSuffix(targetURL, "=s220") + "=s320"
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	cli := g.httpClient
+	if cli == nil {
+		cli = http.DefaultClient
+	}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", resp.StatusCode, nil
+	}
+	const maxThumbBytes = 2 * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxThumbBytes))
+	if err != nil {
+		return nil, "", resp.StatusCode, err
+	}
+	return data, resp.Header.Get("Content-Type"), resp.StatusCode, nil
 }
 
 func escapeQuery(s string) string {

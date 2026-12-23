@@ -42,6 +42,14 @@ type Settings struct {
 	NotesLocalDir         string              `json:"notesLocalDir"`
 	NotesDriveFolderID    string              `json:"notesDriveFolderId"`
 	NotesDriveFolderName  string              `json:"notesDriveFolderName"`
+	ClipsLocalDir         string              `json:"clipsLocalDir"`
+	ClipsDriveFolderID    string              `json:"clipsDriveFolderId"`
+	ClipsDriveFolderName  string              `json:"clipsDriveFolderName"`
+	WhisperBinaryPath     string              `json:"whisperBinaryPath"`
+	WhisperModelName      string              `json:"whisperModelName"`
+	WhisperCaptionMode    string              `json:"whisperCaptionMode"`
+	YtDlpCookiesBrowser   string              `json:"ytDlpCookiesBrowser"`
+	YtDlpCookiesFile      string              `json:"ytDlpCookiesFile"`
 	SkillsDriveFolderID   string              `json:"skillsDriveFolderId"`
 	SkillsDriveFolderName string              `json:"skillsDriveFolderName"`
 	SkillsIncludeEnv      bool                `json:"skillsIncludeEnv"`
@@ -93,6 +101,10 @@ func DefaultSettings(baseDir string) Settings {
 		OBSOrganizeLocal:     true,
 		NotesLocalDir:        filepath.Join(baseDir, "notes"),
 		NotesDriveFolderName: "notes",
+		ClipsLocalDir:        filepath.Join(baseDir, "clips-projects"),
+		ClipsDriveFolderName: "clips-projects",
+		WhisperModelName:     "base.en",
+		WhisperCaptionMode:   "whisper_ai",
 		SkillsAutoManifest:   true,
 		SkillsSources:       DefaultSkillSources(baseDir),
 		AutoCheckUpdates:    true,
@@ -246,6 +258,22 @@ func normalizeSettings(in Settings, baseDir string) Settings {
 	}
 	if strings.TrimSpace(in.NotesDriveFolderName) == "" {
 		in.NotesDriveFolderName = def.NotesDriveFolderName
+	}
+	if strings.TrimSpace(in.ClipsLocalDir) == "" {
+		in.ClipsLocalDir = def.ClipsLocalDir
+	} else {
+		in.ClipsLocalDir = filepath.Clean(in.ClipsLocalDir)
+	}
+	if strings.TrimSpace(in.ClipsDriveFolderName) == "" {
+		in.ClipsDriveFolderName = def.ClipsDriveFolderName
+	}
+	if strings.TrimSpace(in.WhisperModelName) == "" {
+		in.WhisperModelName = def.WhisperModelName
+	}
+	switch strings.TrimSpace(in.WhisperCaptionMode) {
+	case "whisper_ai", "whisper_only", "ai_only":
+	default:
+		in.WhisperCaptionMode = def.WhisperCaptionMode
 	}
 	in.ExtraContextDirs = cleanUniqueDirs(in.ExtraContextDirs)
 	in.SkillsSources = normalizeSkillSources(in.SkillsSources, baseDir)

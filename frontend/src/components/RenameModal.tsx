@@ -64,10 +64,14 @@ export function RenameModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={() => !saving && onClose()}
+    >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+        className="sf-modal-enter w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
       >
         <div
