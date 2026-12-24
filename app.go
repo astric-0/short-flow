@@ -106,6 +106,7 @@ type App struct {
 	skillStudio *skillstudio.Manager
 	studio      *studio.Manager
 	editorSvc   *editor.Service
+	hfStudio    *editor.StudioManager
 	updater     *updater.Manager
 	pipeline    *pipeline.Service
 	tasks       *tasks.Tracker
@@ -461,6 +462,9 @@ func (a *App) startup(ctx context.Context) {
 
 func (a *App) shutdown(ctx context.Context) {
 	a.logs.Info("ShortFlow shutting down")
+	if a.hfStudio != nil {
+		a.hfStudio.Stop()
+	}
 	if a.media != nil {
 		_ = a.media.Close()
 	}

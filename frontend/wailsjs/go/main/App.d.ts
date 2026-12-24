@@ -107,8 +107,6 @@ export function EditorGetDefaultProjectsDir():Promise<string>;
 
 export function EditorGetDraftPreviewURL(arg1:string,arg2:number):Promise<string>;
 
-export function EditorGetHyperFramesSelection(arg1:string):Promise<string>;
-
 export function EditorGetHyperFramesStatus(arg1:string):Promise<editor.HyperFramesStatus>;
 
 export function EditorGetKinocutStatus():Promise<editor.KinocutStatus>;

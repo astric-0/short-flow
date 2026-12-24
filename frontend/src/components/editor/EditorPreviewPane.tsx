@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Film, Loader2, Play, Sparkles, Subtitles } from 'lucide-react';
+import { StudioApp } from '@hyperframes/studio';
+import '@hyperframes/studio/styles.css';
 import { api } from '../../api';
 import { useVideoScrubKeys } from '../../hooks/useVideoScrubKeys';
 import type {
@@ -253,12 +255,9 @@ export function EditorPreviewPane({
                 </div>
               </div>
               <div className="relative flex-1 min-h-0">
-                <iframe
-                  src={hfStatus.previewUrl}
-                  title="HyperFrames Studio"
-                  className="w-full h-full border-0 bg-black"
-                  allow="clipboard-read; clipboard-write"
-                />
+                <div className="w-full h-full min-h-0 overflow-hidden">
+                  <StudioApp />
+                </div>
                 {safeZoneOn && isPortrait && (
                   <div className="pointer-events-none absolute inset-0">
                     <div

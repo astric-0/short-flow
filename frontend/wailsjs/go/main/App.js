@@ -182,10 +182,6 @@ export function EditorGetDraftPreviewURL(arg1, arg2) {
   return window['go']['main']['App']['EditorGetDraftPreviewURL'](arg1, arg2);
 }
 
-export function EditorGetHyperFramesSelection(arg1) {
-  return window['go']['main']['App']['EditorGetHyperFramesSelection'](arg1);
-}
-
 export function EditorGetHyperFramesStatus(arg1) {
   return window['go']['main']['App']['EditorGetHyperFramesStatus'](arg1);
 }

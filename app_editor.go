@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"short-flow/internal/ai"
@@ -70,7 +71,18 @@ func (a *App) EditorGetKinocutStatus() editor.KinocutStatus {
 	return editor.CheckKinocut(a.baseCtx())
 }
 
-// EditorGetHyperFramesStatus checks HyperFrames CLI & Studio preview server status for projectID.
+func (a *App) ensureHFStudio() *editor.StudioManager {
+	if a.hfStudio == nil {
+		a.hfStudio = editor.NewStudioManager("")
+	}
+	return a.hfStudio
+}
+
+func (a *App) studioProxyHandler() http.Handler {
+	return a.ensureHFStudio().ProxyHandler()
+}
+
+// EditorGetHyperFramesStatus checks native embedded HyperFrames Studio readiness for projectID.
 func (a *App) EditorGetHyperFramesStatus(projectID string) editor.HyperFramesStatus {
 	projectDir := ""
 	if strings.TrimSpace(projectID) != "" {
@@ -78,25 +90,17 @@ func (a *App) EditorGetHyperFramesStatus(projectID string) editor.HyperFramesSta
 			projectDir = svc.ProjectDir(strings.TrimSpace(projectID))
 		}
 	}
-	return editor.CheckHyperFrames(a.ctx, projectDir)
+	return a.ensureHFStudio().Status(projectDir)
 }
 
-// EditorStartHyperFramesPreview ensures <projectDir>/cache/hf exists and launches the local HyperFrames Studio server.
+// EditorStartHyperFramesPreview ensures <projectDir>/cache/hf exists and launches the native @hyperframes/studio-server sidecar.
 func (a *App) EditorStartHyperFramesPreview(projectID string) (editor.HyperFramesStatus, error) {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return editor.HyperFramesStatus{}, err
 	}
-	return editor.StartHyperFramesPreview(a.ctx, svc.ProjectDir(strings.TrimSpace(projectID)))
-}
-
-// EditorGetHyperFramesSelection returns the compact JSON selection context from the running HyperFrames Studio server.
-func (a *App) EditorGetHyperFramesSelection(projectID string) (string, error) {
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return "", err
-	}
-	return editor.GetHyperFramesSelection(a.ctx, svc.ProjectDir(strings.TrimSpace(projectID)))
+	cleanID := strings.TrimSpace(projectID)
+	return a.ensureHFStudio().Start(a.baseCtx(), cleanID, svc.ProjectDir(cleanID))
 }
 
 // EditorRenderHyperFrames renders the HyperFrames composition to cache/v<N>_draft.mp4 and returns its loopback preview URL.
@@ -116,8 +120,7 @@ func (a *App) EditorRenderHyperFrames(projectID string, version int) (string, er
 		return "", fmt.Errorf("HyperFrames render failed: %v (%s)", runErr, strings.TrimSpace(outLog))
 	}
 	if a.media != nil {
-		info, statErr := os.Stat(outPath)
-		if statErr == nil {
+		if info, statErr := os.Stat(outPath); statErr == nil {
 			key := fmt.Sprintf("%s:v%d:hf:%d", cleanID, version, info.ModTime().UnixNano())
 			return a.media.RegisterSafe("editor", key, outPath), nil
 		}
