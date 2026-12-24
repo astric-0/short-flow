@@ -137,6 +137,8 @@ export function EditorPickNoteAttachment():Promise<string>;
 
 export function EditorPickProjectDir(arg1:string):Promise<string>;
 
+export function EditorPullHyperFrames(arg1:string):Promise<number>;
+
 export function EditorRecordLearning(arg1:editor.LearningEntry):Promise<void>;
 
 export function EditorRegisterLocalMedia(arg1:string):Promise<string>;
@@ -164,6 +166,8 @@ export function EditorSaveStyle(arg1:editor.StyleProfile):Promise<void>;
 export function EditorSendBriefTurn(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.EditorBriefTurnResult>;
 
 export function EditorStartHyperFramesPreview(arg1:string):Promise<editor.HyperFramesStatus>;
+
+export function EditorSyncHyperFrames(arg1:string):Promise<number>;
 
 export function EnqueueProjectClipDownloads(arg1:string,arg2:Array<string>,arg3:number):Promise<clips.DownloadState>;
 

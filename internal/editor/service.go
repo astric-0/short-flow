@@ -131,6 +131,11 @@ func (s *Service) LoadNotes(projectID string) ([]Note, error) {
 	return notes, err
 }
 
+func (s *Service) SaveNotes(projectID string, notes []Note) error {
+	sort.Slice(notes, func(i, j int) bool { return notes[i].TimestampS < notes[j].TimestampS })
+	return writeJSONAtomic(filepath.Join(s.ProjectDir(projectID), "notes.json"), notes)
+}
+
 func (s *Service) AddNote(projectID string, n Note) ([]Note, error) {
 	notes, err := s.LoadNotes(projectID)
 	if err != nil {

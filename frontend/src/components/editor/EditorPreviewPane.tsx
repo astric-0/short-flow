@@ -1,13 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, Film, Loader2, Play, Sparkles, Subtitles } from 'lucide-react';
-import { StudioApp } from '@hyperframes/studio';
-import '@hyperframes/studio/styles.css';
+import { Eye, EyeOff, Film, Play, Sparkles, Subtitles } from 'lucide-react';
 import { api } from '../../api';
 import { useVideoScrubKeys } from '../../hooks/useVideoScrubKeys';
 import type {
   ClipCaptionLine,
   EditorClipItem,
-  EditorHyperFramesStatus,
   EditorNote,
   EditorProject,
 } from '../../types';
@@ -35,10 +32,7 @@ export interface EditorPreviewPaneProps {
   safeTop: number;
   safeBottom: number;
   safeRight: number;
-  hfStatus: EditorHyperFramesStatus | null;
-  hfLaunching: boolean;
-  onLaunchHyperFrames: () => Promise<void>;
-  onRenderHyperFrames: () => Promise<void>;
+  onOpenHyperFramesWorkspace: () => void;
   pushPulseEvent: (detail: string, doing?: string) => void;
   setErrorMsg: React.Dispatch<React.SetStateAction<string>>;
 }
@@ -65,10 +59,7 @@ export function EditorPreviewPane({
   safeTop,
   safeBottom,
   safeRight,
-  hfStatus,
-  hfLaunching,
-  onLaunchHyperFrames,
-  onRenderHyperFrames,
+  onOpenHyperFramesWorkspace,
   pushPulseEvent,
   setErrorMsg,
 }: EditorPreviewPaneProps) {
@@ -151,21 +142,16 @@ export function EditorPreviewPane({
         </button>
         <button
           type="button"
-          onClick={() => {
-            setPlayerTab('studio');
-            if (activeProject && !hfStatus?.previewUrl && !hfLaunching) {
-              void onLaunchHyperFrames();
-            }
-          }}
-          className="px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors"
+          onClick={onOpenHyperFramesWorkspace}
+          className="px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors hover:opacity-90"
           style={{
-            background: playerTab === 'studio' ? 'var(--accent-soft)' : 'transparent',
-            color: playerTab === 'studio' ? 'var(--accent)' : 'var(--text-secondary)',
+            background: 'transparent',
+            color: 'var(--text-secondary)',
           }}
-          title="Open live HyperFrames Studio (Timeline, Captions, Point-and-Edit)"
+          title="Open HyperFrames Studio in full workspace tab"
         >
           <Sparkles size={11} />
-          HyperFrames Studio
+          Open Studio Tab
         </button>
       </div>
 
@@ -225,75 +211,7 @@ export function EditorPreviewPane({
               }
         }
       >
-        {playerTab === 'studio' ? (
-          hfStatus?.previewUrl ? (
-            <div className="relative w-full h-full flex flex-col">
-              <div
-                className="px-2.5 py-1 border-b flex items-center justify-between text-[11px] shrink-0"
-                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-              >
-                <span className="text-emerald-400 font-medium truncate">
-                  HyperFrames Studio Live — Click any caption/overlay to edit directly
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void onRenderHyperFrames()}
-                    className="px-2 py-0.5 rounded border hover:opacity-90"
-                    style={{ borderColor: 'var(--border-main)', color: 'var(--accent)' }}
-                  >
-                    Render MP4
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onLaunchHyperFrames()}
-                    className="px-2 py-0.5 rounded border hover:opacity-90"
-                    style={{ borderColor: 'var(--border-main)', color: 'var(--text-secondary)' }}
-                  >
-                    Reconnect
-                  </button>
-                </div>
-              </div>
-              <div className="relative flex-1 min-h-0">
-                <div className="w-full h-full min-h-0 overflow-hidden">
-                  <StudioApp />
-                </div>
-                {safeZoneOn && isPortrait && (
-                  <div className="pointer-events-none absolute inset-0">
-                    <div
-                      className="absolute left-0 right-0 bottom-0 bg-rose-500/10 border-t border-dashed border-rose-400/50"
-                      style={{ height: `${safeBottom}%` }}
-                    />
-                    <div
-                      className="absolute top-0 bottom-0 right-0 bg-amber-500/10 border-l border-dashed border-amber-400/50"
-                      style={{ width: `${safeRight}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="text-center px-6 max-w-md space-y-2.5">
-              <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                {hfLaunching ? 'Launching HyperFrames Studio...' : 'HyperFrames Studio'}
-              </div>
-              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                {hfStatus?.detail ||
-                  'Launch the local HyperFrames Studio server for live multi-track timeline scrubbing, word-locked captions, and point-and-edit overlays.'}
-              </p>
-              <button
-                type="button"
-                disabled={!activeProject || hfLaunching}
-                onClick={() => void onLaunchHyperFrames()}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
-                style={{ background: 'var(--accent)', color: '#0f172a' }}
-              >
-                {hfLaunching ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                {hfLaunching ? 'Starting Studio...' : 'Launch HyperFrames Studio'}
-              </button>
-            </div>
-          )
-        ) : activePreviewUrl ? (
+        {activePreviewUrl ? (
           <>
             <video
               key={activePreviewUrl}

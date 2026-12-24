@@ -596,6 +596,10 @@ export const api = {
     getApp().EditorStartHyperFramesPreview(projectId),
   editorRenderHyperFrames: (projectId: string, version: number): Promise<string> =>
     getApp().EditorRenderHyperFrames(projectId, version),
+  editorSyncHyperFrames: (projectId: string): Promise<number> =>
+    getApp().EditorSyncHyperFrames(projectId),
+  editorPullHyperFrames: (projectId: string): Promise<number> =>
+    getApp().EditorPullHyperFrames(projectId),
   editorListProjects: (): Promise<EditorProject[]> => getApp().EditorListProjects(),
   editorCreateProject: (
     title: string,

@@ -6,6 +6,7 @@ import {
   Play,
   Plus,
   Scissors,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -28,6 +29,9 @@ export interface EditorTopBarProps {
   referenceStyles: EditorStyleProfile[];
   kinocut: EditorKinocutStatus | null;
   rendering: boolean;
+  workspaceMode: 'editor' | 'hyperframes';
+  hfLaunching: boolean;
+  onToggleWorkspaceMode: (mode: 'editor' | 'hyperframes') => void;
   statusMsg: string;
   errorMsg: string;
   loadProjectDetails: (projectId: string, preferredVersion?: number) => Promise<void>;
@@ -52,6 +56,9 @@ export function EditorTopBar({
   referenceStyles,
   kinocut,
   rendering,
+  workspaceMode,
+  hfLaunching,
+  onToggleWorkspaceMode,
   statusMsg,
   errorMsg,
   loadProjectDetails,
@@ -328,6 +335,25 @@ export function EditorTopBar({
           </div>
         )}
       </div>
+
+      <button
+        type="button"
+        onClick={() => onToggleWorkspaceMode(workspaceMode === 'hyperframes' ? 'editor' : 'hyperframes')}
+        className="px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 hover:opacity-90"
+        style={{
+          background: workspaceMode === 'hyperframes' ? 'var(--accent-soft)' : 'var(--bg-card)',
+          borderColor: workspaceMode === 'hyperframes' ? 'var(--accent)' : 'var(--border-main)',
+          color: workspaceMode === 'hyperframes' ? 'var(--accent)' : 'inherit',
+        }}
+        title={
+          workspaceMode === 'hyperframes'
+            ? 'Return to 3-pane AI Editor'
+            : 'Open HyperFrames Studio in full workspace tab'
+        }
+      >
+        {hfLaunching ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+        {workspaceMode === 'hyperframes' ? 'AI Editor' : 'HyperFrames Studio'}
+      </button>
 
       <button
         type="button"

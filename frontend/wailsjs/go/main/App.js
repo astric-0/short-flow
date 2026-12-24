@@ -242,6 +242,10 @@ export function EditorPickProjectDir(arg1) {
   return window['go']['main']['App']['EditorPickProjectDir'](arg1);
 }
 
+export function EditorPullHyperFrames(arg1) {
+  return window['go']['main']['App']['EditorPullHyperFrames'](arg1);
+}
+
 export function EditorRecordLearning(arg1) {
   return window['go']['main']['App']['EditorRecordLearning'](arg1);
 }
@@ -296,6 +300,10 @@ export function EditorSendBriefTurn(arg1, arg2, arg3, arg4) {
 
 export function EditorStartHyperFramesPreview(arg1) {
   return window['go']['main']['App']['EditorStartHyperFramesPreview'](arg1);
+}
+
+export function EditorSyncHyperFrames(arg1) {
+  return window['go']['main']['App']['EditorSyncHyperFrames'](arg1);
 }
 
 export function EnqueueProjectClipDownloads(arg1, arg2, arg3) {

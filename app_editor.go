@@ -128,6 +128,83 @@ func (a *App) EditorRenderHyperFrames(projectID string, version int) (string, er
 	return outPath, nil
 }
 
+// EditorSyncHyperFrames stages the project's local clips and captions into <projectDir>/cache/hf/
+// and writes a matching index.html so HyperFrames Studio immediately shows them on its timeline.
+func (a *App) EditorSyncHyperFrames(projectID string) (int, error) {
+	svc, err := a.editorSvcForProject(projectID)
+	if err != nil {
+		return 0, err
+	}
+	cleanID := strings.TrimSpace(projectID)
+	p, err := svc.LoadProject(cleanID)
+	if err != nil {
+		return 0, err
+	}
+	projectDir := svc.ProjectDir(cleanID)
+	return a.syncHyperFramesHybrid(svc, cleanID, projectDir, p)
+}
+
+func (a *App) syncHyperFramesHybrid(svc *editor.Service, projectID, projectDir string, p editor.Project) (int, error) {
+	captionsByClip := make(map[string][]editor.HFSyncCaption)
+	for _, sc := range p.Scenes {
+		for _, c := range sc.Clips {
+			capPath := filepath.Join(projectDir, "captions", c.ID+".json")
+			raw, rErr := os.ReadFile(capPath)
+			if rErr != nil {
+				continue
+			}
+			var lines []clips.CaptionLine
+			if json.Unmarshal(raw, &lines) != nil || len(lines) == 0 {
+				continue
+			}
+			hfLines := make([]editor.HFSyncCaption, 0, len(lines))
+			for _, ln := range lines {
+				hfLines = append(hfLines, editor.HFSyncCaption{
+					StartSec: ln.StartSec,
+					EndSec:   ln.EndSec,
+					Text:     ln.Text,
+				})
+			}
+			captionsByClip[c.ID] = hfLines
+		}
+	}
+	notes, _ := svc.LoadNotes(projectID)
+	ver := p.ActiveVersion
+	if ver <= 0 {
+		ver = 1
+	}
+	return editor.SyncHyperFramesHybrid(projectDir, p, editor.HFSyncOptions{
+		DraftPath:      editor.ResolveDraftPath(projectDir, ver),
+		DraftVersion:   ver,
+		AssPath:        editor.FindWorkflowASSPath(projectDir, ver),
+		Notes:          notes,
+		CaptionsByClip: captionsByClip,
+	})
+}
+
+// EditorPullHyperFrames pulls edited note text/timing back from cache/hf/index.html into notes.json.
+func (a *App) EditorPullHyperFrames(projectID string) (int, error) {
+	svc, err := a.editorSvcForProject(projectID)
+	if err != nil {
+		return 0, err
+	}
+	cleanID := strings.TrimSpace(projectID)
+	notes, err := svc.LoadNotes(cleanID)
+	if err != nil {
+		return 0, err
+	}
+	merged, updated, err := editor.PullHyperFramesNotes(svc.ProjectDir(cleanID), notes)
+	if err != nil {
+		return 0, err
+	}
+	if updated > 0 {
+		if err := svc.SaveNotes(cleanID, merged); err != nil {
+			return 0, err
+		}
+	}
+	return updated, nil
+}
+
 // EditorListProjects lists all AI Editor projects (default + custom locations) ordered by most recently updated.
 func (a *App) EditorListProjects() ([]editor.Project, error) {
 	svc, err := a.ensureEditorSvc()
@@ -383,6 +460,11 @@ func (a *App) EditorRenderVersion(projectID string, version int, resume bool) (s
 	bestPath := editor.ResolveDraftPath(projectDir, version)
 	if bestPath == "" {
 		return "", fmt.Errorf("render completed but no output MP4 was found under %s or cache/", filepath.Join(versionsDir, "out"))
+	}
+	// Best-effort zero-token forward sync so HyperFrames Studio immediately shows the rendered draft, .ass captions, and notes.
+	if p, loadErr := svc.LoadProject(cleanID); loadErr == nil {
+		p.ActiveVersion = version
+		_, _ = a.syncHyperFramesHybrid(svc, cleanID, projectDir, p)
 	}
 	if a.media == nil {
 		return "", errors.New("local loopback media server is not running")
@@ -849,14 +931,14 @@ func buildEditorDirectorPrompt(
 
 	if len(chat) > 0 {
 		start := 0
-		if len(chat) > 10 {
-			start = len(chat) - 10
+		if len(chat) > 6 {
+			start = len(chat) - 6
 		}
 		b.WriteString("\n### Recent Conversation\n")
 		for _, m := range chat[start:] {
 			text := strings.TrimSpace(m.Text)
-			if len(text) > 500 {
-				text = text[:500] + "..."
+			if len(text) > 320 {
+				text = text[:320] + "..."
 			}
 			fmt.Fprintf(&b, "- %s: %s\n", strings.ToUpper(m.Role), text)
 		}
@@ -887,8 +969,59 @@ Do NOT wrap the file contents in markdown fences.
     {"id": "opt-1", "label": "Short action label", "value": "Exact prompt or command to send", "kind": "action", "recommended": true}
   ]
 }
+
+Kinocut 2.4.0 "workflowSpec" (schema_version:1, real keys — NEVER "<key>", relative paths inside versions/ — no "../"):
+{"schema_version":1,"name":"v1-draft","sources":{"base":{"path":"sources/v1_base.mp4"},"captions":{"path":"sources/v1_captions.ass"}},"outputs":{"final":{"path":"out/v1_draft.mp4"}},"steps":[{"id":"burn_captions","op":"burn_in","inputs":{"srcs":["@sources.base","@sources.captions"]},"params":{},"output":"@outputs.final"}]}
+HyperFrames syncs automatically in Go from your rendered draft, .ass/JSON captions, and notes — never emit HTML/CSS.
 `, outPath, targetVersion)
 	return b.String()
+}
+
+// validateWorkflowSpecJSON guards against malformed LLM placeholder specs (such as literal "<key>")
+// before overwriting an existing versions/v<N>.workflow.json.
+func validateWorkflowSpecJSON(raw []byte) error {
+	var spec map[string]any
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
+	}
+	for _, section := range []string{"sources", "outputs"} {
+		v, ok := spec[section]
+		if !ok {
+			return fmt.Errorf("missing %q object", section)
+		}
+		m, ok := v.(map[string]any)
+		if !ok || len(m) == 0 {
+			return fmt.Errorf("%q must be a non-empty object", section)
+		}
+		for k, entry := range m {
+			if strings.Contains(k, "<") || strings.Contains(k, ">") {
+				return fmt.Errorf("%s.%s contains placeholder key", section, k)
+			}
+			if _, isObj := entry.(map[string]any); !isObj {
+				return fmt.Errorf("%s.%s must be an object with a path", section, k)
+			}
+		}
+	}
+	stepsVal, ok := spec["steps"]
+	if !ok {
+		return fmt.Errorf("missing \"steps\" array")
+	}
+	steps, ok := stepsVal.([]any)
+	if !ok || len(steps) == 0 {
+		return fmt.Errorf("\"steps\" must be a non-empty array")
+	}
+	for i, s := range steps {
+		sm, ok := s.(map[string]any)
+		if !ok {
+			return fmt.Errorf("steps[%d] must be an object", i)
+		}
+		for k := range sm {
+			if strings.Contains(k, "<") || strings.Contains(k, ">") {
+				return fmt.Errorf("steps[%d].%s contains placeholder key", i, k)
+			}
+		}
+	}
+	return nil
 }
 
 // EditorBriefTurnResult wraps the updated chat messages, project, notes, and optional rendered preview URL.
@@ -1176,39 +1309,50 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 	renderedURL := ""
 	trimmedSpec := strings.TrimSpace(string(parsed.WorkflowSpec))
 	wroteSpec := false
+	specValidationErr := ""
 	if trimmedSpec != "" && trimmedSpec != "null" && trimmedSpec != "{}" {
-		specPath := filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", ver))
-		if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err == nil {
-			tmp := specPath + ".tmp"
-			if os.WriteFile(tmp, []byte(trimmedSpec+"\n"), 0o644) == nil && os.Rename(tmp, specPath) == nil {
-				wroteSpec = true
-				p.ActiveVersion = ver
-				rec := editor.VersionRecord{
-					Version:     ver,
-					SpecFile:    fmt.Sprintf("versions/v%d.workflow.json", ver),
-					DraftMP4:    fmt.Sprintf("cache/v%d_draft.mp4", ver),
-					ReceiptFile: fmt.Sprintf("cache/v%d_receipt.json", ver),
-					Summary:     state.Doing,
-					CreatedAt:   time.Now().UTC(),
-				}
-				replaced := false
-				for i := range p.Versions {
-					if p.Versions[i].Version == ver {
-						p.Versions[i] = rec
-						replaced = true
-						break
+		if vErr := validateWorkflowSpecJSON([]byte(trimmedSpec)); vErr != nil {
+			specValidationErr = vErr.Error()
+			a.emitEditorProgress(EditorProgressEvent{
+				ProjectID: cleanID,
+				TaskID:    taskID,
+				StepType:  "spec_error",
+				Detail:    fmt.Sprintf("Skipped invalid v%d workflowSpec: %s", ver, specValidationErr),
+			})
+		} else {
+			specPath := filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", ver))
+			if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err == nil {
+				tmp := specPath + ".tmp"
+				if os.WriteFile(tmp, []byte(trimmedSpec+"\n"), 0o644) == nil && os.Rename(tmp, specPath) == nil {
+					wroteSpec = true
+					p.ActiveVersion = ver
+					rec := editor.VersionRecord{
+						Version:     ver,
+						SpecFile:    fmt.Sprintf("versions/v%d.workflow.json", ver),
+						DraftMP4:    fmt.Sprintf("cache/v%d_draft.mp4", ver),
+						ReceiptFile: fmt.Sprintf("cache/v%d_receipt.json", ver),
+						Summary:     state.Doing,
+						CreatedAt:   time.Now().UTC(),
 					}
+					replaced := false
+					for i := range p.Versions {
+						if p.Versions[i].Version == ver {
+							p.Versions[i] = rec
+							replaced = true
+							break
+						}
+					}
+					if !replaced {
+						p.Versions = append(p.Versions, rec)
+					}
+					a.emitEditorProgress(EditorProgressEvent{
+						ProjectID: cleanID,
+						TaskID:    taskID,
+						StepType:  "spec",
+						Detail:    fmt.Sprintf("Saved %s", rec.SpecFile),
+						Doing:     fmt.Sprintf("Saved v%d workflow spec", ver),
+					})
 				}
-				if !replaced {
-					p.Versions = append(p.Versions, rec)
-				}
-				a.emitEditorProgress(EditorProgressEvent{
-					ProjectID: cleanID,
-					TaskID:    taskID,
-					StepType:  "spec",
-					Detail:    fmt.Sprintf("Saved %s", rec.SpecFile),
-					Doing:     fmt.Sprintf("Saved v%d workflow spec", ver),
-				})
 			}
 		}
 	}
@@ -1218,6 +1362,9 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 	replyText := strings.TrimSpace(parsed.AssistantMessage)
 	if replyText == "" {
 		replyText = "Updated your project plan."
+	}
+	if specValidationErr != "" {
+		replyText += fmt.Sprintf("\n\n*(Skipped saving `versions/v%d.workflow.json` because the generated workflow spec was invalid: %s)*", ver, specValidationErr)
 	}
 
 	// Render draft MP4 automatically if requested and workflow spec exists

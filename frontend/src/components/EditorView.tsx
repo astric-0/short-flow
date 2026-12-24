@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, Sparkles } from 'lucide-react';
+import { StudioApp } from '@hyperframes/studio';
+import '@hyperframes/studio/styles.css';
 import { api, onWailsEvent } from '../api';
 import type {
   AssetItem,
@@ -77,6 +80,10 @@ export function EditorView({
   const [kinocut, setKinocut] = useState<EditorKinocutStatus | null>(null);
   const [hfStatus, setHfStatus] = useState<EditorHyperFramesStatus | null>(null);
   const [hfLaunching, setHfLaunching] = useState(false);
+  const [workspaceMode, setWorkspaceMode] = useState<'editor' | 'hyperframes'>('editor');
+  const [studioKey, setStudioKey] = useState(0);
+  const [syncingClips, setSyncingClips] = useState(false);
+  const lastSyncedSigRef = useRef('');
   const [activeVersion, setActiveVersion] = useState(1);
 
   const [playerTab, setPlayerTab] = useState<PlayerTab>('clip');
@@ -459,7 +466,7 @@ export function EditorView({
       const st = await api.editorStartHyperFramesPreview(activeProject.id);
       setHfStatus(st);
       if (st.previewUrl) {
-        setPlayerTab('studio');
+        setStudioKey((k) => k + 1);
         pushPulseEvent(`HyperFrames Studio ready at ${st.previewUrl}`, 'Idle');
       } else {
         pushPulseEvent(st.detail || 'HyperFrames Studio did not return a preview URL', 'Idle');
@@ -472,6 +479,79 @@ export function EditorView({
     }
   };
 
+  const handleOpenHyperFrames = () => {
+    setWorkspaceMode('hyperframes');
+    if (activeProject && !hfStatus?.previewUrl && !hfLaunching) {
+      void handleLaunchHyperFrames();
+    }
+  };
+
+  const handleSyncHyperFrames = useCallback(async (quiet = false) => {
+    if (!activeProject) return;
+    setSyncingClips(true);
+    if (!quiet) setErrorMsg('');
+    try {
+      const count = await api.editorSyncHyperFrames(activeProject.id);
+      setStudioKey((k) => k + 1);
+      if (!quiet) setStatusMsg(`Synced ${count} clip(s) + captions into HyperFrames Studio.`);
+      pushPulseEvent(
+        `${quiet ? 'Auto-synced' : 'Synced'} ${count} clip(s) + captions into HyperFrames Studio`,
+        'Idle'
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || String(err));
+    } finally {
+      setSyncingClips(false);
+    }
+  }, [activeProject, pushPulseEvent]);
+
+  const hfClipSignature = useMemo(() => {
+    if (!activeProject) return '';
+    const clipsSig = (activeProject.scenes ?? [])
+      .map((sc) =>
+        (sc.clips ?? [])
+          .map((c) => `${c.id}:${c.sourcePath}:${c.trimStartSec ?? 0}:${c.trimEndSec ?? 0}`)
+          .join(',')
+      )
+      .join('|');
+    return `${activeProject.id}::${activeProject.format}::${clipsSig}`;
+  }, [activeProject]);
+
+  // Auto-sync clips/captions into HyperFrames Studio when open and project clips/format/trims change.
+  useEffect(() => {
+    if (workspaceMode !== 'hyperframes' || !hfStatus?.previewUrl || !activeProject || !hfClipSignature) {
+      return;
+    }
+    if (hfClipSignature === lastSyncedSigRef.current) return;
+    const t = window.setTimeout(() => {
+      lastSyncedSigRef.current = hfClipSignature;
+      void handleSyncHyperFrames(true);
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [workspaceMode, hfStatus?.previewUrl, activeProject, hfClipSignature, handleSyncHyperFrames]);
+
+  const handlePullHyperFrames = useCallback(async (quiet = false) => {
+    if (!activeProject) return;
+    try {
+      const updated = await api.editorPullHyperFrames(activeProject.id);
+      if (updated > 0) {
+        const refreshedNotes = await api.editorLoadNotes(activeProject.id);
+        setNotes(Array.isArray(refreshedNotes) ? refreshedNotes : []);
+        setStatusMsg(`Pulled ${updated} edited note(s) from HyperFrames Studio.`);
+        pushPulseEvent(`Pulled ${updated} edited note(s) back from HyperFrames`, 'Idle');
+      } else if (!quiet) {
+        setStatusMsg('No note edits to pull from HyperFrames Studio.');
+      }
+    } catch (err: any) {
+      if (!quiet) setErrorMsg(err?.message || String(err));
+    }
+  }, [activeProject, pushPulseEvent]);
+
+  const handleExitHyperFrames = useCallback(() => {
+    void handlePullHyperFrames(true);
+    setWorkspaceMode('editor');
+  }, [handlePullHyperFrames]);
+
   const handleRenderHyperFrames = async () => {
     if (!activeProject) return;
     setRendering(true);
@@ -482,6 +562,7 @@ export function EditorView({
       if (url) {
         setDraftPreviewUrl(url);
         setPlayerTab('draft');
+        setWorkspaceMode('editor');
       }
       setStatusMsg(`Rendered HyperFrames v${activeVersion} MP4.`);
       pushPulseEvent(`HyperFrames v${activeVersion} render complete`, 'Idle');
@@ -741,11 +822,24 @@ export function EditorView({
     if (!activeProject || chatBusy) return;
     let sendText = text.trim() || opt?.label || '';
     if (!sendText && !opt && chatRefs.length === 0) return;
+    const fromComposer = !opt;
+    const prevInput = chatInput;
     if (chatRefs.length > 0) {
       const refLine = chatRefs.map((r) => `${r.name}: ${r.path}`).join('; ');
       sendText = `${sendText}\n[Referenced assets: ${refLine}]`.trim();
       setChatRefs([]);
     }
+    const optimisticId = `tmp-${Date.now()}`;
+    setChatMsgs((prev) => [
+      ...prev,
+      {
+        id: optimisticId,
+        role: 'user',
+        text: sendText,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    if (fromComposer) setChatInput('');
     setChatBusy(true);
     setPulseTraceOpen(true);
     setErrorMsg('');
@@ -777,8 +871,9 @@ export function EditorView({
           return res.renderedUrl || prev;
         });
       }
-      setChatInput('');
     } catch (err: any) {
+      setChatMsgs((prev) => prev.filter((m) => m.id !== optimisticId));
+      if (fromComposer) setChatInput(prevInput);
       setErrorMsg(err?.message || String(err));
       pushPulseEvent(`Director error: ${err?.message || String(err)}`, 'Error');
     } finally {
@@ -934,6 +1029,12 @@ export function EditorView({
         referenceStyles={referenceStyles}
         kinocut={kinocut}
         rendering={rendering}
+        workspaceMode={workspaceMode}
+        hfLaunching={hfLaunching}
+        onToggleWorkspaceMode={(mode) => {
+          if (mode === 'hyperframes') handleOpenHyperFrames();
+          else handleExitHyperFrames();
+        }}
         statusMsg={statusMsg}
         errorMsg={errorMsg}
         loadProjectDetails={loadProjectDetails}
@@ -950,8 +1051,122 @@ export function EditorView({
         setErrorMsg={setErrorMsg}
       />
 
-      {/* Main 3-Pane Body (Resizable) */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      {workspaceMode === 'hyperframes' ? (
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          <div
+            className="px-3 py-1.5 border-b flex items-center justify-between gap-2 text-[11px] shrink-0"
+            style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  hfStatus?.previewUrl ? 'bg-emerald-400' : hfLaunching ? 'bg-amber-400 animate-pulse' : 'bg-zinc-500'
+                }`}
+              />
+              <span className="font-medium truncate" style={{ color: hfStatus?.previewUrl ? '#6ee7b7' : 'var(--text-muted)' }}>
+                {hfStatus?.previewUrl
+                  ? 'HyperFrames Studio Live — Full Workspace'
+                  : hfLaunching
+                    ? 'Starting HyperFrames Studio...'
+                    : hfStatus?.detail || 'HyperFrames Studio not started'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={!activeProject || syncingClips || !hfStatus?.previewUrl}
+                onClick={() => void handleSyncHyperFrames(false)}
+                className="px-2.5 py-1 rounded-md border hover:opacity-90 disabled:opacity-45 font-medium"
+                style={{ borderColor: 'var(--border-main)', color: 'var(--text-main)' }}
+                title="Push latest Kinocut draft (or clips), captions, and notes into HyperFrames Studio"
+              >
+                {syncingClips ? 'Syncing...' : 'Sync Clips'}
+              </button>
+              <button
+                type="button"
+                disabled={!activeProject || !hfStatus?.previewUrl}
+                onClick={() => void handlePullHyperFrames(false)}
+                className="px-2.5 py-1 rounded-md border hover:opacity-90 disabled:opacity-45 font-medium"
+                style={{ borderColor: 'var(--border-main)', color: 'var(--text-main)' }}
+                title="Pull edited note text and timing back from HyperFrames Studio into ShortFlow"
+              >
+                Pull Edits
+              </button>
+              <button
+                type="button"
+                disabled={!activeProject || rendering || !hfStatus?.previewUrl}
+                onClick={() => void handleRenderHyperFrames()}
+                className="px-2.5 py-1 rounded-md border hover:opacity-90 disabled:opacity-45 font-medium"
+                style={{ borderColor: 'var(--border-main)', color: 'var(--accent)' }}
+              >
+                {rendering ? 'Rendering...' : 'Render MP4'}
+              </button>
+              <button
+                type="button"
+                disabled={!activeProject || hfLaunching}
+                onClick={() => void handleLaunchHyperFrames()}
+                className="px-2.5 py-1 rounded-md border hover:opacity-90 disabled:opacity-45"
+                style={{ borderColor: 'var(--border-main)', color: 'var(--text-secondary)' }}
+              >
+                {hfLaunching ? 'Starting...' : 'Reconnect'}
+              </button>
+              <button
+                type="button"
+                onClick={handleExitHyperFrames}
+                className="px-2.5 py-1 rounded-md border hover:opacity-90 font-medium"
+                style={{
+                  borderColor: 'var(--accent)',
+                  background: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+              >
+                Back to AI Editor
+              </button>
+            </div>
+          </div>
+
+          {hfStatus?.previewUrl ? (
+            <div className="flex-1 min-w-0 min-h-0 w-full h-full overflow-hidden">
+              <StudioApp key={`${activeProject?.id || 'hf'}-${studioKey}`} />
+            </div>
+          ) : (
+            <div className="flex-1 flex items-center justify-center p-6" style={{ background: '#09090b' }}>
+              <div className="text-center max-w-md space-y-3">
+                <div className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {hfLaunching ? 'Launching HyperFrames Studio...' : 'HyperFrames Studio'}
+                </div>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {hfStatus?.detail ||
+                    'Launch the local HyperFrames Studio server for the full timeline, layers, properties, captions, and preview workspace.'}
+                </p>
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={!activeProject || hfLaunching}
+                    onClick={() => void handleLaunchHyperFrames()}
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    style={{ background: 'var(--accent)', color: '#0f172a' }}
+                  >
+                    {hfLaunching ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                    {hfLaunching ? 'Starting Studio...' : 'Launch HyperFrames Studio'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceMode('editor')}
+                    className="px-3 py-1.5 rounded-lg border text-xs font-medium"
+                    style={{ borderColor: 'var(--border-main)', color: 'var(--text-secondary)' }}
+                  >
+                    Back to AI Editor
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Main 3-Pane Body (Resizable) */}
+          <div className="flex-1 flex min-h-0 overflow-hidden">
         <EditorMediaBin
           layout={layout}
           activeProject={activeProject}
@@ -1010,10 +1225,7 @@ export function EditorView({
           safeTop={safeTop}
           safeBottom={safeBottom}
           safeRight={safeRight}
-          hfStatus={hfStatus}
-          hfLaunching={hfLaunching}
-          onLaunchHyperFrames={handleLaunchHyperFrames}
-          onRenderHyperFrames={handleRenderHyperFrames}
+          onOpenHyperFramesWorkspace={handleOpenHyperFrames}
           pushPulseEvent={pushPulseEvent}
           setErrorMsg={setErrorMsg}
         />
@@ -1098,6 +1310,8 @@ export function EditorView({
         handleDropClip={handleDropClip}
         handleRemoveClip={handleRemoveClip}
       />
+        </>
+      )}
 
       <SelectiveClipsImportModal
         importModalOpen={importModalOpen}

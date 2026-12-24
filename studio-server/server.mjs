@@ -32,18 +32,91 @@ const adapter = {
   },
 };
 
-const app = new Hono();
-app.route(
-  '/api',
-  createStudioApi(adapter, {
-    allowedHosts: [
-      'wails.localhost',
-      'wails.localhost:34115',
-      'localhost',
-      '127.0.0.1',
-    ],
-  })
+function listProjectFiles(rootDir, baseDir = rootDir) {
+  const out = [];
+  let entries;
+  try {
+    entries = fs.readdirSync(baseDir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const ent of entries) {
+    if (ent.name === 'node_modules' || ent.name === '.git' || ent.name === '.hyperframes' || ent.name === '.thumbnails') {
+      continue;
+    }
+    const full = path.join(baseDir, ent.name);
+    if (ent.isDirectory()) {
+      out.push(...listProjectFiles(rootDir, full));
+    } else if (ent.isFile()) {
+      out.push(path.relative(rootDir, full).replace(/\\/g, '/'));
+    }
+  }
+  return out;
+}
+
+const runtimeBundlePath = path.join(
+  path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+  'node_modules',
+  '@hyperframes',
+  'core',
+  'dist',
+  'hyperframe.runtime.iife.js'
 );
+const runtimeJsBytes = fs.existsSync(runtimeBundlePath)
+  ? fs.readFileSync(runtimeBundlePath)
+  : null;
+
+const app = new Hono();
+const debugLogPath = path.join(projectDir, 'studio-http.log');
+app.use('*', async (c, next) => {
+  const start = Date.now();
+  await next();
+  try {
+    const line = `${new Date().toISOString()} ${c.res.status} ${c.req.method} ${c.req.path} (${Date.now() - start}ms) host=${c.req.header('host') || ''} sfs=${c.req.header('sec-fetch-site') || ''}\n`;
+    fs.appendFileSync(debugLogPath, line);
+  } catch {
+    // ignore log write errors
+  }
+});
+// Serve the bundled HyperFrames runtime IIFE so preview compositions have window.__timelines & the full runtime API.
+app.get('/api/runtime.js', (c) => {
+  if (!runtimeJsBytes) {
+    return c.text('hyperframe.runtime.iife.js not found', 404);
+  }
+  return c.body(runtimeJsBytes, 200, {
+    'Content-Type': 'application/javascript; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+});
+// Expose bare GET /api/projects/:id/files for HyperFramesSession fileTree/assets discovery
+// (studio-server only defines /projects/:id/files/* for reading individual files).
+app.get('/api/projects/:id/files', (c) => {
+  const files = listProjectFiles(project.dir);
+  return c.json({ files });
+});
+const studioApi = createStudioApi(adapter, {
+  allowedHosts: [
+    'wails.localhost',
+    'wails.localhost:34115',
+    'localhost',
+    '127.0.0.1',
+  ],
+});
+// Strip the /api prefix before passing to studioApi so Hono's internal frame-token middleware
+// sees url.pathname as /projects/:id/preview/~<token> (segments[4] === "~<token>").
+app.all('/api/*', (c) => {
+  const url = new URL(c.req.url);
+  url.pathname = url.pathname.replace(/^\/api/, '') || '/';
+  const headers = new Headers(c.req.raw.headers);
+  const hasBody = c.req.method !== 'GET' && c.req.method !== 'HEAD';
+  const req = new Request(url.toString(), {
+    method: c.req.method,
+    headers,
+    body: hasBody ? c.req.raw.body : undefined,
+    duplex: hasBody ? 'half' : undefined,
+  });
+  return studioApi.fetch(req);
+});
 
 const server = serve(
   {

@@ -1,4 +1,108 @@
 import React, { useState } from 'react';
+
+function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let idx = 0;
+  while ((m = pattern.exec(text)) !== null) {
+    if (m.index > last) {
+      nodes.push(text.slice(last, m.index));
+    }
+    const tok = m[0];
+    if (tok.startsWith('`') && tok.endsWith('`')) {
+      nodes.push(
+        <code
+          key={`${keyPrefix}-${idx++}`}
+          className="px-1 py-0.5 rounded font-mono text-[10px]"
+          style={{ background: 'rgba(255,255,255,0.08)' }}
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    } else if (tok.startsWith('**') && tok.endsWith('**')) {
+      nodes.push(
+        <strong key={`${keyPrefix}-${idx++}`} className="font-semibold">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    } else if (tok.startsWith('*') && tok.endsWith('*')) {
+      nodes.push(
+        <em key={`${keyPrefix}-${idx++}`} className="italic opacity-90">
+          {tok.slice(1, -1)}
+        </em>
+      );
+    }
+    last = m.index + tok.length;
+  }
+  if (last < text.length) nodes.push(text.slice(last));
+  return nodes;
+}
+
+function ChatMarkdown({ text }: { text: string }) {
+  const blocks = text.split(/(```[\s\S]*?```)/g);
+  return (
+    <div className="space-y-1 break-words leading-relaxed">
+      {blocks.map((block, bi) => {
+        if (block.startsWith('```') && block.endsWith('```')) {
+          const inner = block.replace(/^```[^\n]*\n?/, '').replace(/```$/, '');
+          return (
+            <pre
+              key={`cb-${bi}`}
+              className="p-2 rounded-md font-mono text-[10px] overflow-x-auto border"
+              style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+            >
+              <code>{inner}</code>
+            </pre>
+          );
+        }
+        const lines = block.split('\n');
+        return (
+          <div key={`tb-${bi}`} className="space-y-0.5">
+            {lines.map((rawLine, li) => {
+              const line = rawLine.trimEnd();
+              if (!line.trim()) return <div key={`sp-${bi}-${li}`} className="h-1" />;
+              const heading = /^(#{1,3})\s+(.*)$/.exec(line);
+              if (heading) {
+                return (
+                  <div key={`h-${bi}-${li}`} className="font-semibold text-[11px] pt-0.5">
+                    {renderInlineMarkdown(heading[2], `h-${bi}-${li}`)}
+                  </div>
+                );
+              }
+              const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+              if (bullet) {
+                return (
+                  <div key={`bl-${bi}-${li}`} className="flex items-start gap-1.5 pl-1">
+                    <span className="opacity-60 shrink-0">•</span>
+                    <span className="min-w-0">{renderInlineMarkdown(bullet[1], `bl-${bi}-${li}`)}</span>
+                  </div>
+                );
+              }
+              const numbered = /^\s*(\d+)\.\s+(.*)$/.exec(line);
+              if (numbered) {
+                return (
+                  <div key={`nl-${bi}-${li}`} className="flex items-start gap-1.5 pl-1">
+                    <span className="opacity-70 shrink-0 font-mono text-[10px] mt-[1px]">
+                      {numbered[1]}.
+                    </span>
+                    <span className="min-w-0">{renderInlineMarkdown(numbered[2], `nl-${bi}-${li}`)}</span>
+                  </div>
+                );
+              }
+              return (
+                <div key={`ln-${bi}-${li}`}>
+                  {renderInlineMarkdown(line, `ln-${bi}-${li}`)}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 import {
   Activity,
   ChevronDown,
@@ -543,8 +647,8 @@ export function EditorRightPane({
                 } gap-1.5`}
               >
                 <div
-                  className={`rounded-xl px-2.5 py-2 text-[11px] max-w-[95%] whitespace-pre-wrap border ${
-                    msg.tag === 'context_resolved' ? 'font-mono text-[10px]' : ''
+                  className={`rounded-xl px-2.5 py-2 text-[11px] max-w-[95%] border ${
+                    msg.tag === 'context_resolved' ? 'font-mono text-[10px] whitespace-pre-wrap' : ''
                   }`}
                   style={{
                     background:
@@ -553,7 +657,11 @@ export function EditorRightPane({
                       msg.role === 'user' ? 'var(--accent)' : 'var(--border-main)',
                   }}
                 >
-                  {msg.text}
+                  {msg.tag === 'context_resolved' ? (
+                    msg.text
+                  ) : (
+                    <ChatMarkdown text={msg.text} />
+                  )}
                 </div>
                 {msg.options && msg.options.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 max-w-[95%]">
@@ -581,6 +689,21 @@ export function EditorRightPane({
                 )}
               </div>
             ))
+          )}
+          {chatBusy && (
+            <div className="flex items-start">
+              <div
+                className="rounded-xl px-2.5 py-1.5 text-[11px] border flex items-center gap-1.5"
+                style={{
+                  background: 'var(--bg-card)',
+                  borderColor: 'var(--border-main)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <Loader2 size={11} className="animate-spin" style={{ color: 'var(--accent)' }} />
+                <span>Thinking…</span>
+              </div>
+            </div>
           )}
           <div ref={chatEndRef} />
         </div>
