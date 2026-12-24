@@ -39,7 +39,7 @@ func TestResolveEditorDraftPathPrefersNewestAndWorkflowOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := resolveEditorDraftPath(dir, 1)
+	got := editor.ResolveDraftPath(dir, 1)
 	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(customOut)) {
 		t.Fatalf("expected newest workflow output %q, got %q", customOut, got)
 	}

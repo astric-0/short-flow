@@ -22,37 +22,8 @@ func (a *App) ensureEditorSvc() (*editor.Service, error) {
 	return a.editorSvc, nil
 }
 
-func (a *App) editorProjectsIndexPath() string {
-	return filepath.Join(a.baseDir, "editor_projects_index.json")
-}
 
-func (a *App) loadEditorProjectsIndex() map[string]string {
-	idx := make(map[string]string)
-	if a.baseDir == "" {
-		return idx
-	}
-	raw, err := os.ReadFile(a.editorProjectsIndexPath())
-	if err == nil {
-		_ = json.Unmarshal(raw, &idx)
-	}
-	return idx
-}
 
-func (a *App) saveEditorProjectsIndex(idx map[string]string) error {
-	path := a.editorProjectsIndexPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(idx, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
 
 func (a *App) editorSvcForProject(projectID string) (*editor.Service, error) {
 	defSvc, err := a.ensureEditorSvc()
@@ -63,7 +34,7 @@ func (a *App) editorSvcForProject(projectID string) (*editor.Service, error) {
 	if cleanID == "" {
 		return defSvc, nil
 	}
-	idx := a.loadEditorProjectsIndex()
+	idx := editor.LoadProjectsIndex(a.baseDir)
 	if customParent := strings.TrimSpace(idx[cleanID]); customParent != "" {
 		return editor.NewService(customParent, filepath.Join(a.baseDir, "skill")), nil
 	}
@@ -114,7 +85,7 @@ func (a *App) EditorListProjects() ([]editor.Project, error) {
 		seen[p.ID] = true
 	}
 	skillDir := filepath.Join(a.baseDir, "skill")
-	for id, customParent := range a.loadEditorProjectsIndex() {
+	for id, customParent := range editor.LoadProjectsIndex(a.baseDir) {
 		if seen[id] || strings.TrimSpace(customParent) == "" {
 			continue
 		}
@@ -131,32 +102,7 @@ func (a *App) EditorListProjects() ([]editor.Project, error) {
 	return list, nil
 }
 
-func isValidAspectRatio(raw string) bool {
-	s := strings.TrimSpace(strings.ToLower(raw))
-	s = strings.ReplaceAll(s, "x", ":")
-	parts := strings.Split(s, ":")
-	if len(parts) != 2 {
-		return false
-	}
-	var w, h float64
-	if _, err := fmt.Sscanf(strings.TrimSpace(parts[0]), "%f", &w); err != nil || w <= 0 {
-		return false
-	}
-	if _, err := fmt.Sscanf(strings.TrimSpace(parts[1]), "%f", &h); err != nil || h <= 0 {
-		return false
-	}
-	return true
-}
 
-func normalizeAspectRatio(raw string) string {
-	s := strings.TrimSpace(strings.ToLower(raw))
-	s = strings.ReplaceAll(s, "x", ":")
-	parts := strings.Split(s, ":")
-	if len(parts) != 2 {
-		return strings.TrimSpace(raw)
-	}
-	return strings.TrimSpace(parts[0]) + ":" + strings.TrimSpace(parts[1])
-}
 
 // EditorCreateProject creates a new AI Editor project directory in the default location.
 // Remember: <EditorProject>/cache/ is strictly local and never synced to Google Drive.
@@ -191,9 +137,9 @@ func (a *App) EditorCreateProjectAt(title string, format editor.FormatMode, brie
 		return editor.Project{}, err
 	}
 	if isCustom {
-		idx := a.loadEditorProjectsIndex()
+		idx := editor.LoadProjectsIndex(a.baseDir)
 		idx[proj.ID] = cleanParent
-		if sErr := a.saveEditorProjectsIndex(idx); sErr != nil {
+		if sErr := editor.SaveProjectsIndex(a.baseDir, idx); sErr != nil {
 			return proj, sErr
 		}
 	}
@@ -315,80 +261,7 @@ func (a *App) EditorRecordLearning(entry editor.LearningEntry) error {
 	return svc.AppendLearning(entry)
 }
 
-// resolveEditorDraftPath locates the newest playable MP4 for a project version, checking:
-// - <projectDir>/cache/v<N>_draft.mp4
-// - any output path declared inside <projectDir>/versions/v<N>.workflow.json (resolved relative to versions/)
-// - <projectDir>/versions/out/v<N>_final_1080.mp4 and v<N>_draft.mp4
-func resolveEditorDraftPath(projectDir string, version int) string {
-	candidates := []string{
-		filepath.Join(projectDir, "cache", fmt.Sprintf("v%d_draft.mp4", version)),
-		filepath.Join(projectDir, "versions", "out", fmt.Sprintf("v%d_final_1080.mp4", version)),
-		filepath.Join(projectDir, "versions", "out", fmt.Sprintf("v%d_draft.mp4", version)),
-	}
-	// Parse workflow spec outputs so custom output filenames (e.g. out/v1_final_1080.mp4) always resolve.
-	specPath := filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", version))
-	if raw, err := os.ReadFile(specPath); err == nil {
-		var wf struct {
-			Outputs map[string]struct {
-				Path string `json:"path"`
-			} `json:"outputs"`
-		}
-		if json.Unmarshal(raw, &wf) == nil {
-			versionsDir := filepath.Join(projectDir, "versions")
-			for _, out := range wf.Outputs {
-				if p := strings.TrimSpace(out.Path); p != "" {
-					if filepath.IsAbs(p) {
-						candidates = append(candidates, p)
-					} else {
-						candidates = append(candidates, filepath.Join(versionsDir, p))
-					}
-				}
-			}
-		}
-	}
-	var bestPath string
-	var bestMod time.Time
-	for _, c := range candidates {
-		info, err := os.Stat(c)
-		if err != nil || info.IsDir() || info.Size() == 0 {
-			continue
-		}
-		if bestPath == "" || info.ModTime().After(bestMod) {
-			bestPath = c
-			bestMod = info.ModTime()
-		}
-	}
-	return bestPath
-}
 
-func readReceiptFailure(receiptPath string) string {
-	raw, err := os.ReadFile(receiptPath)
-	if err != nil {
-		return ""
-	}
-	var rec struct {
-		Steps []struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-			Error  *struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
-		} `json:"steps"`
-	}
-	if json.Unmarshal(raw, &rec) != nil {
-		return ""
-	}
-	for _, st := range rec.Steps {
-		if st.Status == "failed" && st.Error != nil && st.Error.Message != "" {
-			if st.Error.Code != "" {
-				return fmt.Sprintf("%s (%s): %s", st.ID, st.Error.Code, st.Error.Message)
-			}
-			return fmt.Sprintf("%s: %s", st.ID, st.Error.Message)
-		}
-	}
-	return ""
-}
 
 // EditorGetDraftPreviewURL registers the newest local rendered MP4 for the given version with the 127.0.0.1 Range server.
 func (a *App) EditorGetDraftPreviewURL(projectID string, version int) string {
@@ -397,7 +270,7 @@ func (a *App) EditorGetDraftPreviewURL(projectID string, version int) string {
 		return ""
 	}
 	cleanID := strings.TrimSpace(projectID)
-	bestPath := resolveEditorDraftPath(svc.ProjectDir(cleanID), version)
+	bestPath := editor.ResolveDraftPath(svc.ProjectDir(cleanID), version)
 	if bestPath == "" {
 		return ""
 	}
@@ -437,7 +310,7 @@ func (a *App) EditorRenderVersion(projectID string, version int, resume bool) (s
 	// Run with cwd = versionsDir and receipt strictly inside versionsDir so Kinocut's workspace containment passes.
 	outLog, err := editor.RunWorkflowRender(a.baseCtx(), versionsDir, specPath, receiptRel, useResume)
 	if err != nil {
-		if msg := readReceiptFailure(receiptAbs); msg != "" {
+		if msg := editor.ReadReceiptFailure(receiptAbs); msg != "" {
 			return "", fmt.Errorf("kinocut render failed: %s", msg)
 		}
 		detail := strings.TrimSpace(outLog)
@@ -449,7 +322,7 @@ func (a *App) EditorRenderVersion(projectID string, version int, resume bool) (s
 		}
 		return "", fmt.Errorf("kinocut render failed: %w", err)
 	}
-	bestPath := resolveEditorDraftPath(projectDir, version)
+	bestPath := editor.ResolveDraftPath(projectDir, version)
 	if bestPath == "" {
 		return "", fmt.Errorf("render completed but no output MP4 was found under %s or cache/", filepath.Join(versionsDir, "out"))
 	}
@@ -689,25 +562,7 @@ func (a *App) EditorLoadClipCaptions(projectID, clipID string) ([]clips.CaptionL
 	return lines, nil
 }
 
-func editorChatPath(svc *editor.Service, projectID string) string {
-	return filepath.Join(svc.ProjectDir(strings.TrimSpace(projectID)), "chat.json")
-}
 
-func writeEditorChat(svc *editor.Service, projectID string, msgs []EditorChatMessage) error {
-	path := editorChatPath(svc, projectID)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(msgs, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
 
 // EditorProgressEvent streams live AI Director execution steps into the AI Pulse box.
 type EditorProgressEvent struct {
@@ -731,9 +586,6 @@ type EditorBGMConfig struct {
 	Notes    string  `json:"notes,omitempty"`
 }
 
-func editorBGMPath(svc *editor.Service, projectID string) string {
-	return filepath.Join(svc.ProjectDir(strings.TrimSpace(projectID)), "bgm.json")
-}
 
 // EditorGetBGM loads the project's background music configuration.
 func (a *App) EditorGetBGM(projectID string) EditorBGMConfig {
@@ -742,7 +594,7 @@ func (a *App) EditorGetBGM(projectID string) EditorBGMConfig {
 		return EditorBGMConfig{VolumeDB: -18, Enabled: false}
 	}
 	cfg := EditorBGMConfig{VolumeDB: -18, Enabled: false}
-	if raw, rErr := os.ReadFile(editorBGMPath(svc, projectID)); rErr == nil {
+	if raw, rErr := os.ReadFile(svc.SidecarPath(projectID, "bgm.json")); rErr == nil {
 		_ = json.Unmarshal(raw, &cfg)
 	}
 	return cfg
@@ -754,22 +606,10 @@ func (a *App) EditorSaveBGM(projectID string, cfg EditorBGMConfig) error {
 	if err != nil {
 		return err
 	}
-	path := editorBGMPath(svc, projectID)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	if cfg.Name == "" && strings.TrimSpace(cfg.Path) != "" {
 		cfg.Name = filepath.Base(cfg.Path)
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return svc.WriteSidecarJSON(projectID, "bgm.json", cfg)
 }
 
 // EditorPickBGM opens the native file picker to choose a local background music file.
@@ -858,28 +698,17 @@ type EditorDirectorResponse struct {
 	Options          []EditorChatOption `json:"options,omitempty"`
 }
 
-func editorDirectorStatePath(svc *editor.Service, projectID string) string {
-	return filepath.Join(svc.ProjectDir(strings.TrimSpace(projectID)), "director_state.json")
-}
+
+
 
 func loadEditorDirectorState(svc *editor.Service, projectID string) EditorDirectorState {
 	var st EditorDirectorState
-	raw, err := os.ReadFile(editorDirectorStatePath(svc, projectID))
-	if err == nil {
-		_ = json.Unmarshal(raw, &st)
-	}
+	_ = svc.ReadSidecarJSON(projectID, "director_state.json", &st)
 	return st
 }
 
 func saveEditorDirectorState(svc *editor.Service, projectID string, st EditorDirectorState) {
-	path := editorDirectorStatePath(svc, projectID)
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	if data, err := json.MarshalIndent(st, "", "  "); err == nil {
-		tmp := path + ".tmp"
-		if os.WriteFile(tmp, data, 0o644) == nil {
-			_ = os.Rename(tmp, path)
-		}
-	}
+	_ = svc.WriteSidecarJSON(projectID, "director_state.json", st)
 }
 
 func buildEditorDirectorPrompt(
@@ -1074,8 +903,8 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 	if optionKind == "vibe" && optionValue != "" {
 		p.Vibe = optionValue
 		_ = svc.SaveProject(p)
-	} else if optionKind == "format" && isValidAspectRatio(optionValue) {
-		p.Format = editor.FormatMode(normalizeAspectRatio(optionValue))
+	} else if optionKind == "format" && editor.IsValidAspectRatio(optionValue) {
+		p.Format = editor.FormatMode(editor.NormalizeAspectRatio(optionValue))
 		_ = svc.SaveProject(p)
 	}
 
@@ -1087,7 +916,7 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 		Timestamp: now,
 		Tag:       optionKind,
 	})
-	_ = writeEditorChat(svc, cleanID, msgs)
+	_ = svc.WriteSidecarJSON(cleanID, "chat.json", msgs)
 
 	// Fast local-only action: Resolve 3-Layer Context without invoking agent
 	if optionKind == "action" && optionValue == "resolve_context" {
@@ -1106,7 +935,7 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 				{ID: "act-start", Label: "Start Editing Now (Build v1)", Value: "Start editing the video now using this resolved context.", Kind: "start_edit", Recommended: true},
 			},
 		})
-		_ = writeEditorChat(svc, cleanID, msgs)
+		_ = svc.WriteSidecarJSON(cleanID, "chat.json", msgs)
 		state.Doing = "Idle"
 		state.Next = "Click Start Editing Now to let the AI build v1."
 		saveEditorDirectorState(svc, cleanID, state)
@@ -1213,7 +1042,7 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 			Tag:       "error",
 			Text:      "AI Director run failed: " + err.Error(),
 		})
-		_ = writeEditorChat(svc, cleanID, msgs)
+		_ = svc.WriteSidecarJSON(cleanID, "chat.json", msgs)
 		return EditorBriefTurnResult{Messages: msgs, Project: p, Notes: notes, TaskID: taskID, Pulse: state}, err
 	}
 
@@ -1247,8 +1076,8 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 	if strings.TrimSpace(parsed.VibeUpdate) != "" {
 		p.Vibe = strings.TrimSpace(parsed.VibeUpdate)
 	}
-	if isValidAspectRatio(parsed.FormatUpdate) {
-		p.Format = editor.FormatMode(normalizeAspectRatio(parsed.FormatUpdate))
+	if editor.IsValidAspectRatio(parsed.FormatUpdate) {
+		p.Format = editor.FormatMode(editor.NormalizeAspectRatio(parsed.FormatUpdate))
 	}
 
 	// Apply AI timeline change markers into notes.json (deduplicating identical existing notes)
@@ -1379,7 +1208,7 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 		Text:      replyText,
 		Options:   parsed.Options,
 	})
-	_ = writeEditorChat(svc, cleanID, msgs)
+	_ = svc.WriteSidecarJSON(cleanID, "chat.json", msgs)
 	a.tasks.Complete(taskID, "AI Director updated project")
 	return EditorBriefTurnResult{
 		Messages:    msgs,
@@ -1398,7 +1227,7 @@ func (a *App) EditorLoadChat(projectID string) ([]EditorChatMessage, error) {
 		return nil, err
 	}
 	cleanID := strings.TrimSpace(projectID)
-	raw, err := os.ReadFile(editorChatPath(svc, cleanID))
+	raw, err := os.ReadFile(svc.SidecarPath(cleanID, "chat.json"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			p, pErr := svc.LoadProject(cleanID)
@@ -1406,7 +1235,7 @@ func (a *App) EditorLoadChat(projectID string) ([]EditorChatMessage, error) {
 				return []EditorChatMessage{}, nil
 			}
 			seeded := []EditorChatMessage{starterBriefPrompt(p)}
-			_ = writeEditorChat(svc, cleanID, seeded)
+			_ = svc.WriteSidecarJSON(cleanID, "chat.json", seeded)
 			return seeded, nil
 		}
 		return nil, err
@@ -1418,7 +1247,7 @@ func (a *App) EditorLoadChat(projectID string) ([]EditorChatMessage, error) {
 	if len(msgs) == 0 {
 		if p, pErr := svc.LoadProject(cleanID); pErr == nil {
 			msgs = []EditorChatMessage{starterBriefPrompt(p)}
-			_ = writeEditorChat(svc, cleanID, msgs)
+			_ = svc.WriteSidecarJSON(cleanID, "chat.json", msgs)
 		}
 	}
 	return msgs, nil
@@ -1437,7 +1266,7 @@ func (a *App) EditorClearChat(projectID string) ([]EditorChatMessage, error) {
 	}
 	saveEditorDirectorState(svc, cleanID, EditorDirectorState{})
 	seeded := []EditorChatMessage{starterBriefPrompt(p)}
-	if err := writeEditorChat(svc, cleanID, seeded); err != nil {
+	if err := svc.WriteSidecarJSON(cleanID, "chat.json", seeded); err != nil {
 		return nil, err
 	}
 	return seeded, nil

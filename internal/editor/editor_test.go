@@ -83,3 +83,39 @@ func TestProjectLifecycleAndStyleMix(t *testing.T) {
 		}
 	}
 }
+
+func TestAspectRatioAndIndexAndSidecars(t *testing.T) {
+	if !IsValidAspectRatio("9:16") || !IsValidAspectRatio("4x5") || IsValidAspectRatio("bad") || IsValidAspectRatio("0:9") {
+		t.Fatalf("IsValidAspectRatio failed basic cases")
+	}
+	if got := NormalizeAspectRatio(" 4 x 5 "); got != "4:5" {
+		t.Fatalf("expected 4:5, got %q", got)
+	}
+
+	base := t.TempDir()
+	idx := map[string]string{"p1": filepath.Join(base, "custom")}
+	if err := SaveProjectsIndex(base, idx); err != nil {
+		t.Fatalf("SaveProjectsIndex: %v", err)
+	}
+	loaded := LoadProjectsIndex(base)
+	if loaded["p1"] != idx["p1"] {
+		t.Fatalf("expected %q, got %q", idx["p1"], loaded["p1"])
+	}
+
+	svc := NewService(filepath.Join(base, "projects"), filepath.Join(base, "skill"))
+	p, err := svc.CreateProject("Sidecar Test", FormatShort, "")
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	payload := map[string]any{"volumeDb": -14.0, "enabled": true}
+	if err := svc.WriteSidecarJSON(p.ID, "bgm.json", payload); err != nil {
+		t.Fatalf("WriteSidecarJSON: %v", err)
+	}
+	var out map[string]any
+	if err := svc.ReadSidecarJSON(p.ID, "bgm.json", &out); err != nil {
+		t.Fatalf("ReadSidecarJSON: %v", err)
+	}
+	if out["enabled"] != true {
+		t.Fatalf("expected enabled=true, got %+v", out)
+	}
+}
