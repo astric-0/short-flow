@@ -73,9 +73,57 @@ interface EditorViewProps {
 }
 
 type LeftTab = 'clips' | 'assets';
-type RightTab = 'chat' | 'tweaks';
+type RightTab = 'chat' | 'notes' | 'captions' | 'tweaks';
 type PlayerTab = 'draft' | 'clip';
-type CenterBottomTab = 'notes' | 'captions';
+
+const ASPECT_PRESETS: { id: string; label: string; sub: string; w: number; h: number }[] = [
+  { id: '16:9', label: '16:9', sub: 'Landscape', w: 16, h: 9 },
+  { id: '9:16', label: '9:16', sub: 'Short / Reel', w: 9, h: 16 },
+  { id: '4:3', label: '4:3', sub: 'Classic', w: 4, h: 3 },
+  { id: '3:4', label: '3:4', sub: 'Portrait', w: 3, h: 4 },
+  { id: '1:1', label: '1:1', sub: 'Square', w: 1, h: 1 },
+];
+
+function parseAspectRatio(fmt?: string): { w: number; h: number; label: string } {
+  const raw = (fmt || '9:16').trim().toLowerCase().replace('x', ':');
+  const parts = raw.split(':');
+  if (parts.length === 2) {
+    const w = Number(parts[0]);
+    const h = Number(parts[1]);
+    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+      return { w, h, label: `${parts[0].trim()}:${parts[1].trim()}` };
+    }
+  }
+  return { w: 9, h: 16, label: '9:16' };
+}
+
+function AspectRatioIcon({
+  w,
+  h,
+  size = 18,
+  dashed = false,
+}: {
+  w: number;
+  h: number;
+  size?: number;
+  dashed?: boolean;
+}) {
+  const safeW = w > 0 ? w : 1;
+  const safeH = h > 0 ? h : 1;
+  const boxW = safeW >= safeH ? size : Math.max(6, Math.round((size * safeW) / safeH));
+  const boxH = safeH >= safeW ? size : Math.max(6, Math.round((size * safeH) / safeW));
+  return (
+    <span
+      className="inline-flex items-center justify-center shrink-0"
+      style={{ width: size, height: size }}
+    >
+      <span
+        className={`rounded-[3px] border-[1.5px] ${dashed ? 'border-dashed' : ''}`}
+        style={{ width: boxW, height: boxH, borderColor: 'currentColor' }}
+      />
+    </span>
+  );
+}
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
 
@@ -159,7 +207,6 @@ export function EditorView({
   const [leftTab, setLeftTab] = useState<LeftTab>('clips');
   const [projects, setProjects] = useState<EditorProject[]>([]);
   const [activeProject, setActiveProject] = useState<EditorProject | null>(null);
-  const [projectDir, setProjectDir] = useState('');
   const [notes, setNotes] = useState<EditorNote[]>([]);
   const [chatMsgs, setChatMsgs] = useState<EditorChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
@@ -170,7 +217,6 @@ export function EditorView({
   const [activeVersion, setActiveVersion] = useState(1);
 
   const [playerTab, setPlayerTab] = useState<PlayerTab>('clip');
-  const [centerBottomTab, setCenterBottomTab] = useState<CenterBottomTab>('notes');
   const [draftPreviewUrl, setDraftPreviewUrl] = useState('');
   const [clipPreviewUrl, setClipPreviewUrl] = useState('');
   const [clipPreviewErr, setClipPreviewErr] = useState('');
@@ -187,7 +233,17 @@ export function EditorView({
   const [newProjOpen, setNewProjOpen] = useState(false);
   const [newProjTitle, setNewProjTitle] = useState('');
   const [newProjFormat, setNewProjFormat] = useState<EditorFormatMode>('9:16');
+  const [newProjCustomMode, setNewProjCustomMode] = useState(false);
+  const [newProjCustomW, setNewProjCustomW] = useState('4');
+  const [newProjCustomH, setNewProjCustomH] = useState('5');
   const [newProjBrief, setNewProjBrief] = useState('');
+  const [defaultProjectsDir, setDefaultProjectsDir] = useState('');
+  const [newProjLocation, setNewProjLocation] = useState('');
+
+  const [ratioMenuOpen, setRatioMenuOpen] = useState(false);
+  const [topCustomW, setTopCustomW] = useState('4');
+  const [topCustomH, setTopCustomH] = useState('5');
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const [styleMixOpen, setStyleMixOpen] = useState(false);
 
@@ -233,7 +289,20 @@ export function EditorView({
   }, []);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const update = () => {
+      setViewportSize({ w: el.clientWidth, h: el.clientHeight });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const activePreviewUrl = playerTab === 'draft' ? draftPreviewUrl : clipPreviewUrl;
   useVideoScrubKeys(videoRef, Boolean(activePreviewUrl));
@@ -453,17 +522,15 @@ export function EditorView({
     try {
       setErrorMsg('');
       pushPulseEvent(`Loading project ${projectId}...`, 'Loading project');
-      const [proj, loadedNotes, loadedChat, dirPath, dState, loadedBgm] = await Promise.all([
+      const [proj, loadedNotes, loadedChat, dState, loadedBgm] = await Promise.all([
         api.editorLoadProject(projectId),
         api.editorLoadNotes(projectId),
         api.editorLoadChat(projectId),
-        api.editorGetProjectDir(projectId),
         api.editorLoadDirectorState(projectId),
         api.editorGetBGM(projectId),
       ]);
       const ver = preferredVersion ?? (proj.activeVersion > 0 ? proj.activeVersion : 1);
       setActiveProject(proj);
-      setProjectDir(dirPath || '');
       setPulseState(dState || {});
       setBgm(loadedBgm || { volumeDb: -18, enabled: false });
       setActiveSceneId(proj.scenes?.[0]?.id || 'scene-1');
@@ -488,14 +555,19 @@ export function EditorView({
 
   const refreshAll = useCallback(async () => {
     try {
-      const [projList, styleList, kino] = await Promise.all([
+      const [projList, styleList, kino, defDir] = await Promise.all([
         api.editorListProjects(),
         api.editorListStyles(),
         api.editorGetKinocutStatus(),
+        api.editorGetDefaultProjectsDir(),
       ]);
       setProjects(Array.isArray(projList) ? projList : []);
       setStyles(Array.isArray(styleList) ? styleList : []);
       setKinocut(kino);
+      if (defDir) {
+        setDefaultProjectsDir(defDir);
+        setNewProjLocation((prev) => prev || defDir);
+      }
       if (projList?.length && !activeProject) {
         await loadProjectDetails(projList[0].id);
       }
@@ -526,15 +598,32 @@ export function EditorView({
   const handleCreateProject = async () => {
     const title = newProjTitle.trim();
     if (!title) return;
+    let fmt = newProjFormat;
+    if (newProjCustomMode) {
+      const cw = Number(newProjCustomW);
+      const ch = Number(newProjCustomH);
+      if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) {
+        setErrorMsg('Custom aspect ratio width and height must be positive numbers.');
+        return;
+      }
+      fmt = `${newProjCustomW.trim()}:${newProjCustomH.trim()}`;
+    }
     setErrorMsg('');
     try {
-      const created = await api.editorCreateProject(title, newProjFormat, newProjBrief.trim());
+      const created = await api.editorCreateProjectAt(
+        title,
+        fmt,
+        newProjBrief.trim(),
+        newProjLocation.trim()
+      );
       setNewProjOpen(false);
       setNewProjTitle('');
       setNewProjBrief('');
+      setNewProjCustomMode(false);
+      setNewProjLocation(defaultProjectsDir);
       setProjects((prev) => [created, ...prev]);
       await loadProjectDetails(created.id, 1);
-      setStatusMsg(`Created project "${created.title}"`);
+      setStatusMsg(`Created project "${created.title}" (${fmt})`);
     } catch (err: any) {
       setErrorMsg(err?.message || String(err));
     }
@@ -803,7 +892,7 @@ export function EditorView({
 
   const handleAttachFromExplorer = (att: StudioTurnAttachment) => {
     if (!att.localPath) return;
-    if (centerBottomTab === 'notes') {
+    if (rightTab === 'notes') {
       setNoteAttachPath(att.localPath);
       setStatusMsg(`Attached ${att.name} to pending note.`);
     } else {
@@ -992,6 +1081,28 @@ export function EditorView({
   const safeRight = baseStyle?.constants?.safeZone?.rightPct ?? 16;
   const readyImportCount = importClips.filter((c) => c.localExists && importSelected[c.id]).length;
 
+  const activeRatio = useMemo(
+    () => parseAspectRatio(activeProject?.format),
+    [activeProject?.format]
+  );
+  const isPortrait = activeRatio.h > activeRatio.w;
+
+  // Compute exact pixel frame strictly fitting inside the measured center viewport without overflow or distortion.
+  const fittedFrame = useMemo(() => {
+    const pad = 16;
+    const availW = Math.max(0, viewportSize.w - pad);
+    const availH = Math.max(0, viewportSize.h - pad);
+    if (availW <= 0 || availH <= 0) return null;
+    const target = activeRatio.w / activeRatio.h;
+    let width = availW;
+    let height = width / target;
+    if (height > availH) {
+      height = availH;
+      width = height * target;
+    }
+    return { width: Math.floor(width), height: Math.floor(height) };
+  }, [viewportSize.w, viewportSize.h, activeRatio.w, activeRatio.h]);
+
   return (
     <div className="h-full flex flex-col min-h-0">
       {/* Top Bar */}
@@ -1024,38 +1135,106 @@ export function EditorView({
 
           <button
             type="button"
-            onClick={() => setNewProjOpen(true)}
+            onClick={() => {
+              setNewProjLocation((prev) => prev || defaultProjectsDir);
+              setNewProjOpen(true);
+            }}
             className="px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 hover:opacity-85"
             style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
           >
             <Plus size={12} /> New
           </button>
 
-          {/* Format Toggle */}
-          <div
-            className="flex items-center rounded-lg border p-0.5 text-[11px]"
-            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-          >
-            {(['9:16', '16:9'] as EditorFormatMode[]).map((fmt) => {
-              const active = (activeProject?.format ?? '9:16') === fmt;
-              return (
-                <button
-                  key={fmt}
-                  type="button"
-                  disabled={!activeProject}
-                  onClick={() => {
-                    if (activeProject) saveProject({ ...activeProject, format: fmt });
-                  }}
-                  className="px-2 py-0.5 rounded font-medium transition-colors"
-                  style={{
-                    background: active ? 'var(--accent-soft)' : 'transparent',
-                    color: active ? 'var(--accent)' : 'var(--text-muted)',
-                  }}
+          {/* Aspect Ratio Switcher */}
+          <div className="relative">
+            <button
+              type="button"
+              disabled={!activeProject}
+              onClick={() => setRatioMenuOpen((v) => !v)}
+              className="px-2 py-1 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 hover:opacity-85 disabled:opacity-45"
+              style={{
+                background: 'var(--bg-card)',
+                borderColor: ratioMenuOpen ? 'var(--accent)' : 'var(--border-main)',
+              }}
+              title="Change project aspect ratio"
+            >
+              <AspectRatioIcon w={activeRatio.w} h={activeRatio.h} size={14} />
+              <span>{activeRatio.label}</span>
+              <ChevronDown size={11} style={{ color: 'var(--text-muted)' }} />
+            </button>
+
+            {ratioMenuOpen && activeProject && (
+              <div
+                className="absolute left-0 mt-1.5 w-64 rounded-xl border p-2.5 z-40 shadow-xl space-y-2"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+              >
+                <div className="grid grid-cols-3 gap-1.5">
+                  {ASPECT_PRESETS.map((pr) => {
+                    const active = activeRatio.label === pr.id;
+                    return (
+                      <button
+                        key={pr.id}
+                        type="button"
+                        onClick={() => {
+                          saveProject({ ...activeProject, format: pr.id }, `Aspect ratio set to ${pr.id}`);
+                          setRatioMenuOpen(false);
+                        }}
+                        className="p-1.5 rounded-lg border flex flex-col items-center gap-1 text-[10px] hover:opacity-90"
+                        style={{
+                          background: active ? 'var(--accent-soft)' : 'var(--bg-app)',
+                          borderColor: active ? 'var(--accent)' : 'var(--border-main)',
+                          color: active ? 'var(--accent)' : 'inherit',
+                        }}
+                      >
+                        <AspectRatioIcon w={pr.w} h={pr.h} size={18} />
+                        <span className="font-semibold">{pr.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  className="pt-2 border-t flex items-center gap-1.5"
+                  style={{ borderColor: 'var(--border-main)' }}
                 >
-                  {fmt === '9:16' ? '9:16 Short' : '16:9 Long'}
-                </button>
-              );
-            })}
+                  <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    Custom
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={topCustomW}
+                    onChange={(e) => setTopCustomW(e.target.value)}
+                    className="w-12 px-1.5 py-0.5 rounded border text-[11px] outline-none"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                  />
+                  <span className="text-[10px]">:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={topCustomH}
+                    onChange={(e) => setTopCustomH(e.target.value)}
+                    className="w-12 px-1.5 py-0.5 rounded border text-[11px] outline-none"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const w = Number(topCustomW);
+                      const h = Number(topCustomH);
+                      if (w > 0 && h > 0) {
+                        const fmt = `${topCustomW.trim()}:${topCustomH.trim()}`;
+                        saveProject({ ...activeProject, format: fmt }, `Aspect ratio set to ${fmt}`);
+                        setRatioMenuOpen(false);
+                      }
+                    }}
+                    className="ml-auto px-2 py-0.5 rounded text-[10px] font-semibold"
+                    style={{ background: 'var(--accent)', color: '#111' }}
+                  >
+                    Set
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Version Switcher */}
@@ -1221,29 +1400,6 @@ export function EditorView({
         </div>
       </div>
 
-      {/* Project folder path strip */}
-      {projectDir && (
-        <div
-          className="px-3 py-1 border-b flex items-center justify-between gap-2 text-[11px] shrink-0"
-          style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-        >
-          <div className="flex items-center gap-1.5 min-w-0" style={{ color: 'var(--text-muted)' }}>
-            <FolderOpen size={12} className="shrink-0" />
-            <span className="font-mono truncate" title={projectDir}>
-              {projectDir}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onOpenPath(projectDir)}
-            className="px-2 py-0.5 rounded border text-[10px] hover:opacity-85 shrink-0"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
-          >
-            Open Folder
-          </button>
-        </div>
-      )}
-
       {/* Status / error strip */}
       {(errorMsg || statusMsg) && (
         <div
@@ -1309,7 +1465,7 @@ export function EditorView({
                 style={{ borderColor: 'var(--border-main)', color: 'var(--text-muted)', background: 'var(--bg-app)' }}
               >
                 Click <strong>+</strong> to attach to{' '}
-                {centerBottomTab === 'notes' ? 'pending Note' : 'Director Chat'}.
+                {rightTab === 'notes' ? 'pending Note' : 'Director Chat'}.
               </div>
               <div className="flex-1 min-h-0 overflow-hidden">
                 <StudioExplorer
@@ -1575,76 +1731,96 @@ export function EditorView({
             </div>
           </div>
 
-          {/* Video Viewport (Aspect-Ratio Optimized) */}
+          {/* Video Viewport (Exact Aspect-Ratio Fit — Full Center Height) */}
           <div
-            className="flex-1 min-h-[140px] rounded-xl border flex items-center justify-center overflow-hidden relative p-2"
+            ref={viewportRef}
+            className="flex-1 min-h-0 rounded-xl border flex items-center justify-center overflow-hidden relative p-2"
             style={{ background: '#09090b', borderColor: 'var(--border-main)' }}
           >
-            {activePreviewUrl ? (
-              <div
-                className={`relative flex items-center justify-center max-h-full max-w-full ${
-                  (activeProject?.format ?? '9:16') === '9:16'
-                    ? 'h-full aspect-[9/16]'
-                    : 'w-full aspect-video'
-                }`}
-              >
-                <video
-                  key={activePreviewUrl}
-                  ref={videoRef}
-                  src={activePreviewUrl}
-                  controls
-                  onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
-                  onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
-                  onError={(e) => {
-                    const code = e.currentTarget.error?.code;
-                    const msg = e.currentTarget.error?.message || `Media decode error (code ${code ?? 'unknown'})`;
-                    setErrorMsg(`Video playback failed: ${msg}`);
-                    pushPulseEvent(`Video playback error: ${msg}`, 'Playback error');
-                  }}
-                  className="w-full h-full object-contain rounded"
-                />
-                {activeCaptionLine && (
-                  <div className="pointer-events-none absolute inset-x-3 bottom-12 flex justify-center">
-                    <div className="px-2.5 py-1 rounded-md bg-black/75 text-white text-xs font-bold text-center shadow-lg max-w-[92%]">
-                      {activeCaptionLine.text}
+            <div
+              className="relative flex items-center justify-center rounded-lg overflow-hidden"
+              style={
+                fittedFrame
+                  ? {
+                      width: fittedFrame.width,
+                      height: fittedFrame.height,
+                      background: '#000',
+                      boxShadow: '0 0 0 1px rgba(255,255,255,0.12)',
+                    }
+                  : {
+                      aspectRatio: `${activeRatio.w} / ${activeRatio.h}`,
+                      maxWidth: '100%',
+                      maxHeight: '100%',
+                      background: '#000',
+                    }
+              }
+            >
+              {activePreviewUrl ? (
+                <>
+                  <video
+                    key={activePreviewUrl}
+                    ref={videoRef}
+                    src={activePreviewUrl}
+                    controls
+                    onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
+                    onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+                    onError={(e) => {
+                      const code = e.currentTarget.error?.code;
+                      const msg =
+                        e.currentTarget.error?.message ||
+                        `Media decode error (code ${code ?? 'unknown'})`;
+                      setErrorMsg(`Video playback failed: ${msg}`);
+                      pushPulseEvent(`Video playback error: ${msg}`, 'Playback error');
+                    }}
+                    className="w-full h-full object-contain"
+                  />
+                  {activeCaptionLine && (
+                    <div className="pointer-events-none absolute inset-x-3 bottom-12 flex justify-center">
+                      <div className="px-2.5 py-1 rounded-md bg-black/75 text-white text-xs font-bold text-center shadow-lg max-w-[92%]">
+                        {activeCaptionLine.text}
+                      </div>
                     </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-center space-y-2 p-4" style={{ color: 'var(--text-muted)' }}>
+                  <div className="flex justify-center opacity-60">
+                    <AspectRatioIcon w={activeRatio.w} h={activeRatio.h} size={28} dashed />
                   </div>
-                )}
-                {safeZoneOn && (activeProject?.format ?? '9:16') === '9:16' && (
-                  <div className="pointer-events-none absolute inset-0 rounded overflow-hidden">
-                    <div
-                      className="absolute top-0 left-0 right-0 bg-rose-500/20 border-b border-dashed border-rose-400/70"
-                      style={{ height: `${safeTop}%` }}
-                    />
-                    <div
-                      className="absolute bottom-0 left-0 right-0 bg-rose-500/20 border-t border-dashed border-rose-400/70"
-                      style={{ height: `${safeBottom}%` }}
-                    />
-                    <div
-                      className="absolute right-0 bg-amber-500/15 border-l border-dashed border-amber-400/70"
-                      style={{
-                        top: `${safeTop}%`,
-                        bottom: `${safeBottom}%`,
-                        width: `${safeRight}%`,
-                      }}
-                    />
+                  <div className="text-[11px] font-mono opacity-80">{activeRatio.label}</div>
+                  <div className="text-[11px] max-w-[240px]">
+                    {playerTab === 'draft'
+                      ? activeProject
+                        ? `No rendered draft for v${activeVersion} yet. Switch to Source Clip or run Edit / Render.`
+                        : 'Create a project to begin editing.'
+                      : clipPreviewErr
+                        ? clipPreviewErr
+                        : 'Select or import a clip to preview it.'}
                   </div>
-                )}
-              </div>
-            ) : (
-              <div className="text-center space-y-2 p-6" style={{ color: 'var(--text-muted)' }}>
-                <Film size={28} className="mx-auto opacity-50" />
-                <div className="text-xs max-w-sm">
-                  {playerTab === 'draft'
-                    ? activeProject
-                      ? `No rendered draft found for v${activeVersion} yet. Switch to "Source Clip" to preview imported clips directly, or render v${activeVersion}.`
-                      : 'Create a project to begin editing.'
-                    : clipPreviewErr
-                      ? clipPreviewErr
-                      : 'Select or import a clip with a local video file to preview it directly.'}
                 </div>
-              </div>
-            )}
+              )}
+
+              {safeZoneOn && isPortrait && (
+                <div className="pointer-events-none absolute inset-0 rounded-lg overflow-hidden">
+                  <div
+                    className="absolute top-0 left-0 right-0 bg-rose-500/20 border-b border-dashed border-rose-400/70"
+                    style={{ height: `${safeTop}%` }}
+                  />
+                  <div
+                    className="absolute bottom-0 left-0 right-0 bg-rose-500/20 border-t border-dashed border-rose-400/70"
+                    style={{ height: `${safeBottom}%` }}
+                  />
+                  <div
+                    className="absolute right-0 bg-amber-500/15 border-l border-dashed border-amber-400/70"
+                    style={{
+                      top: `${safeTop}%`,
+                      bottom: `${safeBottom}%`,
+                      width: `${safeRight}%`,
+                    }}
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Note Timeline Markers */}
@@ -1672,57 +1848,61 @@ export function EditorView({
               })}
             </div>
           )}
+        </div>
 
-          {/* Notes/Captions vertical drag handle */}
-          <div
-            onMouseDown={(e) => startResize('notes', e)}
-            className="h-1.5 shrink-0 cursor-row-resize hover:bg-sky-400/50 rounded transition-colors"
-            title="Drag to resize Notes / Captions height"
-          />
+        {/* Right Drag Handle */}
+        <div
+          onMouseDown={(e) => startResize('right', e)}
+          className="w-1 shrink-0 cursor-col-resize hover:bg-sky-400/50 transition-colors border-r"
+          style={{ borderColor: 'var(--border-main)' }}
+          title="Drag to resize Right pane"
+        />
 
-          {/* Notes & Clip Captions Drawer */}
+        {/* Right Pane: Chat | Notes | Captions | Tweaks */}
+        <div
+          className="flex flex-col shrink-0 min-h-0 overflow-hidden"
+          style={{ width: layout.rightW, background: 'var(--bg-sidebar)' }}
+        >
           <div
-            className="rounded-xl border flex flex-col shrink-0 min-h-0"
-            style={{
-              height: layout.notesH,
-              background: 'var(--bg-card)',
-              borderColor: 'var(--border-main)',
-            }}
+            className="p-1 border-b grid grid-cols-4 gap-0.5 shrink-0"
+            style={{ borderColor: 'var(--border-main)' }}
           >
-            <div
-              className="px-2 py-1 border-b flex items-center gap-1.5 shrink-0 flex-wrap"
-              style={{ borderColor: 'var(--border-main)' }}
-            >
+            {(
+              [
+                { id: 'chat', label: 'Chat', icon: <MessageSquare size={10} /> },
+                { id: 'notes', label: `Notes (${notes.length})`, icon: <Paperclip size={10} /> },
+                { id: 'captions', label: `CC (${clipCaptions.length})`, icon: <Subtitles size={10} /> },
+                { id: 'tweaks', label: 'Tweaks', icon: <Sliders size={10} /> },
+              ] as const
+            ).map((t) => (
               <button
+                key={t.id}
                 type="button"
-                onClick={() => setCenterBottomTab('notes')}
-                className="text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0"
+                onClick={() => setRightTab(t.id)}
+                className="px-1 py-1.5 rounded-md text-[10px] font-medium flex items-center justify-center gap-1 truncate"
                 style={{
-                  background: centerBottomTab === 'notes' ? 'var(--accent-soft)' : 'transparent',
-                  color: centerBottomTab === 'notes' ? 'var(--accent)' : 'var(--text-muted)',
+                  background: rightTab === t.id ? 'var(--bg-card)' : 'transparent',
+                  color: rightTab === t.id ? 'var(--accent)' : 'var(--text-muted)',
                 }}
               >
-                Notes ({notes.length})
+                {t.icon}
+                <span className="truncate">{t.label}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setCenterBottomTab('captions')}
-                className="text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0"
-                style={{
-                  background: centerBottomTab === 'captions' ? 'var(--accent-soft)' : 'transparent',
-                  color: centerBottomTab === 'captions' ? 'var(--accent)' : 'var(--text-muted)',
-                }}
-              >
-                Captions ({clipCaptions.length})
-              </button>
+            ))}
+          </div>
 
-              {centerBottomTab === 'notes' && (
-                <div className="flex-1 min-w-[200px] flex items-center gap-1">
+          {rightTab === 'notes' ? (
+            <div className="flex-1 flex flex-col min-h-0">
+              <div
+                className="p-2 border-b space-y-1.5 shrink-0"
+                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+              >
+                <div className="flex items-center gap-1">
                   <select
                     value={noteKind}
                     onChange={(e) => setNoteKind(e.target.value)}
-                    className="px-1 py-0.5 rounded border text-[10px] outline-none shrink-0"
-                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                    className="px-1.5 py-1 rounded border text-[10px] outline-none shrink-0"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
                   >
                     <option value="feedback">feedback</option>
                     <option value="meme">meme</option>
@@ -1735,15 +1915,47 @@ export function EditorView({
                     disabled={!activeProject}
                     onClick={handlePickNoteAttachment}
                     title="Attach GIF, image, audio, or file to this note"
-                    className="p-1 rounded border hover:opacity-85 disabled:opacity-40 shrink-0"
+                    className="px-1.5 py-1 rounded border text-[10px] flex items-center gap-1 hover:opacity-85 disabled:opacity-40 shrink-0"
                     style={{
-                      background: noteAttachPath ? 'var(--accent-soft)' : 'var(--bg-app)',
+                      background: noteAttachPath ? 'var(--accent-soft)' : 'var(--bg-card)',
                       borderColor: noteAttachPath ? 'var(--accent)' : 'var(--border-main)',
                       color: noteAttachPath ? 'var(--accent)' : 'var(--text-muted)',
                     }}
                   >
-                    <Paperclip size={11} />
+                    <Paperclip size={11} /> File
                   </button>
+                  <span className="ml-auto text-[10px] font-mono" style={{ color: 'var(--accent)' }}>
+                    @{fmtTime(currentTime)}
+                  </span>
+                </div>
+                {noteAttachPath && (
+                  <div
+                    className="px-2 py-1 rounded border flex items-center gap-2 text-[10px]"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  >
+                    {isImagePath(noteAttachPath) && noteThumbs[noteAttachPath] ? (
+                      <img
+                        src={noteThumbs[noteAttachPath]}
+                        alt={basename(noteAttachPath)}
+                        className="w-6 h-6 rounded object-cover border shrink-0"
+                        style={{ borderColor: 'var(--border-main)' }}
+                      />
+                    ) : (
+                      <FileIcon size={12} className="shrink-0" style={{ color: 'var(--accent)' }} />
+                    )}
+                    <span className="truncate flex-1" title={noteAttachPath}>
+                      {basename(noteAttachPath)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNoteAttachPath('')}
+                      className="hover:text-rose-400"
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                )}
+                <div className="flex items-center gap-1">
                   <input
                     type="text"
                     value={noteText}
@@ -1752,116 +1964,99 @@ export function EditorView({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleAddNote();
                     }}
-                    placeholder={`Note at ${fmtTime(currentTime)}...`}
-                    className="flex-1 min-w-[80px] px-2 py-0.5 rounded border text-[11px] outline-none"
-                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                    placeholder={`Add note at ${fmtTime(currentTime)}...`}
+                    className="flex-1 min-w-0 px-2 py-1 rounded border text-[11px] outline-none"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
                   />
                   <button
                     type="button"
                     disabled={!activeProject || (!noteText.trim() && !noteAttachPath)}
                     onClick={handleAddNote}
-                    className="px-2 py-0.5 rounded text-[10px] font-semibold disabled:opacity-40 shrink-0"
+                    className="px-2.5 py-1 rounded text-[10px] font-semibold disabled:opacity-40 shrink-0"
                     style={{ background: 'var(--accent)', color: '#111' }}
                   >
                     + Add
                   </button>
                 </div>
-              )}
-            </div>
-
-            {centerBottomTab === 'notes' && noteAttachPath && (
-              <div
-                className="px-2 py-1 border-b flex items-center gap-2 text-[10px] shrink-0"
-                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-              >
-                {isImagePath(noteAttachPath) && noteThumbs[noteAttachPath] ? (
-                  <img
-                    src={noteThumbs[noteAttachPath]}
-                    alt={basename(noteAttachPath)}
-                    className="w-6 h-6 rounded object-cover border shrink-0"
-                    style={{ borderColor: 'var(--border-main)' }}
-                  />
-                ) : (
-                  <FileIcon size={12} className="shrink-0" style={{ color: 'var(--accent)' }} />
-                )}
-                <span className="truncate flex-1" title={noteAttachPath}>
-                  Attached: {basename(noteAttachPath)}
-                </span>
-                <button type="button" onClick={() => setNoteAttachPath('')} className="hover:text-rose-400">
-                  <X size={11} />
-                </button>
               </div>
-            )}
-
-            <div className="flex-1 overflow-y-auto p-2 space-y-1">
-              {centerBottomTab === 'notes' ? (
-                notes.length === 0 ? (
-                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    No timestamped notes yet.
+              <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+                {notes.length === 0 ? (
+                  <div className="text-[11px] p-1" style={{ color: 'var(--text-muted)' }}>
+                    No timestamped notes yet. Attach GIFs/files from the picker or the Assets tab.
                   </div>
                 ) : (
                   notes.map((n) => (
                     <div
                       key={n.id}
-                      className="w-full px-2 py-1 rounded text-[11px] flex items-center gap-2"
-                      style={{ background: 'var(--bg-app)' }}
+                      className="w-full px-2 py-1.5 rounded-lg border text-[11px] flex items-start gap-2"
+                      style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
                     >
                       <button
                         type="button"
                         onClick={() => {
                           if (videoRef.current) videoRef.current.currentTime = n.timestampSec;
                         }}
-                        className="flex-1 min-w-0 flex items-center gap-2 text-left hover:opacity-85"
+                        className="flex-1 min-w-0 text-left space-y-1 hover:opacity-85"
                       >
-                        <span
-                          className="font-mono text-[10px] shrink-0"
-                          style={{ color: 'var(--accent)' }}
-                        >
-                          {fmtTime(n.timestampSec)}
-                        </span>
-                        <span
-                          className={`text-[9px] uppercase px-1 rounded shrink-0 ${
-                            n.author === 'ai'
-                              ? 'bg-purple-500/20 text-purple-300'
-                              : 'bg-amber-500/20 text-amber-300'
-                          }`}
-                        >
-                          {n.author}/{n.kind}
-                        </span>
-                        {n.assetPath && (
+                        <div className="flex items-center gap-1.5">
                           <span
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenPath(n.assetPath!);
-                            }}
-                            title={`Open attachment: ${n.assetPath}`}
-                            className="shrink-0 cursor-pointer"
+                            className="font-mono text-[10px] shrink-0"
+                            style={{ color: 'var(--accent)' }}
                           >
-                            {isImagePath(n.assetPath) && noteThumbs[n.assetPath] ? (
-                              <img
-                                src={noteThumbs[n.assetPath]}
-                                alt={basename(n.assetPath)}
-                                className="w-7 h-7 rounded object-cover border"
-                                style={{ borderColor: 'var(--border-main)' }}
-                              />
-                            ) : /\.(mp3|wav|m4a|ogg)$/i.test(n.assetPath) ? (
-                              <span
-                                className="w-7 h-7 rounded border flex items-center justify-center"
-                                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                              >
-                                <FileAudio size={12} style={{ color: 'var(--accent)' }} />
-                              </span>
-                            ) : (
-                              <span
-                                className="px-1.5 py-0.5 rounded border text-[9px] flex items-center gap-1"
-                                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                              >
-                                <FileIcon size={10} /> {basename(n.assetPath).slice(0, 12)}
-                              </span>
-                            )}
+                            {fmtTime(n.timestampSec)}
                           </span>
-                        )}
-                        <span className="truncate">{n.text}</span>
+                          <span
+                            className={`text-[9px] uppercase px-1 rounded shrink-0 ${
+                              n.author === 'ai'
+                                ? 'bg-purple-500/20 text-purple-300'
+                                : 'bg-amber-500/20 text-amber-300'
+                            }`}
+                          >
+                            {n.author}/{n.kind}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 min-w-0">
+                          {n.assetPath && (
+                            <span
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenPath(n.assetPath!);
+                              }}
+                              title={`Open attachment: ${n.assetPath}`}
+                              className="shrink-0 cursor-pointer"
+                            >
+                              {isImagePath(n.assetPath) && noteThumbs[n.assetPath] ? (
+                                <img
+                                  src={noteThumbs[n.assetPath]}
+                                  alt={basename(n.assetPath)}
+                                  className="w-8 h-8 rounded object-cover border"
+                                  style={{ borderColor: 'var(--border-main)' }}
+                                />
+                              ) : /\.(mp3|wav|m4a|ogg)$/i.test(n.assetPath) ? (
+                                <span
+                                  className="w-8 h-8 rounded border flex items-center justify-center"
+                                  style={{
+                                    borderColor: 'var(--border-main)',
+                                    background: 'var(--bg-app)',
+                                  }}
+                                >
+                                  <FileAudio size={13} style={{ color: 'var(--accent)' }} />
+                                </span>
+                              ) : (
+                                <span
+                                  className="px-1.5 py-0.5 rounded border text-[9px] flex items-center gap-1"
+                                  style={{
+                                    borderColor: 'var(--border-main)',
+                                    background: 'var(--bg-app)',
+                                  }}
+                                >
+                                  <FileIcon size={10} /> {basename(n.assetPath).slice(0, 12)}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          <span className="break-words text-[11px]">{n.text}</span>
+                        </div>
                       </button>
                       <button
                         type="button"
@@ -1873,9 +2068,13 @@ export function EditorView({
                       </button>
                     </div>
                   ))
-                )
-              ) : clipCaptions.length === 0 ? (
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                )}
+              </div>
+            </div>
+          ) : rightTab === 'captions' ? (
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {clipCaptions.length === 0 ? (
+                <div className="text-[11px] p-1" style={{ color: 'var(--text-muted)' }}>
                   No Clips Studio captions attached to this clip. Create captions in Clips Studio
                   before importing.
                 </div>
@@ -1890,71 +2089,32 @@ export function EditorView({
                         setPlayerTab('clip');
                         if (videoRef.current) videoRef.current.currentTime = ln.startSec;
                       }}
-                      className="w-full text-left px-2 py-1 rounded text-[11px] flex items-center gap-2 hover:opacity-85"
+                      className="w-full text-left px-2 py-1.5 rounded-lg text-[11px] flex items-start gap-2 hover:opacity-85 border"
                       style={{
-                        background: active ? 'var(--accent-soft)' : 'var(--bg-app)',
+                        background: active ? 'var(--accent-soft)' : 'var(--bg-card)',
+                        borderColor: active ? 'var(--accent)' : 'var(--border-main)',
                       }}
                     >
                       <span
-                        className="font-mono text-[10px] shrink-0"
+                        className="font-mono text-[10px] shrink-0 mt-0.5"
                         style={{ color: 'var(--accent)' }}
                       >
                         {fmtTime(ln.startSec)}
                       </span>
-                      {ln.speaker && (
-                        <span className="text-[10px] shrink-0" style={{ color: 'var(--text-muted)' }}>
-                          {ln.speaker}:
-                        </span>
-                      )}
-                      <span className="truncate">{ln.text}</span>
+                      <span className="min-w-0 break-words">
+                        {ln.speaker && (
+                          <span className="text-[10px] mr-1 font-semibold" style={{ color: 'var(--text-muted)' }}>
+                            {ln.speaker}:
+                          </span>
+                        )}
+                        {ln.text}
+                      </span>
                     </button>
                   );
                 })
               )}
             </div>
-          </div>
-        </div>
-
-        {/* Right Drag Handle */}
-        <div
-          onMouseDown={(e) => startResize('right', e)}
-          className="w-1 shrink-0 cursor-col-resize hover:bg-sky-400/50 transition-colors border-r"
-          style={{ borderColor: 'var(--border-main)' }}
-          title="Drag to resize AI Director pane"
-        />
-
-        {/* Right Pane: Interactive Brief Chat / Quick Tweaks */}
-        <div
-          className="flex flex-col shrink-0 min-h-0 overflow-hidden"
-          style={{ width: layout.rightW, background: 'var(--bg-sidebar)' }}
-        >
-          <div
-            className="p-1.5 border-b grid grid-cols-2 gap-1 shrink-0"
-            style={{ borderColor: 'var(--border-main)' }}
-          >
-            {(
-              [
-                { id: 'chat', label: 'Director Chat', icon: <MessageSquare size={11} /> },
-                { id: 'tweaks', label: 'Quick Tweaks', icon: <Sliders size={11} /> },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setRightTab(t.id)}
-                className="px-2 py-1.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1"
-                style={{
-                  background: rightTab === t.id ? 'var(--bg-card)' : 'transparent',
-                  color: rightTab === t.id ? 'var(--accent)' : 'var(--text-muted)',
-                }}
-              >
-                {t.icon}
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          {rightTab === 'chat' ? (
+          ) : rightTab === 'chat' ? (
             <div className="flex-1 flex flex-col min-h-0">
               {/* AI Studio-style Pulse Box */}
               <div
@@ -2653,22 +2813,129 @@ export function EditorView({
                 className="w-full px-3 py-1.5 rounded-lg border text-xs outline-none"
                 style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
               />
-              <div className="flex gap-2">
-                {(['9:16', '16:9'] as EditorFormatMode[]).map((fmt) => (
+              <div className="space-y-1">
+                <div className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: 'var(--text-muted)' }}>
+                  Project Location
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono truncate flex items-center gap-1.5"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+                    title={newProjLocation || defaultProjectsDir}
+                  >
+                    <FolderOpen size={12} className="shrink-0" />
+                    <span className="truncate">{newProjLocation || defaultProjectsDir || 'Default location'}</span>
+                  </div>
                   <button
-                    key={fmt}
                     type="button"
-                    onClick={() => setNewProjFormat(fmt)}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium"
+                    onClick={async () => {
+                      try {
+                        const chosen = await api.editorPickProjectDir(
+                          newProjLocation || defaultProjectsDir
+                        );
+                        if (chosen) setNewProjLocation(chosen);
+                      } catch (err: any) {
+                        setErrorMsg(err?.message || String(err));
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border text-[11px] font-medium hover:opacity-85 shrink-0"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                  >
+                    Browse
+                  </button>
+                  {defaultProjectsDir && newProjLocation && newProjLocation !== defaultProjectsDir && (
+                    <button
+                      type="button"
+                      onClick={() => setNewProjLocation(defaultProjectsDir)}
+                      className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
+                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                      title="Reset to default projects folder"
+                    >
+                      <RotateCcw size={12} />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <div className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: 'var(--text-muted)' }}>
+                  Aspect Ratio
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {ASPECT_PRESETS.map((pr) => {
+                    const active = !newProjCustomMode && newProjFormat === pr.id;
+                    return (
+                      <button
+                        key={pr.id}
+                        type="button"
+                        onClick={() => {
+                          setNewProjCustomMode(false);
+                          setNewProjFormat(pr.id);
+                        }}
+                        className="px-2 py-2 rounded-lg border flex flex-col items-center gap-1 text-[11px] hover:opacity-90"
+                        style={{
+                          background: active ? 'var(--accent-soft)' : 'var(--bg-app)',
+                          borderColor: active ? 'var(--accent)' : 'var(--border-main)',
+                          color: active ? 'var(--accent)' : 'var(--text-muted)',
+                        }}
+                      >
+                        <AspectRatioIcon w={pr.w} h={pr.h} size={20} />
+                        <span className="font-semibold leading-none">{pr.label}</span>
+                        <span className="text-[9px] opacity-75 leading-none">{pr.sub}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setNewProjCustomMode(true)}
+                    className="px-2 py-2 rounded-lg border flex flex-col items-center gap-1 text-[11px] hover:opacity-90"
                     style={{
-                      background: newProjFormat === fmt ? 'var(--accent-soft)' : 'var(--bg-app)',
-                      borderColor: newProjFormat === fmt ? 'var(--accent)' : 'var(--border-main)',
-                      color: newProjFormat === fmt ? 'var(--accent)' : 'var(--text-muted)',
+                      background: newProjCustomMode ? 'var(--accent-soft)' : 'var(--bg-app)',
+                      borderColor: newProjCustomMode ? 'var(--accent)' : 'var(--border-main)',
+                      color: newProjCustomMode ? 'var(--accent)' : 'var(--text-muted)',
                     }}
                   >
-                    {fmt === '9:16' ? '9:16 Short' : '16:9 Long-Form'}
+                    <AspectRatioIcon
+                      w={Number(newProjCustomW) || 1}
+                      h={Number(newProjCustomH) || 1}
+                      size={20}
+                      dashed
+                    />
+                    <span className="font-semibold leading-none">Custom</span>
+                    <span className="text-[9px] opacity-75 leading-none">W : H</span>
                   </button>
-                ))}
+                </div>
+                {newProjCustomMode && (
+                  <div className="flex items-center gap-2 pt-1 text-xs">
+                    <span style={{ color: 'var(--text-muted)' }}>Ratio:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={newProjCustomW}
+                      onChange={(e) => setNewProjCustomW(e.target.value)}
+                      placeholder="W"
+                      className="w-20 px-2 py-1 rounded border text-xs outline-none"
+                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                    />
+                    <span>:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={newProjCustomH}
+                      onChange={(e) => setNewProjCustomH(e.target.value)}
+                      placeholder="H"
+                      className="w-20 px-2 py-1 rounded border text-xs outline-none"
+                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                    />
+                    <span className="ml-auto flex items-center gap-1.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      <AspectRatioIcon
+                        w={Number(newProjCustomW) || 1}
+                        h={Number(newProjCustomH) || 1}
+                        size={18}
+                      />
+                      {newProjCustomW}:{newProjCustomH}
+                    </span>
+                  </div>
+                )}
               </div>
               <textarea
                 rows={4}

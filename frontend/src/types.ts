@@ -1654,7 +1654,7 @@ export interface BootstrapState {
   logsDir: string;
 }
 
-export type EditorFormatMode = '9:16' | '16:9';
+export type EditorFormatMode = '16:9' | '9:16' | '4:3' | '3:4' | '1:1' | (string & {});
 
 export interface EditorClipItem {
   id: string;

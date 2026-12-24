@@ -595,6 +595,15 @@ export const api = {
     format: EditorFormatMode,
     brief: string
   ): Promise<EditorProject> => getApp().EditorCreateProject(title, format, brief),
+  editorCreateProjectAt: (
+    title: string,
+    format: EditorFormatMode,
+    brief: string,
+    parentDir: string
+  ): Promise<EditorProject> => getApp().EditorCreateProjectAt(title, format, brief, parentDir),
+  editorGetDefaultProjectsDir: (): Promise<string> => getApp().EditorGetDefaultProjectsDir(),
+  editorPickProjectDir: (defaultDir: string): Promise<string> =>
+    getApp().EditorPickProjectDir(defaultDir),
   editorLoadProject: (projectId: string): Promise<EditorProject> =>
     getApp().EditorLoadProject(projectId),
   editorSaveProject: (project: EditorProject): Promise<void> =>

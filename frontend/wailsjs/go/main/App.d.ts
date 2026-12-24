@@ -97,9 +97,13 @@ export function EditorClearChat(arg1:string):Promise<Array<main.EditorChatMessag
 
 export function EditorCreateProject(arg1:string,arg2:editor.FormatMode,arg3:string):Promise<editor.Project>;
 
+export function EditorCreateProjectAt(arg1:string,arg2:editor.FormatMode,arg3:string,arg4:string):Promise<editor.Project>;
+
 export function EditorDeleteNote(arg1:string,arg2:string):Promise<Array<editor.Note>>;
 
 export function EditorGetBGM(arg1:string):Promise<main.EditorBGMConfig>;
+
+export function EditorGetDefaultProjectsDir():Promise<string>;
 
 export function EditorGetDraftPreviewURL(arg1:string,arg2:number):Promise<string>;
 
@@ -128,6 +132,8 @@ export function EditorPickBGM():Promise<string>;
 export function EditorPickLocalClips():Promise<Array<editor.ClipItem>>;
 
 export function EditorPickNoteAttachment():Promise<string>;
+
+export function EditorPickProjectDir(arg1:string):Promise<string>;
 
 export function EditorRecordLearning(arg1:editor.LearningEntry):Promise<void>;
 

@@ -10,6 +10,7 @@ import (
 	"short-flow/internal/clips"
 	"short-flow/internal/editor"
 	"short-flow/internal/tasks"
+	"sort"
 	"strings"
 	"time"
 )
@@ -21,12 +22,84 @@ func (a *App) ensureEditorSvc() (*editor.Service, error) {
 	return a.editorSvc, nil
 }
 
+func (a *App) editorProjectsIndexPath() string {
+	return filepath.Join(a.baseDir, "editor_projects_index.json")
+}
+
+func (a *App) loadEditorProjectsIndex() map[string]string {
+	idx := make(map[string]string)
+	if a.baseDir == "" {
+		return idx
+	}
+	raw, err := os.ReadFile(a.editorProjectsIndexPath())
+	if err == nil {
+		_ = json.Unmarshal(raw, &idx)
+	}
+	return idx
+}
+
+func (a *App) saveEditorProjectsIndex(idx map[string]string) error {
+	path := a.editorProjectsIndexPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (a *App) editorSvcForProject(projectID string) (*editor.Service, error) {
+	defSvc, err := a.ensureEditorSvc()
+	if err != nil {
+		return nil, err
+	}
+	cleanID := strings.TrimSpace(projectID)
+	if cleanID == "" {
+		return defSvc, nil
+	}
+	idx := a.loadEditorProjectsIndex()
+	if customParent := strings.TrimSpace(idx[cleanID]); customParent != "" {
+		return editor.NewService(customParent, filepath.Join(a.baseDir, "skill")), nil
+	}
+	return defSvc, nil
+}
+
+// EditorGetDefaultProjectsDir returns the default parent folder for new AI Editor projects.
+func (a *App) EditorGetDefaultProjectsDir() string {
+	if a.baseDir == "" {
+		return ""
+	}
+	return filepath.Join(a.baseDir, "editor_projects")
+}
+
+// EditorPickProjectDir opens the native folder dialog to choose a parent directory for a new project.
+func (a *App) EditorPickProjectDir(defaultDir string) (string, error) {
+	if a.pickDir == nil {
+		return "", errors.New("directory picker unavailable")
+	}
+	start := strings.TrimSpace(defaultDir)
+	if start == "" {
+		start = a.EditorGetDefaultProjectsDir()
+	}
+	chosen, err := a.pickDir("Choose Project Location Folder", start)
+	if err != nil || strings.TrimSpace(chosen) == "" {
+		return "", err
+	}
+	return filepath.Clean(chosen), nil
+}
+
 // EditorGetKinocutStatus checks whether `kino` or `uvx` is available on PATH.
 func (a *App) EditorGetKinocutStatus() editor.KinocutStatus {
 	return editor.CheckKinocut(a.baseCtx())
 }
 
-// EditorListProjects lists all AI Editor projects ordered by most recently updated.
+// EditorListProjects lists all AI Editor projects (default + custom locations) ordered by most recently updated.
 func (a *App) EditorListProjects() ([]editor.Project, error) {
 	svc, err := a.ensureEditorSvc()
 	if err != nil {
@@ -36,16 +109,65 @@ func (a *App) EditorListProjects() ([]editor.Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	seen := make(map[string]bool, len(list))
+	for _, p := range list {
+		seen[p.ID] = true
+	}
+	skillDir := filepath.Join(a.baseDir, "skill")
+	for id, customParent := range a.loadEditorProjectsIndex() {
+		if seen[id] || strings.TrimSpace(customParent) == "" {
+			continue
+		}
+		customSvc := editor.NewService(customParent, skillDir)
+		if p, pErr := customSvc.LoadProject(id); pErr == nil {
+			seen[p.ID] = true
+			list = append(list, p)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].UpdatedAt.After(list[j].UpdatedAt) })
 	if list == nil {
 		return []editor.Project{}, nil
 	}
 	return list, nil
 }
 
-// EditorCreateProject creates a new AI Editor project directory with versions/ and cache/.
+func isValidAspectRatio(raw string) bool {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	s = strings.ReplaceAll(s, "x", ":")
+	parts := strings.Split(s, ":")
+	if len(parts) != 2 {
+		return false
+	}
+	var w, h float64
+	if _, err := fmt.Sscanf(strings.TrimSpace(parts[0]), "%f", &w); err != nil || w <= 0 {
+		return false
+	}
+	if _, err := fmt.Sscanf(strings.TrimSpace(parts[1]), "%f", &h); err != nil || h <= 0 {
+		return false
+	}
+	return true
+}
+
+func normalizeAspectRatio(raw string) string {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	s = strings.ReplaceAll(s, "x", ":")
+	parts := strings.Split(s, ":")
+	if len(parts) != 2 {
+		return strings.TrimSpace(raw)
+	}
+	return strings.TrimSpace(parts[0]) + ":" + strings.TrimSpace(parts[1])
+}
+
+// EditorCreateProject creates a new AI Editor project directory in the default location.
 // Remember: <EditorProject>/cache/ is strictly local and never synced to Google Drive.
 func (a *App) EditorCreateProject(title string, format editor.FormatMode, brief string) (editor.Project, error) {
-	svc, err := a.ensureEditorSvc()
+	return a.EditorCreateProjectAt(title, format, brief, "")
+}
+
+// EditorCreateProjectAt creates a new AI Editor project directory inside parentDir (or default if empty)
+// and indexes custom locations so all project operations resolve it transparently.
+func (a *App) EditorCreateProjectAt(title string, format editor.FormatMode, brief, parentDir string) (editor.Project, error) {
+	defSvc, err := a.ensureEditorSvc()
 	if err != nil {
 		return editor.Project{}, err
 	}
@@ -53,12 +175,34 @@ func (a *App) EditorCreateProject(title string, format editor.FormatMode, brief 
 	if title == "" {
 		return editor.Project{}, errors.New("project title cannot be empty")
 	}
-	return svc.CreateProject(title, format, brief)
+	defaultParent := filepath.Clean(a.EditorGetDefaultProjectsDir())
+	cleanParent := strings.TrimSpace(parentDir)
+	isCustom := false
+	svc := defSvc
+	if cleanParent != "" {
+		cleanParent = filepath.Clean(cleanParent)
+		if !strings.EqualFold(cleanParent, defaultParent) {
+			isCustom = true
+			svc = editor.NewService(cleanParent, filepath.Join(a.baseDir, "skill"))
+		}
+	}
+	proj, err := svc.CreateProject(title, format, brief)
+	if err != nil {
+		return editor.Project{}, err
+	}
+	if isCustom {
+		idx := a.loadEditorProjectsIndex()
+		idx[proj.ID] = cleanParent
+		if sErr := a.saveEditorProjectsIndex(idx); sErr != nil {
+			return proj, sErr
+		}
+	}
+	return proj, nil
 }
 
 // EditorLoadProject reads a project's project.json by projectID.
 func (a *App) EditorLoadProject(projectID string) (editor.Project, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return editor.Project{}, err
 	}
@@ -67,19 +211,19 @@ func (a *App) EditorLoadProject(projectID string) (editor.Project, error) {
 
 // EditorSaveProject persists project changes atomically.
 func (a *App) EditorSaveProject(p editor.Project) error {
-	svc, err := a.ensureEditorSvc()
-	if err != nil {
-		return err
-	}
 	if strings.TrimSpace(p.ID) == "" {
 		return errors.New("project id cannot be empty")
+	}
+	svc, err := a.editorSvcForProject(p.ID)
+	if err != nil {
+		return err
 	}
 	return svc.SaveProject(p)
 }
 
 // EditorReorderClips updates the clip sequence inside a scene and saves atomically.
 func (a *App) EditorReorderClips(projectID, sceneID string, orderedClipIDs []string) (editor.Project, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return editor.Project{}, err
 	}
@@ -88,7 +232,7 @@ func (a *App) EditorReorderClips(projectID, sceneID string, orderedClipIDs []str
 
 // EditorLoadNotes loads combined user and AI timestamped notes for a project.
 func (a *App) EditorLoadNotes(projectID string) ([]editor.Note, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +248,7 @@ func (a *App) EditorLoadNotes(projectID string) ([]editor.Note, error) {
 
 // EditorAddNote appends a timestamped note sorted by timestamp and returns the updated list.
 func (a *App) EditorAddNote(projectID string, n editor.Note) ([]editor.Note, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +285,7 @@ func (a *App) EditorSaveStyle(sp editor.StyleProfile) error {
 
 // EditorResolveDirectorContext builds the 3-layer prompt context (Wants -> Likes -> Might Like).
 func (a *App) EditorResolveDirectorContext(projectID string) (string, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return "", err
 	}
@@ -248,7 +392,7 @@ func readReceiptFailure(receiptPath string) string {
 
 // EditorGetDraftPreviewURL registers the newest local rendered MP4 for the given version with the 127.0.0.1 Range server.
 func (a *App) EditorGetDraftPreviewURL(projectID string, version int) string {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil || a.media == nil || version <= 0 {
 		return ""
 	}
@@ -268,7 +412,7 @@ func (a *App) EditorGetDraftPreviewURL(projectID string, version int) string {
 // EditorRenderVersion executes Kinocut workflow-render inside <projectDir>/versions so relative
 // workflow paths (sources/*, out/*) and v<N>.workflow.json resolve cleanly, then returns a 127.0.0.1 Range URL.
 func (a *App) EditorRenderVersion(projectID string, version int, resume bool) (string, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return "", err
 	}
@@ -384,7 +528,7 @@ type EditorChatMessage struct {
 
 // EditorGetProjectDir returns the absolute local directory path for an AI Editor project.
 func (a *App) EditorGetProjectDir(projectID string) string {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil || strings.TrimSpace(projectID) == "" {
 		return ""
 	}
@@ -416,7 +560,7 @@ func (a *App) EditorRegisterLocalMedia(localPath string) (string, error) {
 
 // EditorRemoveClip removes a clip from a scene, persists project.json, and returns the updated project.
 func (a *App) EditorRemoveClip(projectID, sceneID, clipID string) (editor.Project, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return editor.Project{}, err
 	}
@@ -489,7 +633,7 @@ func maxFloat(a, b float64) float64 {
 
 // EditorSaveClipCaptions persists imported Clips Studio captions beside the AI Editor project.
 func (a *App) EditorSaveClipCaptions(projectID, clipID string, lines []clips.CaptionLine) error {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return err
 	}
@@ -517,7 +661,7 @@ func (a *App) EditorSaveClipCaptions(projectID, clipID string, lines []clips.Cap
 
 // EditorLoadClipCaptions reads saved caption lines for an imported clip, returning an empty slice if none exist.
 func (a *App) EditorLoadClipCaptions(projectID, clipID string) ([]clips.CaptionLine, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -593,7 +737,7 @@ func editorBGMPath(svc *editor.Service, projectID string) string {
 
 // EditorGetBGM loads the project's background music configuration.
 func (a *App) EditorGetBGM(projectID string) EditorBGMConfig {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return EditorBGMConfig{VolumeDB: -18, Enabled: false}
 	}
@@ -606,7 +750,7 @@ func (a *App) EditorGetBGM(projectID string) EditorBGMConfig {
 
 // EditorSaveBGM saves the project's background music configuration atomically.
 func (a *App) EditorSaveBGM(projectID string, cfg EditorBGMConfig) error {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return err
 	}
@@ -654,7 +798,7 @@ func (a *App) EditorPickNoteAttachment() (string, error) {
 
 // EditorDeleteNote removes one note by ID from notes.json and returns the updated list.
 func (a *App) EditorDeleteNote(projectID, noteID string) ([]editor.Note, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -844,7 +988,7 @@ Do NOT wrap the file contents in markdown fences.
   "assistantMessage": "Clear, concise creator-facing explanation of the edit plan, provenance (Channel DNA vs. borrowed Reference), cuts, memes/SFX, or next action.",
   "briefUpdate": "optional updated project brief string if refined",
   "vibeUpdate": "optional vibe slug (e.g. gaming_fail, hype_clutch, chat_roast, storytime, tutorial)",
-  "formatUpdate": "optional '9:16' or '16:9'",
+  "formatUpdate": "optional aspect ratio e.g. '9:16', '16:9', '4:3', '3:4', '1:1', or custom 'W:H'",
   "notes": [
     {"timestampSec": 0.0, "author": "ai", "kind": "cut|caption|meme|sfx|feedback", "text": "Concise change marker"}
   ],
@@ -901,7 +1045,7 @@ func starterBriefPrompt(p editor.Project) EditorChatMessage {
 // EditorSendBriefTurn runs a REAL AI Director agent turn via a.agentRunner (resuming headConversationId),
 // streams live progress to AI Pulse, applies notes/brief/workflowSpec updates, and optionally renders the draft MP4.
 func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue string) (EditorBriefTurnResult, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return EditorBriefTurnResult{}, err
 	}
@@ -930,8 +1074,8 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 	if optionKind == "vibe" && optionValue != "" {
 		p.Vibe = optionValue
 		_ = svc.SaveProject(p)
-	} else if optionKind == "format" && (optionValue == "9:16" || optionValue == "16:9") {
-		p.Format = editor.FormatMode(optionValue)
+	} else if optionKind == "format" && isValidAspectRatio(optionValue) {
+		p.Format = editor.FormatMode(normalizeAspectRatio(optionValue))
 		_ = svc.SaveProject(p)
 	}
 
@@ -1103,8 +1247,8 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 	if strings.TrimSpace(parsed.VibeUpdate) != "" {
 		p.Vibe = strings.TrimSpace(parsed.VibeUpdate)
 	}
-	if parsed.FormatUpdate == "9:16" || parsed.FormatUpdate == "16:9" {
-		p.Format = editor.FormatMode(parsed.FormatUpdate)
+	if isValidAspectRatio(parsed.FormatUpdate) {
+		p.Format = editor.FormatMode(normalizeAspectRatio(parsed.FormatUpdate))
 	}
 
 	// Apply AI timeline change markers into notes.json (deduplicating identical existing notes)
@@ -1249,7 +1393,7 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 
 // EditorLoadChat loads persistent AI Director chat history for a project (seeding starter options if empty).
 func (a *App) EditorLoadChat(projectID string) ([]EditorChatMessage, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1282,7 +1426,7 @@ func (a *App) EditorLoadChat(projectID string) ([]EditorChatMessage, error) {
 
 // EditorClearChat resets the project's Brief/Director chat and resume state back to the starter question.
 func (a *App) EditorClearChat(projectID string) ([]EditorChatMessage, error) {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1301,7 +1445,7 @@ func (a *App) EditorClearChat(projectID string) ([]EditorChatMessage, error) {
 
 // EditorLoadDirectorState returns the last persisted Pulse state & conversation ID for a project.
 func (a *App) EditorLoadDirectorState(projectID string) EditorDirectorState {
-	svc, err := a.ensureEditorSvc()
+	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return EditorDirectorState{}
 	}

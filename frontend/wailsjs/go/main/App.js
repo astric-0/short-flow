@@ -162,12 +162,20 @@ export function EditorCreateProject(arg1, arg2, arg3) {
   return window['go']['main']['App']['EditorCreateProject'](arg1, arg2, arg3);
 }
 
+export function EditorCreateProjectAt(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['EditorCreateProjectAt'](arg1, arg2, arg3, arg4);
+}
+
 export function EditorDeleteNote(arg1, arg2) {
   return window['go']['main']['App']['EditorDeleteNote'](arg1, arg2);
 }
 
 export function EditorGetBGM(arg1) {
   return window['go']['main']['App']['EditorGetBGM'](arg1);
+}
+
+export function EditorGetDefaultProjectsDir() {
+  return window['go']['main']['App']['EditorGetDefaultProjectsDir']();
 }
 
 export function EditorGetDraftPreviewURL(arg1, arg2) {
@@ -224,6 +232,10 @@ export function EditorPickLocalClips() {
 
 export function EditorPickNoteAttachment() {
   return window['go']['main']['App']['EditorPickNoteAttachment']();
+}
+
+export function EditorPickProjectDir(arg1) {
+  return window['go']['main']['App']['EditorPickProjectDir'](arg1);
 }
 
 export function EditorRecordLearning(arg1) {

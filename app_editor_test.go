@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"short-flow/internal/editor"
 	"strings"
 	"testing"
 	"time"
@@ -41,5 +42,34 @@ func TestResolveEditorDraftPathPrefersNewestAndWorkflowOutputs(t *testing.T) {
 	got := resolveEditorDraftPath(dir, 1)
 	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(customOut)) {
 		t.Fatalf("expected newest workflow output %q, got %q", customOut, got)
+	}
+}
+
+func TestEditorCreateProjectAtCustomLocation(t *testing.T) {
+	base := t.TempDir()
+	customParent := filepath.Join(t.TempDir(), "my-videos")
+	a := &App{
+		baseDir:   base,
+		editorSvc: editor.NewService(filepath.Join(base, "editor_projects"), filepath.Join(base, "skill")),
+	}
+	proj, err := a.EditorCreateProjectAt("Custom Ratio Cut", editor.FormatMode("4:5"), "hook fast", customParent)
+	if err != nil {
+		t.Fatalf("EditorCreateProjectAt: %v", err)
+	}
+	if proj.Format != "4:5" {
+		t.Fatalf("expected custom format 4:5, got %q", proj.Format)
+	}
+	gotDir := a.EditorGetProjectDir(proj.ID)
+	wantDir := filepath.Join(customParent, proj.ID)
+	if !strings.EqualFold(filepath.Clean(gotDir), filepath.Clean(wantDir)) {
+		t.Fatalf("expected project dir %q, got %q", wantDir, gotDir)
+	}
+	list, err := a.EditorListProjects()
+	if err != nil || len(list) != 1 || list[0].ID != proj.ID {
+		t.Fatalf("expected custom project in EditorListProjects, got %+v (err=%v)", list, err)
+	}
+	loaded, err := a.EditorLoadProject(proj.ID)
+	if err != nil || loaded.Title != "Custom Ratio Cut" {
+		t.Fatalf("EditorLoadProject failed: %+v (err=%v)", loaded, err)
 	}
 }
