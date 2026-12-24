@@ -2,7 +2,7 @@ import React from 'react';
 
 export type LeftTab = 'clips' | 'assets';
 export type RightTab = 'chat' | 'notes' | 'captions' | 'tweaks';
-export type PlayerTab = 'draft' | 'clip';
+export type PlayerTab = 'draft' | 'clip' | 'studio';
 
 export interface EditorPulseEvent {
   id: string;

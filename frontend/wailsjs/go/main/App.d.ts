@@ -107,6 +107,10 @@ export function EditorGetDefaultProjectsDir():Promise<string>;
 
 export function EditorGetDraftPreviewURL(arg1:string,arg2:number):Promise<string>;
 
+export function EditorGetHyperFramesSelection(arg1:string):Promise<string>;
+
+export function EditorGetHyperFramesStatus(arg1:string):Promise<editor.HyperFramesStatus>;
+
 export function EditorGetKinocutStatus():Promise<editor.KinocutStatus>;
 
 export function EditorGetProjectDir(arg1:string):Promise<string>;
@@ -141,6 +145,8 @@ export function EditorRegisterLocalMedia(arg1:string):Promise<string>;
 
 export function EditorRemoveClip(arg1:string,arg2:string,arg3:string):Promise<editor.Project>;
 
+export function EditorRenderHyperFrames(arg1:string,arg2:number):Promise<string>;
+
 export function EditorRenderVersion(arg1:string,arg2:number,arg3:boolean):Promise<string>;
 
 export function EditorReorderClips(arg1:string,arg2:string,arg3:Array<string>):Promise<editor.Project>;
@@ -158,6 +164,8 @@ export function EditorSaveProject(arg1:editor.Project):Promise<void>;
 export function EditorSaveStyle(arg1:editor.StyleProfile):Promise<void>;
 
 export function EditorSendBriefTurn(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.EditorBriefTurnResult>;
+
+export function EditorStartHyperFramesPreview(arg1:string):Promise<editor.HyperFramesStatus>;
 
 export function EnqueueProjectClipDownloads(arg1:string,arg2:Array<string>,arg3:number):Promise<clips.DownloadState>;
 

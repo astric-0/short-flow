@@ -12,6 +12,7 @@ import type {
   EditorDirectorState,
   EditorFormatMode,
   EditorImportableClip,
+  EditorHyperFramesStatus,
   EditorKinocutStatus,
   EditorNote,
   EditorProgressEvent,
@@ -74,6 +75,8 @@ export function EditorView({
 
   const [styles, setStyles] = useState<EditorStyleProfile[]>([]);
   const [kinocut, setKinocut] = useState<EditorKinocutStatus | null>(null);
+  const [hfStatus, setHfStatus] = useState<EditorHyperFramesStatus | null>(null);
+  const [hfLaunching, setHfLaunching] = useState(false);
   const [activeVersion, setActiveVersion] = useState(1);
 
   const [playerTab, setPlayerTab] = useState<PlayerTab>('clip');
@@ -442,6 +445,49 @@ export function EditorView({
       setErrorMsg(err?.message || String(err));
       setStatusMsg('');
       pushPulseEvent(`Render failed: ${err?.message || String(err)}`, 'Render error');
+    } finally {
+      setRendering(false);
+    }
+  };
+
+  const handleLaunchHyperFrames = async () => {
+    if (!activeProject) return;
+    setHfLaunching(true);
+    setErrorMsg('');
+    pushPulseEvent('Starting HyperFrames Studio preview server...', 'Launching HyperFrames');
+    try {
+      const st = await api.editorStartHyperFramesPreview(activeProject.id);
+      setHfStatus(st);
+      if (st.previewUrl) {
+        setPlayerTab('studio');
+        pushPulseEvent(`HyperFrames Studio ready at ${st.previewUrl}`, 'Idle');
+      } else {
+        pushPulseEvent(st.detail || 'HyperFrames Studio did not return a preview URL', 'Idle');
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || String(err));
+      pushPulseEvent(`HyperFrames error: ${err?.message || String(err)}`, 'Error');
+    } finally {
+      setHfLaunching(false);
+    }
+  };
+
+  const handleRenderHyperFrames = async () => {
+    if (!activeProject) return;
+    setRendering(true);
+    setErrorMsg('');
+    pushPulseEvent(`Rendering HyperFrames v${activeVersion} MP4...`, 'Rendering MP4');
+    try {
+      const url = await api.editorRenderHyperFrames(activeProject.id, activeVersion);
+      if (url) {
+        setDraftPreviewUrl(url);
+        setPlayerTab('draft');
+      }
+      setStatusMsg(`Rendered HyperFrames v${activeVersion} MP4.`);
+      pushPulseEvent(`HyperFrames v${activeVersion} render complete`, 'Idle');
+    } catch (err: any) {
+      setErrorMsg(err?.message || String(err));
+      pushPulseEvent(`HyperFrames render error: ${err?.message || String(err)}`, 'Error');
     } finally {
       setRendering(false);
     }
@@ -964,6 +1010,10 @@ export function EditorView({
           safeTop={safeTop}
           safeBottom={safeBottom}
           safeRight={safeRight}
+          hfStatus={hfStatus}
+          hfLaunching={hfLaunching}
+          onLaunchHyperFrames={handleLaunchHyperFrames}
+          onRenderHyperFrames={handleRenderHyperFrames}
           pushPulseEvent={pushPulseEvent}
           setErrorMsg={setErrorMsg}
         />

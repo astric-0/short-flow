@@ -26,6 +26,7 @@ import type {
   EditorDirectorState,
   EditorFormatMode,
   EditorImportableClip,
+  EditorHyperFramesStatus,
   EditorKinocutStatus,
   EditorLearningEntry,
   EditorNote,
@@ -589,6 +590,14 @@ export const api = {
   draftSkillWithAI: (req: SkillAuthorRequest): Promise<SkillAuthorDraft> =>
     getApp().DraftSkillWithAI(req),
   editorGetKinocutStatus: (): Promise<EditorKinocutStatus> => getApp().EditorGetKinocutStatus(),
+  editorGetHyperFramesStatus: (projectId: string): Promise<EditorHyperFramesStatus> =>
+    getApp().EditorGetHyperFramesStatus(projectId),
+  editorStartHyperFramesPreview: (projectId: string): Promise<EditorHyperFramesStatus> =>
+    getApp().EditorStartHyperFramesPreview(projectId),
+  editorGetHyperFramesSelection: (projectId: string): Promise<string> =>
+    getApp().EditorGetHyperFramesSelection(projectId),
+  editorRenderHyperFrames: (projectId: string, version: number): Promise<string> =>
+    getApp().EditorRenderHyperFrames(projectId, version),
   editorListProjects: (): Promise<EditorProject[]> => getApp().EditorListProjects(),
   editorCreateProject: (
     title: string,

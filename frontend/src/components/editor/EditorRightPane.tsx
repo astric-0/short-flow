@@ -123,7 +123,7 @@ export function EditorRightPane({
   handleSaveBaseStyleTweak,
   onOpenPath,
 }: EditorRightPaneProps) {
-  const [pulseOpen, setPulseOpen] = useState(true);
+  const [pulseOpen, setPulseOpen] = useState(false);
 
   return (
   <div

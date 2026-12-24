@@ -1802,6 +1802,15 @@ export interface EditorKinocutStatus {
   detail?: string;
 }
 
+export interface EditorHyperFramesStatus {
+  installed: boolean;
+  command?: string;
+  workspaceDir?: string;
+  previewUrl?: string;
+  running: boolean;
+  detail?: string;
+}
+
 export interface EditorImportableClip {
   id: string;
   title: string;

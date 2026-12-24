@@ -119,3 +119,27 @@ func TestAspectRatioAndIndexAndSidecars(t *testing.T) {
 		t.Fatalf("expected enabled=true, got %+v", out)
 	}
 }
+
+func TestHyperFramesDirAndURLParsing(t *testing.T) {
+	dir := filepath.Join("C:", "proj")
+	want := filepath.Join(dir, "cache", "hf")
+	if got := HyperFramesDir(dir); got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+	sample := "Studio ready at http://127.0.0.1:4311/?hf_key=abc123#project/demo."
+	if got := extractHyperFramesURL(sample); got != "http://127.0.0.1:4311/?hf_key=abc123#project/demo" {
+		t.Fatalf("unexpected extracted URL: %q", got)
+	}
+	multi := "Server http://127.0.0.1:4311/ and studio http://127.0.0.1:4311/?hf_key=xyz789"
+	if got := extractHyperFramesURL(multi); got != "http://127.0.0.1:4311/?hf_key=xyz789" {
+		t.Fatalf("expected hf_key URL preferred, got %q", got)
+	}
+	jsonOut := `{"url":"http://127.0.0.1:4311/","previewUrl":"http://127.0.0.1:4311/preview","studioUrl":"http://127.0.0.1:4311/?hf_key=secret"}`
+	if got := parseHyperFramesStudioURL(jsonOut); got != "http://127.0.0.1:4311/?hf_key=secret" {
+		t.Fatalf("expected studioUrl preferred, got %q", got)
+	}
+	nestedJSON := `{"schemaVersion":1,"ok":true,"result":{"serverUrl":"http://127.0.0.1:3002","studioUrl":"http://127.0.0.1:3002/?hf_key=abc#project/hf"}}`
+	if got := parseHyperFramesStudioURL(nestedJSON); got != "http://127.0.0.1:3002/?hf_key=abc#project/hf" {
+		t.Fatalf("expected nested result.studioUrl, got %q", got)
+	}
+}

@@ -1480,6 +1480,28 @@ export namespace editor {
 	        this.framingPreset = source["framingPreset"];
 	    }
 	}
+	export class HyperFramesStatus {
+	    installed: boolean;
+	    command?: string;
+	    workspaceDir?: string;
+	    previewUrl?: string;
+	    running: boolean;
+	    detail?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HyperFramesStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.installed = source["installed"];
+	        this.command = source["command"];
+	        this.workspaceDir = source["workspaceDir"];
+	        this.previewUrl = source["previewUrl"];
+	        this.running = source["running"];
+	        this.detail = source["detail"];
+	    }
+	}
 	export class KinocutStatus {
 	    installed: boolean;
 	    command: string;

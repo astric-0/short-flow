@@ -106,3 +106,16 @@ Before writing the workflow spec, present a concise bullet plan to the user show
 - Every ~15–20 new entries, distill recurring rules into a compact (~400 token) `skill/editing-playbook.md` so prompt token usage stays flat forever.
 - **Auto-Graduation:** If a borrowed trait from `ref-<slug>` is approved across 3+ consecutive projects, suggest promoting that trait into `channel-dna.json` (only update `channel-dna.json` after user confirmation).
 - **Retention Backfill:** When an uploaded Short is later audited via YouTube Analytics, correlate timestamps of approved memes/hooks against `audienceWatchRatio` to refine `vibeRules`.
+
+---
+
+## MODE B (HYBRID): Kinocut + HyperFrames Visual Layer
+
+When building Shorts or Long-Form edits with expressive captions, memes, titles, or transitions:
+1. **Kinocut / FFmpeg (Raw Media Prep):** Use Kinocut for dead-air removal, loudness normalization (`-14 LUFS`), BGM ducking, and 9:16 facecam/gameplay framing.
+2. **HyperFrames (`<projectDir>/cache/hf/`):** Use HyperFrames for all visual polish—kinetic word-by-word captions, animated memes/GIFs, titles, and shader transitions.
+   - Pull from the ~450 ready-made visual blocks (`npx hyperframes add <item>`) before hand-coding complex animations.
+   - Read the user's clicked element in Studio with `npx hyperframes preview --context --json --context-fields selection` before editing a specific caption or overlay.
+   - Run `npx hyperframes lint` and `npx hyperframes check` to catch overlapping text or contrast issues before rendering.
+   - Keep `<projectDir>/cache/hf/` strictly local (never synced to Google Drive).
+   - Render final MP4s via `npx hyperframes render --output <path>`.

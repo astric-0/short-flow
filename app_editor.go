@@ -70,6 +70,61 @@ func (a *App) EditorGetKinocutStatus() editor.KinocutStatus {
 	return editor.CheckKinocut(a.baseCtx())
 }
 
+// EditorGetHyperFramesStatus checks HyperFrames CLI & Studio preview server status for projectID.
+func (a *App) EditorGetHyperFramesStatus(projectID string) editor.HyperFramesStatus {
+	projectDir := ""
+	if strings.TrimSpace(projectID) != "" {
+		if svc, err := a.editorSvcForProject(projectID); err == nil {
+			projectDir = svc.ProjectDir(strings.TrimSpace(projectID))
+		}
+	}
+	return editor.CheckHyperFrames(a.ctx, projectDir)
+}
+
+// EditorStartHyperFramesPreview ensures <projectDir>/cache/hf exists and launches the local HyperFrames Studio server.
+func (a *App) EditorStartHyperFramesPreview(projectID string) (editor.HyperFramesStatus, error) {
+	svc, err := a.editorSvcForProject(projectID)
+	if err != nil {
+		return editor.HyperFramesStatus{}, err
+	}
+	return editor.StartHyperFramesPreview(a.ctx, svc.ProjectDir(strings.TrimSpace(projectID)))
+}
+
+// EditorGetHyperFramesSelection returns the compact JSON selection context from the running HyperFrames Studio server.
+func (a *App) EditorGetHyperFramesSelection(projectID string) (string, error) {
+	svc, err := a.editorSvcForProject(projectID)
+	if err != nil {
+		return "", err
+	}
+	return editor.GetHyperFramesSelection(a.ctx, svc.ProjectDir(strings.TrimSpace(projectID)))
+}
+
+// EditorRenderHyperFrames renders the HyperFrames composition to cache/v<N>_draft.mp4 and returns its loopback preview URL.
+func (a *App) EditorRenderHyperFrames(projectID string, version int) (string, error) {
+	svc, err := a.editorSvcForProject(projectID)
+	if err != nil {
+		return "", err
+	}
+	if version <= 0 {
+		version = 1
+	}
+	cleanID := strings.TrimSpace(projectID)
+	projectDir := svc.ProjectDir(cleanID)
+	outPath := filepath.Join(projectDir, "cache", fmt.Sprintf("v%d_draft.mp4", version))
+	outLog, runErr := editor.RenderHyperFrames(a.baseCtx(), projectDir, outPath)
+	if runErr != nil {
+		return "", fmt.Errorf("HyperFrames render failed: %v (%s)", runErr, strings.TrimSpace(outLog))
+	}
+	if a.media != nil {
+		info, statErr := os.Stat(outPath)
+		if statErr == nil {
+			key := fmt.Sprintf("%s:v%d:hf:%d", cleanID, version, info.ModTime().UnixNano())
+			return a.media.RegisterSafe("editor", key, outPath), nil
+		}
+	}
+	return outPath, nil
+}
+
 // EditorListProjects lists all AI Editor projects (default + custom locations) ordered by most recently updated.
 func (a *App) EditorListProjects() ([]editor.Project, error) {
 	svc, err := a.ensureEditorSvc()
@@ -738,6 +793,7 @@ func buildEditorDirectorPrompt(
 		b.WriteString("- Ask at most 1 concise clarifying question ONLY if critical info is genuinely missing; otherwise proceed immediately to planning/building.\n")
 	}
 	fmt.Fprintf(&b, "- Project workspace dir: `%s`\n", projectDir)
+	fmt.Fprintf(&b, "- HyperFrames Studio workspace (local-only): `%s`\n", editor.HyperFramesDir(projectDir))
 	fmt.Fprintf(&b, "- Target version: `v%d` (spec will be written to `%s`)\n", targetVersion, filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", targetVersion)))
 	fmt.Fprintf(&b, "- Draft output target: `%s`\n", filepath.Join(projectDir, "cache", fmt.Sprintf("v%d_draft.mp4", targetVersion)))
 	fmt.Fprintf(&b, "- Kinocut CLI installed: %v", kino.Installed)

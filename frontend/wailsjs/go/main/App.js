@@ -182,6 +182,14 @@ export function EditorGetDraftPreviewURL(arg1, arg2) {
   return window['go']['main']['App']['EditorGetDraftPreviewURL'](arg1, arg2);
 }
 
+export function EditorGetHyperFramesSelection(arg1) {
+  return window['go']['main']['App']['EditorGetHyperFramesSelection'](arg1);
+}
+
+export function EditorGetHyperFramesStatus(arg1) {
+  return window['go']['main']['App']['EditorGetHyperFramesStatus'](arg1);
+}
+
 export function EditorGetKinocutStatus() {
   return window['go']['main']['App']['EditorGetKinocutStatus']();
 }
@@ -250,6 +258,10 @@ export function EditorRemoveClip(arg1, arg2, arg3) {
   return window['go']['main']['App']['EditorRemoveClip'](arg1, arg2, arg3);
 }
 
+export function EditorRenderHyperFrames(arg1, arg2) {
+  return window['go']['main']['App']['EditorRenderHyperFrames'](arg1, arg2);
+}
+
 export function EditorRenderVersion(arg1, arg2, arg3) {
   return window['go']['main']['App']['EditorRenderVersion'](arg1, arg2, arg3);
 }
@@ -284,6 +296,10 @@ export function EditorSaveStyle(arg1) {
 
 export function EditorSendBriefTurn(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['EditorSendBriefTurn'](arg1, arg2, arg3, arg4);
+}
+
+export function EditorStartHyperFramesPreview(arg1) {
+  return window['go']['main']['App']['EditorStartHyperFramesPreview'](arg1);
 }
 
 export function EnqueueProjectClipDownloads(arg1, arg2, arg3) {
