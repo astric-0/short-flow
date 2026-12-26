@@ -1,7 +1,8 @@
-import { useState, type DragEvent } from 'react';
+import { useState, type CSSProperties, type DragEvent } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronRight,
   Columns2,
@@ -24,6 +25,13 @@ import type {
   StudioBlueprintItem,
   StudioTurnAttachment,
 } from '../types';
+import {
+  ROLE_OPTIONS,
+  defaultModeForRole,
+  getRoleMeta,
+  inferRoleAndMode,
+  isCompositeOutputFilename,
+} from './studioRoles';
 
 const STYLE_PILLS: { id: string; label: string; tip: string; icon: typeof Sparkles }[] = [
   { id: 'auto', label: 'Auto', tip: 'Let the agent pick the strongest composition style', icon: Wand2 },
@@ -34,17 +42,12 @@ const STYLE_PILLS: { id: string; label: string; tip: string; icon: typeof Sparkl
   { id: 'clean-irl', label: 'Minimal', tip: 'Uncluttered single frame with subtle tag or no text', icon: Square },
 ];
 
-const ROLE_OPTIONS: { value: StudioBlueprintItem['role']; label: string }[] = [
-  { value: 'hero', label: 'Hero / Subject' },
-  { value: 'background', label: 'Background / Scene' },
-  { value: 'font_style', label: 'Font / Typography' },
-  { value: 'layout_reference', label: 'Layout / Sketch' },
-  { value: 'badge', label: 'Badge / Logo' },
-  { value: 'signature', label: 'Signature / Bar' },
-  { value: 'mood_reference', label: 'Color / Mood Ref' },
-];
-
 const MODE_OPTIONS: Record<string, { value: string; label: string }[]> = {
+  auto: [
+    { value: 'adapt', label: 'Use & Adapt' },
+    { value: 'exact', label: 'Keep As-Is' },
+    { value: 'inspo', label: 'Inspo Only' },
+  ],
   hero: [
     { value: 'adapt', label: 'Use & Adapt' },
     { value: 'exact', label: 'Keep As-Is' },
@@ -55,14 +58,33 @@ const MODE_OPTIONS: Record<string, { value: string; label: string }[]> = {
     { value: 'exact', label: 'Keep As-Is' },
     { value: 'inspo', label: 'Inspo Only' },
   ],
-  badge: [
-    { value: 'adapt', label: 'Use & Adapt' },
+  logo: [
     { value: 'exact', label: 'Keep As-Is' },
+    { value: 'adapt', label: 'Use & Adapt' },
+    { value: 'inspo', label: 'Inspo Only' },
+  ],
+  text_plate: [
+    { value: 'exact', label: 'Keep As-Is' },
+    { value: 'adapt', label: 'Use & Adapt' },
+    { value: 'inspo', label: 'Inspo Only' },
+  ],
+  badge: [
+    { value: 'exact', label: 'Keep As-Is' },
+    { value: 'adapt', label: 'Use & Adapt' },
     { value: 'inspo', label: 'Inspo Only' },
   ],
   signature: [
-    { value: 'adapt', label: 'Use & Adapt' },
     { value: 'exact', label: 'Keep As-Is' },
+    { value: 'adapt', label: 'Use & Adapt' },
+    { value: 'inspo', label: 'Inspo Only' },
+  ],
+  scrim: [
+    { value: 'exact', label: 'Keep As-Is' },
+    { value: 'adapt', label: 'Use & Adapt' },
+  ],
+  overlay: [
+    { value: 'exact', label: 'Keep As-Is' },
+    { value: 'adapt', label: 'Use & Adapt' },
     { value: 'inspo', label: 'Inspo Only' },
   ],
   font_style: [
@@ -109,6 +131,24 @@ const QUICK_CHIPS: Record<string, { key: string; label: string }[]> = {
     { key: 'subtle_glow', label: 'Subtle Glow' },
     { key: 'small_corner', label: 'Small Corner' },
   ],
+  logo: [
+    { key: 'remove_bg', label: 'Remove BG' },
+    { key: 'subtle_glow', label: 'Subtle Glow' },
+    { key: 'high_contrast', label: 'High Contrast' },
+  ],
+  text_plate: [
+    { key: 'remove_bg', label: 'Remove BG' },
+    { key: 'subtle_glow', label: 'Subtle Glow' },
+    { key: 'high_contrast', label: 'High Contrast' },
+  ],
+  scrim: [
+    { key: 'subtle_opacity', label: 'Subtle Opacity' },
+    { key: 'soft_blur', label: 'Soft Blur' },
+  ],
+  overlay: [
+    { key: 'remove_bg', label: 'Remove BG' },
+    { key: 'subtle_opacity', label: 'Subtle Opacity' },
+  ],
   signature: [
     { key: 'bottom_center', label: 'Bottom Center' },
     { key: 'subtle_opacity', label: 'Subtle Opacity' },
@@ -128,43 +168,31 @@ const RESULT_BADGE: Record<string, { label: string; cls: string }> = {
   flagged: { label: 'Flagged', cls: 'bg-amber-500/20 text-amber-200 border-amber-400/45' },
 };
 
-function defaultModeForRole(role: string): string {
-  switch (role) {
-    case 'badge':
-    case 'signature':
-      return 'exact';
-    case 'font_style':
-      return 'ai_render_style';
-    case 'layout_reference':
-      return 'explore';
-    case 'mood_reference':
-      return 'inspo';
-    default:
-      return 'adapt';
-  }
+const CHECKERBOARD_STYLE: CSSProperties = {
+  backgroundColor: '#12141a',
+  backgroundImage:
+    'linear-gradient(45deg, rgba(255,255,255,0.08) 25%, transparent 25%), linear-gradient(-45deg, rgba(255,255,255,0.08) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.08) 75%), linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.08) 75%)',
+  backgroundSize: '12px 12px',
+  backgroundPosition: '0 0, 0 6px, 6px -6px, -6px 0',
+};
+
+function normalizeComparePath(p?: string): string {
+  return (p || '').trim().replace(/\//g, '\\').toLowerCase();
 }
 
-function inferRoleAndMode(relPath: string, name: string): { role: StudioBlueprintItem['role']; mode: string } {
-  const hay = `${relPath} ${name}`.toLowerCase();
-  if (hay.includes('mascot') || hay.includes('character') || hay.includes('hero')) {
-    return { role: 'hero', mode: 'adapt' };
+function hasDistinctIsolatedResult(item: StudioBlueprintItem, compositePaths: string[]): boolean {
+  const res = item.result;
+  if (!res || !res.resultPath || !res.resultPreviewUrl) return false;
+  if (res.status !== 'adapted' && res.status !== 'generated') return false;
+  if (isCompositeOutputFilename(res.resultPath)) return false;
+  const rp = normalizeComparePath(res.resultPath);
+  if (!rp) return false;
+  const sp = normalizeComparePath(item.sourcePath);
+  if (sp && rp === sp) return false;
+  for (const cp of compositePaths) {
+    if (cp && normalizeComparePath(cp) === rp) return false;
   }
-  if (hay.includes('font') || hay.includes('typo')) {
-    return { role: 'font_style', mode: 'ai_render_style' };
-  }
-  if (hay.includes('signature') || hay.includes('watermark') || hay.includes('bottom_')) {
-    return { role: 'signature', mode: 'exact' };
-  }
-  if (hay.includes('logo') || hay.includes('badge') || hay.includes('sticker') || hay.includes('emote')) {
-    return { role: 'badge', mode: 'exact' };
-  }
-  if (hay.includes('sketch') || hay.includes('wireframe') || hay.includes('layout')) {
-    return { role: 'layout_reference', mode: 'explore' };
-  }
-  if (hay.includes('mood') || hay.includes('palette') || hay.includes('grade')) {
-    return { role: 'mood_reference', mode: 'inspo' };
-  }
-  return { role: 'background', mode: 'adapt' };
+  return true;
 }
 
 function makeItemId(): string {
@@ -174,19 +202,25 @@ function makeItemId(): string {
 interface StudioBlueprintBuilderProps {
   blueprint: StudioBlueprintInput | null;
   stagedAttachments?: StudioTurnAttachment[];
+  compositeOutputPaths?: string[];
+  hideEmptyAddFromAttached?: boolean;
   onChangeBlueprint: (next: StudioBlueprintInput | null) => void;
   onHydrateAsset?: (itemKey: string) => Promise<StudioTurnAttachment>;
   onResolveLocalURL?: (localPath: string) => Promise<string>;
   onRedoItem?: (item: StudioBlueprintItem) => void;
+  onRequestDeleteItem?: (item: StudioBlueprintItem) => void;
 }
 
 export function StudioBlueprintBuilder({
   blueprint,
   stagedAttachments = [],
+  compositeOutputPaths = [],
+  hideEmptyAddFromAttached = false,
   onChangeBlueprint,
   onHydrateAsset,
   onResolveLocalURL,
   onRedoItem,
+  onRequestDeleteItem,
 }: StudioBlueprintBuilderProps) {
   const [dropActive, setDropActive] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -231,7 +265,23 @@ export function StudioBlueprintBuilder({
   };
 
   const patchItem = (id: string, patch: Partial<StudioBlueprintItem>) => {
-    const nextItems = items.map((it) => (it.id === id ? { ...it, ...patch } : it));
+    const configKeys: (keyof StudioBlueprintItem)[] = [
+      'role',
+      'mode',
+      'tweaks',
+      'customText',
+      'placement',
+      'note',
+    ];
+    const hasConfigChange = configKeys.some((k) => k in patch);
+    const nextItems = items.map((it) => {
+      if (it.id !== id) return it;
+      const updated = { ...it, ...patch };
+      if (!it.locked && hasConfigChange && it.result) {
+        updated.result = { itemId: it.id, status: 'pending' };
+      }
+      return updated;
+    });
     updateBoard(style, nextItems);
   };
 
@@ -333,18 +383,20 @@ export function StudioBlueprintBuilder({
           <span>Drop files here or use + in Left Explorer</span>
         </div>
 
-        <div className="flex items-center justify-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setPickerOpen((o) => !o)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[9px] font-medium hover:opacity-85 cursor-pointer"
-            style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-          >
-            <Plus size={9} /> Add from Attached ({stagedAttachments.length})
-          </button>
-        </div>
+        {!(hideEmptyAddFromAttached && stagedAttachments.length === 0) && (
+          <div className="flex items-center justify-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPickerOpen((o) => !o)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[9px] font-medium hover:opacity-85 cursor-pointer"
+              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+            >
+              <Plus size={9} /> Add from Attached ({stagedAttachments.length})
+            </button>
+          </div>
+        )}
 
-        {pickerOpen && (
+        {pickerOpen && !(hideEmptyAddFromAttached && stagedAttachments.length === 0) && (
           <div
             className="rounded-lg border p-1.5 text-left space-y-1 max-h-36 overflow-y-auto"
             style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
@@ -383,16 +435,21 @@ export function StudioBlueprintBuilder({
             const modes = MODE_OPTIONS[it.role] ?? MODE_OPTIONS.background;
             const chips = it.mode === 'exact' ? [] : QUICK_CHIPS[it.role] ?? [];
             const res = it.result;
-            const resBadge = res ? RESULT_BADGE[res.status] ?? RESULT_BADGE.pending : null;
+            const isRefItem =
+              it.mode === 'inspo' ||
+              it.role === 'layout_reference' ||
+              it.role === 'mood_reference';
+            const resBadge = res
+              ? isRefItem
+                ? res.status === 'pending'
+                  ? RESULT_BADGE.pending
+                  : { label: 'Reference', cls: 'bg-slate-500/20 text-slate-200 border-slate-400/35' }
+                : RESULT_BADGE[res.status] ?? RESULT_BADGE.pending
+              : null;
             const isExpanded = Boolean(expandedIds[it.id]);
-            const roleLabel = ROLE_OPTIONS.find((r) => r.value === it.role)?.label || it.role;
+            const roleMeta = getRoleMeta(it.role);
             const modeLabel = modes.find((m) => m.value === it.mode)?.label || it.mode;
-            const hasDistinctResult = Boolean(
-              res?.resultPreviewUrl &&
-                (res.status === 'used_as_is' ||
-                  (res.resultPath &&
-                    res.resultPath.toLowerCase() !== (it.sourcePath || '').toLowerCase()))
-            );
+            const isAIOrigin = it.origin === 'ai';
 
             return (
               <div
@@ -447,15 +504,17 @@ export function StudioBlueprintBuilder({
                   >
                     <div className="text-[10px] font-semibold truncate">{it.sourceName}</div>
                     <div className="flex flex-wrap items-center gap-1 text-[8px]">
-                      <span
-                        className="px-1 py-0 rounded border font-medium"
-                        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                      >
-                        {roleLabel}
+                      <span className={`px-1 py-0 rounded font-medium ${roleMeta.badgeCls}`}>
+                        {roleMeta.label}
                       </span>
                       <span className="px-1 py-0 rounded bg-sky-500/15 text-sky-200 font-medium">
                         {modeLabel}
                       </span>
+                      {isAIOrigin && (
+                        <span className="px-1 py-0 rounded bg-violet-500/20 text-violet-200 border border-violet-400/35 font-semibold uppercase">
+                          AI
+                        </span>
+                      )}
                       {it.placement && it.placement !== 'auto' && (
                         <span className="px-1 py-0 rounded bg-purple-500/15 text-purple-200 capitalize">
                           {it.placement.replace(/_/g, '-')}
@@ -489,7 +548,13 @@ export function StudioBlueprintBuilder({
                     </button>
                     <button
                       type="button"
-                      onClick={() => updateBoard(style, items.filter((x) => x.id !== it.id))}
+                      onClick={() => {
+                        if (onRequestDeleteItem) {
+                          onRequestDeleteItem(it);
+                        } else {
+                          updateBoard(style, items.filter((x) => x.id !== it.id));
+                        }
+                      }}
                       className="p-1 rounded hover:bg-rose-500/20 text-rose-300/80 cursor-pointer"
                       title="Remove from Blueprint board"
                     >
@@ -497,44 +562,6 @@ export function StudioBlueprintBuilder({
                     </button>
                   </div>
                 </div>
-
-                {!isExpanded && hasDistinctResult && res && (
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t" style={{ borderColor: 'var(--border-main)' }}>
-                    <button
-                      type="button"
-                      onClick={() => setCompareItem(it)}
-                      className="flex items-center gap-1.5 text-[9px] cursor-pointer hover:opacity-85"
-                      title="Click to compare Before / After full size"
-                    >
-                      {it.sourcePreviewUrl && (
-                        <img
-                          src={it.sourcePreviewUrl}
-                          alt="Before"
-                          className="w-8 h-6 rounded object-cover border"
-                          style={{ borderColor: 'var(--border-main)' }}
-                        />
-                      )}
-                      <ArrowRight size={10} className="opacity-55" />
-                      <img
-                        src={res.resultPreviewUrl}
-                        alt="After"
-                        className="w-8 h-6 rounded object-cover border border-sky-400/50"
-                      />
-                      <span className="opacity-75">Before / After</span>
-                    </button>
-                    {onRedoItem && !it.locked && (
-                      <button
-                        type="button"
-                        onClick={() => onRedoItem(it)}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] hover:opacity-85 cursor-pointer shrink-0"
-                        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                        title="Redo only this item in composer"
-                      >
-                        <RotateCcw size={8} /> Redo
-                      </button>
-                    )}
-                  </div>
-                )}
 
                 {isExpanded && (
                   <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--border-main)' }}>
@@ -547,7 +574,7 @@ export function StudioBlueprintBuilder({
                           role: nextRole,
                           mode: defaultModeForRole(nextRole),
                           tweaks: [],
-                          placement: nextRole === 'hero' || nextRole === 'badge' ? 'auto' : '',
+                          placement: nextRole === 'hero' || nextRole === 'badge' || nextRole === 'logo' ? 'auto' : '',
                         });
                       }}
                       className="w-full rounded border px-1.5 py-0.5 text-[10px] outline-none disabled:opacity-50"
@@ -628,7 +655,7 @@ export function StudioBlueprintBuilder({
                   </div>
                 )}
 
-                {it.role === 'badge' && (
+                {(it.role === 'badge' || it.role === 'logo') && (
                   <div className="flex items-center gap-1 text-[9px]">
                     <span className="opacity-65 mr-0.5">Corner:</span>
                     {[
@@ -690,48 +717,192 @@ export function StudioBlueprintBuilder({
                   style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
                 />
 
-                {/* Live Input -> AI Result Comparison Strip */}
+                {/* AI Rationale (distinct from user Note) */}
+                {it.purpose && (!res?.summary || it.purpose !== res.summary) && (
+                  <div className="text-[9px] px-1.5 py-1 rounded border leading-snug" style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)', color: 'var(--text-muted)' }}>
+                    <span className="font-semibold text-violet-200">AI Purpose: </span>
+                    {it.purpose}
+                  </div>
+                )}
+
+                {/* Live Input -> AI Result Comparison Strip / AI Asset Preview (Expanded Only) */}
                 {res && resBadge && (() => {
-                  const hasDistinctResult =
-                    Boolean(res.resultPreviewUrl) &&
-                    (res.status === 'used_as_is' ||
-                      (Boolean(res.resultPath) &&
-                        res.resultPath!.toLowerCase() !== (it.sourcePath || '').toLowerCase()));
-                  return (
-                  <div
-                    className="rounded-lg border p-2 space-y-1.5"
-                    style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        {it.sourcePreviewUrl && (
-                          <img
-                            src={it.sourcePreviewUrl}
-                            alt="Your Input"
-                            className="w-8 h-8 rounded object-cover border"
-                            style={{ borderColor: 'var(--border-main)' }}
-                            title="Your Input"
-                          />
-                        )}
-                        <ArrowRight size={11} className="opacity-50" />
-                        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[8px] uppercase font-semibold ${resBadge.cls}`}>
-                          {res.status === 'flagged' && <AlertTriangle size={8} />}
-                          {resBadge.label}
-                        </span>
-                        {hasDistinctResult && (
-                          <>
-                            <ArrowRight size={11} className="opacity-50" />
+                  const hasIsolated = hasDistinctIsolatedResult(it, compositeOutputPaths);
+                  if (hasIsolated) {
+                    return (
+                      <div
+                        className="rounded-lg border p-2 space-y-1.5"
+                        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCompareItem(it)}
+                            className="flex items-center gap-2 cursor-pointer hover:opacity-90 text-left"
+                            title="Click to compare Before / After full size"
+                          >
+                            <div className="space-y-0.5 text-center">
+                              <div className="text-[8px] opacity-65">Your Input</div>
+                              {it.sourcePreviewUrl ? (
+                                <img
+                                  src={it.sourcePreviewUrl}
+                                  alt="Your Input"
+                                  className="w-12 h-9 rounded object-cover border"
+                                  style={{ borderColor: 'var(--border-main)' }}
+                                />
+                              ) : (
+                                <div className="w-12 h-9 rounded border flex items-center justify-center opacity-50" style={{ borderColor: 'var(--border-main)' }}>
+                                  <ImagePlus size={10} />
+                                </div>
+                              )}
+                            </div>
+                            <ArrowRight size={11} className="opacity-55 shrink-0 mt-3" />
+                            <div className="space-y-0.5 text-center">
+                              <div className="text-[8px] text-sky-300 font-medium">AI Result (isolated)</div>
+                              <div
+                                className="w-12 h-9 rounded overflow-hidden border border-sky-400/50"
+                                style={CHECKERBOARD_STYLE}
+                              >
+                                <img src={res.resultPreviewUrl} alt="AI Result" className="w-full h-full object-contain" />
+                              </div>
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => setCompareItem(it)}
-                              className="w-8 h-8 rounded overflow-hidden border cursor-pointer hover:opacity-90"
-                              style={{ borderColor: 'var(--border-main)' }}
-                              title="Click to compare Before / After full size"
+                              onClick={() => patchItem(it.id, { locked: !it.locked })}
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] cursor-pointer ${
+                                it.locked
+                                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                                  : 'opacity-75 hover:opacity-100'
+                              }`}
+                              style={!it.locked ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
+                              title={it.locked ? 'Unlock item' : 'Lock item'}
                             >
-                              <img src={res.resultPreviewUrl} alt="AI Result" className="w-full h-full object-cover" />
+                              {it.locked ? <Lock size={8} /> : <Unlock size={8} />}
+                              {it.locked ? 'Locked' : 'Lock'}
                             </button>
-                          </>
+                            {onRedoItem && !it.locked && (
+                              <button
+                                type="button"
+                                onClick={() => onRedoItem(it)}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] hover:opacity-85 cursor-pointer"
+                                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                                title="Redo only this item in composer"
+                              >
+                                <RotateCcw size={8} /> Redo
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {res.summary && (
+                          <div className="text-[9px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                            {res.summary}
+                          </div>
                         )}
+                      </div>
+                    );
+                  }
+
+                  // Standalone AI-created asset: show single clean checkerboard preview (no fake empty "Before").
+                  if (isAIOrigin && it.sourcePreviewUrl) {
+                    return (
+                      <div
+                        className="rounded-lg border p-2 space-y-1.5"
+                        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewImg({
+                                title: `AI Asset — ${it.sourceName}`,
+                                url: it.sourcePreviewUrl!,
+                                path: it.sourcePath,
+                              })
+                            }
+                            className="flex items-center gap-2 cursor-pointer hover:opacity-90 text-left min-w-0"
+                            title="Click to preview AI asset full size"
+                          >
+                            <div
+                              className="w-14 h-10 rounded overflow-hidden border border-violet-400/50 shrink-0"
+                              style={CHECKERBOARD_STYLE}
+                            >
+                              <img src={it.sourcePreviewUrl} alt={it.sourceName} className="w-full h-full object-contain" />
+                            </div>
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="text-[8px] text-violet-200 font-semibold uppercase">AI-Created Asset</div>
+                              <div className="text-[9px] truncate" style={{ color: 'var(--text-muted)' }}>
+                                {it.purpose || res.summary || 'Generated for this composition'}
+                              </div>
+                            </div>
+                          </button>
+                          {onRedoItem && !it.locked && (
+                            <button
+                              type="button"
+                              onClick={() => onRedoItem(it)}
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] hover:opacity-85 cursor-pointer shrink-0"
+                              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                              title="Redo only this item in composer"
+                            >
+                              <RotateCcw size={8} /> Redo
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const isReferenceOnly =
+                    it.mode === 'inspo' ||
+                    it.role === 'layout_reference' ||
+                    it.role === 'mood_reference';
+                  const isPending = res.status === 'pending';
+                  const isFlagged = res.status === 'flagged';
+
+                  const statusPrefix = isPending
+                    ? 'Pending next turn'
+                    : isReferenceOnly
+                      ? 'Reference only — no pixels placed'
+                      : isFlagged
+                        ? 'Flagged'
+                        : res.status === 'adapted'
+                          ? 'Used & adapted in Photopea'
+                          : 'Used directly in Photopea';
+
+                  const toneCls = isFlagged
+                    ? 'border-amber-400/40 bg-amber-500/[0.06]'
+                    : '';
+                  const labelCls = isFlagged
+                    ? 'text-amber-200'
+                    : isPending || isReferenceOnly
+                      ? 'text-slate-200'
+                      : 'text-emerald-200';
+
+                  return (
+                    <div
+                      className={`rounded-lg border px-2 py-1.5 flex items-center justify-between gap-2 ${toneCls}`}
+                      style={
+                        !isFlagged
+                          ? { borderColor: 'var(--border-main)', background: 'var(--bg-card)' }
+                          : undefined
+                      }
+                    >
+                      <div className="flex items-start gap-1.5 min-w-0 text-[9px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                        {isFlagged ? (
+                          <AlertTriangle size={11} className="text-amber-300 shrink-0 mt-0.5" />
+                        ) : isPending || isReferenceOnly ? (
+                          <Sparkles size={11} className="text-slate-300 shrink-0 mt-0.5" />
+                        ) : (
+                          <Check size={11} className="text-emerald-300 shrink-0 mt-0.5" />
+                        )}
+                        <span className="min-w-0 break-words">
+                          <strong className={labelCls}>
+                            {statusPrefix}
+                          </strong>
+                          {res.summary ? ` — ${res.summary}` : ''}
+                        </span>
                       </div>
 
                       {onRedoItem && !it.locked && (
@@ -746,12 +917,6 @@ export function StudioBlueprintBuilder({
                         </button>
                       )}
                     </div>
-                    {res.summary && (
-                      <div className="text-[9px] leading-snug" style={{ color: 'var(--text-muted)' }}>
-                        {res.summary}
-                      </div>
-                    )}
-                  </div>
                   );
                 })()}
                   </div>
@@ -822,7 +987,12 @@ export function StudioBlueprintBuilder({
               <div className="space-y-1">
                 <div className="text-[10px] font-semibold opacity-75">AI Result ({compareItem.result.status})</div>
                 {compareItem.result.resultPreviewUrl ? (
-                  <img src={compareItem.result.resultPreviewUrl} alt="AI Result" className="w-full max-h-[55vh] object-contain rounded-lg border border-white/10" />
+                  <div
+                    className="w-full rounded-lg border border-white/10 overflow-hidden flex items-center justify-center"
+                    style={CHECKERBOARD_STYLE}
+                  >
+                    <img src={compareItem.result.resultPreviewUrl} alt="AI Result" className="w-full max-h-[55vh] object-contain" />
+                  </div>
                 ) : (
                   <div className="text-[10px] opacity-60">No preview</div>
                 )}

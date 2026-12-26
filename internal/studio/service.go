@@ -16,6 +16,7 @@ import (
 	"short-flow/internal/store"
 	"short-flow/internal/sync2way"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,8 +34,16 @@ type Manager struct {
 	now           func() time.Time
 	onEmit        func(Session)
 	trashLocalFn  func(string) error
+	photopea      *PhotopeaManager
 	mu            sync.Mutex
 	activeCancels map[string]context.CancelFunc
+}
+
+// SetPhotopeaManager attaches the persistent Photopea daemon manager for thumbnail workflows.
+func (m *Manager) SetPhotopeaManager(pm *PhotopeaManager) {
+	m.mu.Lock()
+	m.photopea = pm
+	m.mu.Unlock()
 }
 
 // NewManager initializes the Studio session store and turn runtime under baseDir/studio.
@@ -83,7 +92,53 @@ func (m *Manager) UpdateBlueprint(sessionID string, bp *BlueprintInput, brief *C
 	if err != nil {
 		return Session{}, err
 	}
-	sess.Blueprint = mergeBlueprintUpdate(sess.Blueprint, bp)
+	prevBP := cloneBlueprintInput(sess.Blueprint)
+	nextBP := mergeBlueprintUpdate(sess.Blueprint, bp)
+
+	// Record tombstones for removed AI items (and Clear Board) so next turn / projection doesn't resurrect them.
+	if prevBP != nil {
+		keptIDs := map[string]bool{}
+		if nextBP != nil {
+			for _, it := range nextBP.Items {
+				keptIDs[it.ID] = true
+			}
+		}
+		removedPaths := map[string]bool{}
+		for _, oldIt := range prevBP.Items {
+			if keptIDs[oldIt.ID] {
+				continue
+			}
+			if oldIt.Origin == "ai" || nextBP == nil {
+				resPath := ""
+				if oldIt.Result != nil {
+					resPath = oldIt.Result.ResultPath
+				}
+				if oldIt.Origin == "ai" {
+					sess.ExcludedAssets = appendUniqueExcluded(sess.ExcludedAssets, oldIt.ID, oldIt.SourcePath, resPath)
+				} else if nextBP == nil {
+					sess.ExcludedAssets = appendUniqueExcluded(sess.ExcludedAssets, oldIt.SourcePath, resPath)
+				}
+				if k := normalizeCleanPathKey(oldIt.SourcePath); k != "" {
+					removedPaths[k] = true
+				}
+				if k := normalizeCleanPathKey(resPath); k != "" {
+					removedPaths[k] = true
+				}
+			}
+		}
+		if len(removedPaths) > 0 && len(sess.RightPane.SelectedAssets) > 0 {
+			keptAssets := make([]SelectedAssetItem, 0, len(sess.RightPane.SelectedAssets))
+			for _, a := range sess.RightPane.SelectedAssets {
+				if k := normalizeCleanPathKey(a.LocalPath); k != "" && removedPaths[k] {
+					continue
+				}
+				keptAssets = append(keptAssets, a)
+			}
+			sess.RightPane.SelectedAssets = keptAssets
+		}
+	}
+
+	sess.Blueprint = nextBP
 	sess.Brief = normalizeCreativeBrief(brief)
 	sess.UpdatedAt = m.now().UTC().Format(time.RFC3339)
 	m.refreshSessionPreviews(&sess)
@@ -162,6 +217,7 @@ func (m *Manager) ListSessions() []Session {
 			continue
 		}
 		m.recoverStaleRunningState(&sess)
+		projectSelectedAssetsIntoBlueprint(&sess)
 		m.refreshSessionPreviews(&sess)
 		out = append(out, sess)
 	}
@@ -186,6 +242,7 @@ func (m *Manager) GetSession(sessionID string) (Session, error) {
 		return Session{}, fmt.Errorf("decode studio session %s: %w", id, err)
 	}
 	m.recoverStaleRunningState(&sess)
+	projectSelectedAssetsIntoBlueprint(&sess)
 	m.refreshSessionPreviews(&sess)
 	return sess, nil
 }
@@ -420,14 +477,15 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 	if req.Brief != nil {
 		sess.Brief = normalizeCreativeBrief(req.Brief)
 	}
+	explicitAtts := cloneAttachments(resolvedAtts)
 	m.refreshSessionPreviews(&sess)
 
-	// Auto-promote any asset dropped onto the Blueprint Board into resolvedAtts with its mapped role.
+	// Auto-promote any non-excluded asset dropped onto the Blueprint Board into resolvedAtts with its mapped role.
 	if sess.Blueprint != nil {
 		existingPaths := map[string]bool{}
 		for _, a := range resolvedAtts {
 			if a.LocalPath != "" {
-				existingPaths[strings.ToLower(filepath.Clean(a.LocalPath))] = true
+				existingPaths[normalizeCleanPathKey(a.LocalPath)] = true
 			}
 		}
 		for _, it := range sess.Blueprint.Items {
@@ -435,7 +493,7 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 			if sp == "" {
 				continue
 			}
-			clean := strings.ToLower(filepath.Clean(sp))
+			clean := normalizeCleanPathKey(sp)
 			if existingPaths[clean] {
 				continue
 			}
@@ -484,13 +542,25 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 
 	studioSkillPath, workflowSkillPath := m.resolveSkillPaths(sess.WorkflowID)
 
-	if len(resolvedAtts) > 0 && len(sess.UserRemovals) > 0 {
-		sess.UserRemovals = filterOutReattachedRemovals(sess.UserRemovals, resolvedAtts)
+	// Only EXPLICIT user attachments may clear removals / exclusions — never auto-promoted Blueprint items.
+	if len(explicitAtts) > 0 && len(sess.UserRemovals) > 0 {
+		sess.UserRemovals = filterOutReattachedRemovals(sess.UserRemovals, explicitAtts)
+	}
+	if len(explicitAtts) > 0 && len(sess.ExcludedAssets) > 0 {
+		sess.ExcludedAssets = filterOutExplicitlyReattachedExcluded(sess.ExcludedAssets, explicitAtts)
 	}
 
 	qaGridEndpoint := ""
 	if m.media != nil {
 		qaGridEndpoint = m.media.QAGridURL()
+	}
+
+	var ppStatus *PhotopeaStatus
+	if m.photopea != nil && !strings.EqualFold(sess.WorkflowID, "packaging-only") {
+		_, _ = m.photopea.EnsureDefaultMCPConfig()
+		if st, ppErr := m.photopea.Start(runCtx); ppErr == nil && st.Running {
+			ppStatus = &st
+		}
 	}
 
 	inEnv := TurnInputEnvelope{
@@ -517,8 +587,9 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		LockedContext:      sess.Context,
 		UserLockedItems:    buildUserLockedSummary(sess.RightPane, sess.Blueprint),
 		UserRemovals:       append([]string(nil), sess.UserRemovals...),
-		BlueprintInput:     cloneBlueprintInput(sess.Blueprint),
+		BlueprintInput:     compactBlueprintForInput(sess.Blueprint),
 		CreativeBrief:      cloneCreativeBrief(sess.Brief),
+		PhotopeaStatus:     ppStatus,
 		QAGridEndpoint:     qaGridEndpoint,
 		UICapabilities:     buildUICapabilities(),
 	}
@@ -712,9 +783,17 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 	}
 	if env.RightPane != nil {
 		ApplyRightPanePatch(&sess.RightPane, env.RightPane, sess.ActivePhaseID, m.ResolvePreviewURL)
-		if len(env.RightPane.BlueprintResults) > 0 && sess.Blueprint != nil {
-			applyBlueprintResults(sess.Blueprint, env.RightPane.BlueprintResults, m.ResolvePreviewURL)
+		composites := collectCompositeOutputPaths(sess.RightPane.Outputs, env.RightPane.Outputs)
+		if len(env.RightPane.BlueprintResults) > 0 && sess.Blueprint == nil {
+			sess.Blueprint = &BlueprintInput{CompositionStyle: "auto"}
 		}
+		if sess.Blueprint != nil {
+			sanitizeBlueprintBoardResults(sess.Blueprint, composites)
+			if len(env.RightPane.BlueprintResults) > 0 {
+				applyBlueprintResults(sess.Blueprint, env.RightPane.BlueprintResults, m.ResolvePreviewURL, composites, sess.ExcludedAssets, turnNumber)
+			}
+		}
+		projectSelectedAssetsIntoBlueprint(&sess)
 	}
 	m.refreshSessionPreviews(&sess)
 	for k, v := range env.ContextPatch {
@@ -1180,9 +1259,50 @@ func (m *Manager) RemoveRightPaneItem(sessionID, kind, itemID string, deleteLoca
 	}
 
 	var localTarget string
+	var secondaryResultTarget string
+	var removedOrigin string
 	label := itemID
 	normKind := strings.ToLower(strings.TrimSpace(kind))
 	switch normKind {
+	case "blueprint":
+		if sess.Blueprint != nil {
+			next := make([]BlueprintItem, 0, len(sess.Blueprint.Items))
+			for _, it := range sess.Blueprint.Items {
+				if it.ID == itemID {
+					localTarget = it.SourcePath
+					if it.Result != nil {
+						secondaryResultTarget = it.Result.ResultPath
+					}
+					removedOrigin = it.Origin
+					label = nonEmptyOr(it.SourceName, it.ID)
+					continue
+				}
+				next = append(next, it)
+			}
+			sess.Blueprint.Items = next
+			if sess.Blueprint.CompositionStyle == "auto" && len(sess.Blueprint.Items) == 0 {
+				sess.Blueprint = nil
+			}
+		}
+		// Tombstone both source and result paths (and ID for AI-origin items) and drop matching selectedAssets[].
+		if removedOrigin == "ai" {
+			sess.ExcludedAssets = appendUniqueExcluded(sess.ExcludedAssets, itemID, localTarget, secondaryResultTarget)
+		} else {
+			sess.ExcludedAssets = appendUniqueExcluded(sess.ExcludedAssets, localTarget, secondaryResultTarget)
+		}
+		if localTarget != "" || secondaryResultTarget != "" {
+			k1 := normalizeCleanPathKey(localTarget)
+			k2 := normalizeCleanPathKey(secondaryResultTarget)
+			keptAssets := make([]SelectedAssetItem, 0, len(sess.RightPane.SelectedAssets))
+			for _, a := range sess.RightPane.SelectedAssets {
+				ak := normalizeCleanPathKey(a.LocalPath)
+				if ak != "" && (ak == k1 || ak == k2) {
+					continue
+				}
+				keptAssets = append(keptAssets, a)
+			}
+			sess.RightPane.SelectedAssets = keptAssets
+		}
 	case "asset":
 		next := make([]SelectedAssetItem, 0, len(sess.RightPane.SelectedAssets))
 		for _, a := range sess.RightPane.SelectedAssets {
@@ -1194,6 +1314,7 @@ func (m *Manager) RemoveRightPaneItem(sessionID, kind, itemID string, deleteLoca
 			next = append(next, a)
 		}
 		sess.RightPane.SelectedAssets = next
+		sess.ExcludedAssets = appendUniqueExcluded(sess.ExcludedAssets, itemID, localTarget)
 		if localTarget != "" {
 			cleanAsset := filepath.Clean(localTarget)
 			keptLayers := sess.RightPane.BlueprintLayers[:0]
@@ -1314,6 +1435,17 @@ func (m *Manager) ToggleRightPaneItemLock(sessionID, kind, itemID string, locked
 	found := false
 	normKind := strings.ToLower(strings.TrimSpace(kind))
 	switch normKind {
+	case "blueprint":
+		if sess.Blueprint != nil {
+			for i := range sess.Blueprint.Items {
+				if sess.Blueprint.Items[i].ID == itemID {
+					sess.Blueprint.Items[i].Locked = locked
+					label = nonEmptyOr(sess.Blueprint.Items[i].SourceName, itemID)
+					found = true
+					break
+				}
+			}
+		}
 	case "asset":
 		for i := range sess.RightPane.SelectedAssets {
 			if sess.RightPane.SelectedAssets[i].ID == itemID {
@@ -1675,13 +1807,30 @@ func buildStudioTurnPrompt(in TurnInputEnvelope) string {
 	}
 	if in.BlueprintInput != nil && (in.BlueprintInput.CompositionStyle != "" || len(in.BlueprintInput.Items) > 0) {
 		style := nonEmptyOr(in.BlueprintInput.CompositionStyle, "auto")
-		b.WriteString("9. USER BLUEPRINT BOARD (Composition Style: " + style + ") — Process every non-locked item and report status + resultPath + 1-line summary via `live.jsonl` (`blueprint_result`) and `output.json` (`rightPane.blueprintResults[]`):\n")
+		b.WriteString("9. UNIFIED BLUEPRINT BOARD (Composition Style: " + style + ") — Single source of truth for BOTH user-supplied and AI-created assets. Emit updates via `live.jsonl` (`blueprint_result`) and `output.json` (`rightPane.blueprintResults[]`) — do NOT duplicate entries in `rightPane.selectedAssets[]`:\n")
+		var activeComposites []string
+		for _, o := range in.CurrentRightPane.Outputs {
+			if isCompositeOutputItem(o) && strings.TrimSpace(o.LocalPath) != "" {
+				activeComposites = append(activeComposites, o.LocalPath)
+			}
+		}
+		if len(activeComposites) > 0 {
+			b.WriteString("   NEVER set `blueprintResults[].resultPath` to any final composite thumbnail or QA grid (" + strings.Join(activeComposites, ", ") + ", `*_qa_grid.png`).")
+		} else {
+			b.WriteString("   NEVER set `blueprintResults[].resultPath` to the final composite thumbnail (`*_1920x1080.png`/`.jpg`, `*_1080x1920.png`/`.jpg`, `*_qa_grid.png`).")
+		}
+		b.WriteString(" Only populate `resultPath` when you saved a genuinely isolated adapted/extracted/rendered asset file (e.g., `hero_cutout.png`, `bg_clean.jpg`, `text_styled.png`). For in-canvas Photopea edits without a standalone file, leave `resultPath` empty and summarize in `summary`. For brand-new standalone AI-created assets (e.g., scrim, signature bar, extracted badge), emit a new `blueprintResults[]` item with `origin: \"ai\"`, unique `itemId`, `sourcePath`, canonical `role`, `purpose`, and `summary`.\n")
+		b.WriteString("   Canonical roles: `auto`, `hero`, `background`, `logo`, `text_plate`, `font_style`, `badge`, `signature`, `scrim`, `overlay`, `layout_reference`, `mood_reference`. If an item has `role=auto`, assign the real canonical role in `blueprintResults[].role`.\n")
 		for _, it := range in.BlueprintInput.Items {
 			lockTag := ""
 			if it.Locked {
 				lockTag = " [LOCKED — DO NOT ALTER OR OVERWRITE]"
 			}
-			b.WriteString(fmt.Sprintf("   - [%s] %s (%s) | role=%s | mode=%s%s\n", it.ID, it.SourceName, it.SourcePath, it.Role, it.Mode, lockTag))
+			originTag := ""
+			if it.Origin == "ai" {
+				originTag = " [AI]"
+			}
+			b.WriteString(fmt.Sprintf("   - [%s]%s %s (%s) | role=%s | mode=%s%s\n", it.ID, originTag, it.SourceName, it.SourcePath, it.Role, it.Mode, lockTag))
 			if it.Role == "font_style" && it.Mode == "ai_render_style" {
 				b.WriteString("     -> FONT RULE: Do NOT substitute a stock Photopea font; use image generation to render this exact typography style/texture/bevel with customText (or chosen hook).\n")
 			}
@@ -1718,6 +1867,13 @@ func buildStudioTurnPrompt(in TurnInputEnvelope) string {
 	if in.QAGridEndpoint != "" {
 		b.WriteString("11. VISUAL GRID QA ENDPOINT — After exporting a draft PNG, call GET " + in.QAGridEndpoint + "?path=<url-encoded-png-path> to render a 10% coordinate grid + YouTube safe zone overlay (<stem>_qa_grid.png), inspect it visually, and fix any collision in 1 pass.\n")
 	}
+	if in.PhotopeaStatus != nil && in.PhotopeaStatus.Running {
+		psdHint := ""
+		if p, ok := in.LockedContext["psdPath"].(string); ok && strings.TrimSpace(p) != "" {
+			psdHint = " Session PSD: " + filepath.Clean(p) + "."
+		}
+		b.WriteString("12. PERSISTENT PHOTOPEA CANVAS — ShortFlow keeps one embedded Photopea canvas connected across turns (port " + strconv.Itoa(in.PhotopeaStatus.Port) + ")." + psdHint + " Always call `photopea_get_document_info` first: if this session's document is already open, edit the live canvas in-place (do NOT call `photopea_open_file` or re-import assets). If no doc is open and `psdPath` exists, call `photopea_open_file(psdPath)` in 1 step. If a different session's doc is open, close it without overwriting that file before opening/creating this session's doc.\n")
+	}
 	return b.String()
 }
 
@@ -1729,18 +1885,24 @@ func mapBlueprintItemToAttachmentRole(role, mode string) string {
 		return "layout_reference"
 	case "mood_reference":
 		return "mood_reference"
-	case "hero", "background", "badge", "signature":
+	case "hero", "background", "logo", "text_plate", "badge", "signature", "scrim", "overlay":
 		if mode == "inspo" {
 			return role + "_reference"
 		}
 		return role
 	default:
-		return "other"
+		return "auto"
 	}
 }
 
 func compactRightPaneForInput(rp RightPaneState, phases []PhaseNode, activePhaseID string) RightPaneState {
 	out := cloneRightPane(rp)
+	for i := range out.SelectedAssets {
+		out.SelectedAssets[i].PreviewURL = ""
+	}
+	for i := range out.BlueprintLayers {
+		out.BlueprintLayers[i].PreviewURL = ""
+	}
 	if len(out.Outputs) == 0 {
 		return out
 	}
@@ -1752,6 +1914,7 @@ func compactRightPaneForInput(rp RightPaneState, phases []PhaseNode, activePhase
 	}
 	for i := range out.Outputs {
 		o := &out.Outputs[i]
+		o.PreviewURL = ""
 		if o.Locked || o.Kind == "copy" || !completed[o.PhaseID] {
 			continue
 		}

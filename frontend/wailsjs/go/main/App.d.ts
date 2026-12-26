@@ -173,6 +173,8 @@ export function EnqueueProjectClipDownloads(arg1:string,arg2:Array<string>,arg3:
 
 export function EnqueueStandaloneClipDownloads(arg1:string,arg2:string,arg3:number):Promise<main.EnqueueStandaloneResult>;
 
+export function EnsureStudioPhotopeaMCPConfig():Promise<boolean>;
+
 export function EnsureVideoPlayable(arg1:string,arg2:string,arg3:number):Promise<pipeline.PlaybackResult>;
 
 export function ExecuteSkillInstallPlan(arg1:skillsync.ExecuteInstallRequest):Promise<skillsync.ActionResult>;
@@ -210,6 +212,8 @@ export function GetOBSScanState():Promise<obs.ScanState>;
 export function GetSkillStudioState():Promise<skillstudio.StudioState>;
 
 export function GetSkillsScanState():Promise<skillsync.ScanState>;
+
+export function GetStudioPhotopeaStatus():Promise<studio.PhotopeaStatus>;
 
 export function GetStudioSession(arg1:string):Promise<studio.Session>;
 
@@ -470,6 +474,10 @@ export function SplitBatchFolderByName(arg1:string):Promise<pipeline.Snapshot>;
 export function SplitVideoToNewShort(arg1:string,arg2:number,arg3:string):Promise<pipeline.Snapshot>;
 
 export function StartClipDownloadNow(arg1:string):Promise<clips.DownloadState>;
+
+export function StartStudioPhotopea():Promise<studio.PhotopeaStatus>;
+
+export function StopStudioPhotopea():Promise<void>;
 
 export function StopStudioRun(arg1:string):Promise<studio.Session>;
 

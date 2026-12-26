@@ -84,8 +84,8 @@ func TestValidateAndNormalizeTurnGuardrails(t *testing.T) {
 	if len(env.Questions[0].Options) != 8 {
 		t.Fatalf("expected stripped Other + capped 8 options, got %d (%+v)", len(env.Questions[0].Options), env.Questions[0].Options)
 	}
-	if env.RightPane.SelectedAssets[0].Role != "other" {
-		t.Fatalf("expected unknown role normalized to other, got %s", env.RightPane.SelectedAssets[0].Role)
+	if env.RightPane.SelectedAssets[0].Role != "auto" {
+		t.Fatalf("expected unknown role normalized to auto, got %s", env.RightPane.SelectedAssets[0].Role)
 	}
 	if len(env.RightPane.Actions) != 1 || env.RightPane.Actions[0].Kind != "open_photopea" {
 		t.Fatalf("expected unsafe javascript action stripped, got %+v", env.RightPane.Actions)
@@ -1070,9 +1070,9 @@ func TestStudioPhase2CBlueprintBoardGridQAAndCompaction(t *testing.T) {
 
 	// 5. Verify bumped embedded skill versions on disk.
 	checks := map[string]string{
-		filepath.Join("..", "..", "skills", "shortflow-studio", "SKILL.md"):         "short-flow-skill-version: 3",
-		filepath.Join("..", "..", "skills", "shortflow-thumbnail-only", "SKILL.md"): "short-flow-skill-version: 4",
-		filepath.Join("..", "..", "skills", "shortflow-go-live-prep", "SKILL.md"):   "short-flow-skill-version: 4",
+		filepath.Join("..", "..", "skills", "shortflow-studio", "SKILL.md"):         "short-flow-skill-version: 7",
+		filepath.Join("..", "..", "skills", "shortflow-thumbnail-only", "SKILL.md"): "short-flow-skill-version: 7",
+		filepath.Join("..", "..", "skills", "shortflow-go-live-prep", "SKILL.md"):   "short-flow-skill-version: 7",
 		filepath.Join("..", "..", "skills", "shortflow-packaging-only", "SKILL.md"): "short-flow-skill-version: 5",
 	}
 	for p, wantMarker := range checks {
@@ -1083,5 +1083,372 @@ func TestStudioPhase2CBlueprintBoardGridQAAndCompaction(t *testing.T) {
 		if !strings.Contains(string(raw), wantMarker) {
 			t.Fatalf("expected %q in %s", wantMarker, p)
 		}
+	}
+}
+
+func TestSanitizeBlueprintResultAgainstComposite(t *testing.T) {
+	tmp := t.TempDir()
+	heroSrc := filepath.Join(tmp, "hero_raw.png")
+	bgSrc := filepath.Join(tmp, "bg_raw.jpg")
+	compositePNG := filepath.Join(tmp, "Draft", "thumb_1920x1080.png")
+	compositeJPG := filepath.Join(tmp, "Draft", "thumb_1920x1080.jpg")
+	isolatedHero := filepath.Join(tmp, "Draft", "hero_cutout.png")
+	isolatedText := filepath.Join(tmp, "Draft", "text_styled.png")
+	isolatedBG := filepath.Join(tmp, "Draft", "clean_bg.jpg")
+
+	outputs := []OutputItem{
+		{ID: "p2-thumb-png", Kind: "image", LocalPath: compositePNG},
+		{ID: "p2-thumb-jpg", Kind: "image", LocalPath: compositeJPG},
+	}
+	composites := collectCompositeOutputPaths(outputs)
+
+	// 1. Composite path with summary -> strips resultPath & previewURL, keeps status "adapted"
+	res1 := sanitizeBlueprintResultAgainstComposite(BlueprintItemResult{
+		ItemID:           "bp-1",
+		Status:           "adapted",
+		ResultPath:       strings.ToUpper(compositePNG),
+		ResultPreviewURL: "http://127.0.0.1/media/fake",
+		Summary:          "Scaled and rim-lit in Photopea",
+	}, heroSrc, composites)
+	if res1.ResultPath != "" || res1.ResultPreviewURL != "" {
+		t.Fatalf("expected composite resultPath/preview cleared, got %+v", res1)
+	}
+	if res1.Status != "adapted" || res1.Summary != "Scaled and rim-lit in Photopea" {
+		t.Fatalf("expected adapted with summary preserved, got %+v", res1)
+	}
+
+	// 2. Composite path with empty summary -> normalizes to used_as_is
+	res2 := sanitizeBlueprintResultAgainstComposite(BlueprintItemResult{
+		ItemID:     "bp-2",
+		Status:     "generated",
+		ResultPath: compositeJPG,
+	}, bgSrc, composites)
+	if res2.ResultPath != "" || res2.Status != "used_as_is" {
+		t.Fatalf("expected empty-summary composite to normalize to used_as_is, got %+v", res2)
+	}
+
+	// 3. Duplicate sourcePath -> strips resultPath
+	res3 := sanitizeBlueprintResultAgainstComposite(BlueprintItemResult{
+		ItemID:     "bp-3",
+		Status:     "adapted",
+		ResultPath: heroSrc,
+		Summary:    "Placed directly",
+	}, heroSrc, composites)
+	if res3.ResultPath != "" {
+		t.Fatalf("expected duplicate sourcePath stripped, got %+v", res3)
+	}
+
+	// 4. Genuine isolated assets -> preserved verbatim
+	for _, iso := range []string{isolatedHero, isolatedText, isolatedBG} {
+		r := sanitizeBlueprintResultAgainstComposite(BlueprintItemResult{
+			ItemID:     "bp-iso",
+			Status:     "adapted",
+			ResultPath: iso,
+			Summary:    "Isolated asset",
+		}, heroSrc, composites)
+		if r.ResultPath != filepath.Clean(iso) {
+			t.Fatalf("expected isolated path %q preserved, got %q", iso, r.ResultPath)
+		}
+	}
+
+	// 5. ApplyLiveEvent: output before blueprint_result AND blueprint_result before output
+	sess := &Session{
+		ID: "s-live",
+		Blueprint: &BlueprintInput{
+			CompositionStyle: "big-face-hook",
+			Items: []BlueprintItem{
+				{ID: "bp-hero", SourcePath: heroSrc, Role: "hero", Mode: "adapt"},
+				{ID: "bp-font", SourcePath: bgSrc, Role: "font_style", Mode: "ai_render_style"},
+			},
+		},
+	}
+	ApplyLiveEvent(sess, LivePatchEvent{
+		Type:   "output",
+		Output: &OutputItem{ID: "p2-thumb-png", Kind: "image", LocalPath: compositePNG},
+	}, nil, time.Now())
+	ApplyLiveEvent(sess, LivePatchEvent{
+		Type: "blueprint_result",
+		BlueprintResult: &BlueprintItemResult{
+			ItemID:     "bp-hero",
+			Status:     "adapted",
+			ResultPath: compositePNG,
+			Summary:    "Adjusted in Photopea",
+		},
+	}, nil, time.Now())
+	if sess.Blueprint.Items[0].Result == nil || sess.Blueprint.Items[0].Result.ResultPath != "" {
+		t.Fatalf("expected live blueprint_result to strip composite path, got %+v", sess.Blueprint.Items[0].Result)
+	}
+
+	// blueprint_result arrives BEFORE output event
+	ApplyLiveEvent(sess, LivePatchEvent{
+		Type: "blueprint_result",
+		BlueprintResult: &BlueprintItemResult{
+			ItemID:     "bp-font",
+			Status:     "generated",
+			ResultPath: compositeJPG,
+			Summary:    "Rendered in composite",
+		},
+	}, nil, time.Now())
+	ApplyLiveEvent(sess, LivePatchEvent{
+		Type:   "output",
+		Output: &OutputItem{ID: "p2-thumb-jpg", Kind: "image", LocalPath: compositeJPG},
+	}, nil, time.Now())
+	if sess.Blueprint.Items[1].Result == nil || sess.Blueprint.Items[1].Result.ResultPath != "" {
+		t.Fatalf("expected subsequent output event to sanitize earlier blueprint_result, got %+v", sess.Blueprint.Items[1].Result)
+	}
+
+	// 6. ApplyRightPanePatch + applyBlueprintResults
+	rp := RightPaneState{}
+	patch := &RightPanePatch{
+		Outputs: []OutputItem{{ID: "p2-thumb-png", Kind: "image", LocalPath: compositePNG}},
+		BlueprintResults: []BlueprintItemResult{
+			{ItemID: "bp-hero", Status: "adapted", ResultPath: isolatedHero, Summary: "Cutout"},
+			{ItemID: "bp-font", Status: "generated", ResultPath: compositePNG, Summary: "Inline"},
+		},
+	}
+	ApplyRightPanePatch(&rp, patch, "phase-2", nil)
+	allComps := collectCompositeOutputPaths(rp.Outputs, patch.Outputs)
+	applyBlueprintResults(sess.Blueprint, patch.BlueprintResults, nil, allComps, sess.ExcludedAssets, 1)
+	if sess.Blueprint.Items[0].Result.ResultPath != filepath.Clean(isolatedHero) {
+		t.Fatalf("expected isolatedHero preserved, got %+v", sess.Blueprint.Items[0].Result)
+	}
+	if sess.Blueprint.Items[1].Result.ResultPath != "" {
+		t.Fatalf("expected compositePNG stripped in ApplyRightPanePatch flow, got %+v", sess.Blueprint.Items[1].Result)
+	}
+}
+
+func TestUnifiedBlueprintProjectionAndTombstones(t *testing.T) {
+	tmp := t.TempDir()
+	bgSrc := filepath.Join(tmp, "drafts", "background.jpg")
+	bgAdapted := filepath.Join(tmp, "Draft", "arctic_dragon_bg_no_towers.jpg")
+	scrimPath := filepath.Join(tmp, "Draft", "logo_scrim_soft.png")
+	sigPath := filepath.Join(tmp, "Draft", "bottom_ayselstreams_bar.png")
+	qaGrid := filepath.Join(tmp, "Draft", "thumb_qa_grid.png")
+	isolatedOut := filepath.Join(tmp, "Draft", "hero_cutout.png")
+
+	// 1. Canonical role normalization: legacy "other" -> "overlay", unknown -> "auto"
+	if got := normalizeBlueprintRole("other"); got != "overlay" {
+		t.Fatalf("expected other -> overlay, got %q", got)
+	}
+	if got := normalizeBlueprintRole("totally_unknown"); got != "auto" {
+		t.Fatalf("expected unknown -> auto, got %q", got)
+	}
+	for _, r := range []string{"auto", "hero", "background", "logo", "text_plate", "font_style", "badge", "signature", "scrim", "overlay", "layout_reference", "mood_reference"} {
+		if got := normalizeBlueprintRole(r); got != r {
+			t.Fatalf("expected canonical role %q preserved, got %q", r, got)
+		}
+	}
+
+	// 2. collectCompositeOutputPaths ignores isolated image outputs; QA grid caught even with empty map.
+	composites := collectCompositeOutputPaths([]OutputItem{
+		{ID: "p2-thumb-png", Kind: "image", LocalPath: filepath.Join(tmp, "Draft", "final_out.png")},
+		{ID: "isolated-hero", Kind: "image", LocalPath: isolatedOut},
+	})
+	if _, ok := composites[normalizeCleanPathKey(isolatedOut)]; ok {
+		t.Fatalf("isolated output must not be classified as composite")
+	}
+	if r := sanitizeBlueprintResultAgainstComposite(BlueprintItemResult{
+		ItemID: "bp-1", Status: "adapted", ResultPath: qaGrid, Summary: "QA",
+	}, bgSrc, nil); r.ResultPath != "" {
+		t.Fatalf("expected *_qa_grid.png stripped even when compositePaths is nil, got %+v", r)
+	}
+
+	// 3. Idempotent legacy projection from selectedAssets[] -> blueprint.items[] (no dupes on source or result)
+	sess := &Session{
+		ID:         "sess-legacy",
+		WorkflowID: "thumbnail-only",
+		Blueprint: &BlueprintInput{
+			CompositionStyle: "auto",
+			Items: []BlueprintItem{
+				{
+					ID: "bp-bg", SourcePath: bgSrc, SourceName: "background.jpg", Role: "auto", Mode: "adapt",
+					SourcePreviewURL: "http://127.0.0.1/live",
+					Result: &BlueprintItemResult{
+						ItemID: "bp-bg", Status: "adapted", ResultPath: bgAdapted, ResultPreviewURL: "http://127.0.0.1/res", Summary: "Cleaned",
+					},
+				},
+			},
+		},
+		RightPane: RightPaneState{
+			SelectedAssets: []SelectedAssetItem{
+				{ID: "asset-bg", LocalPath: bgAdapted, Name: "arctic_dragon_bg_no_towers.jpg", Role: "background", Purpose: "Clean BG"},
+				{ID: "asset-scrim", LocalPath: scrimPath, Name: "logo_scrim_soft.png", Role: "other", Purpose: "Soft haze behind logo"},
+			},
+		},
+	}
+	if !projectSelectedAssetsIntoBlueprint(sess) {
+		t.Fatalf("expected projection to add asset-scrim")
+	}
+	if len(sess.Blueprint.Items) != 2 {
+		t.Fatalf("expected 2 unified items (no dupe for bgAdapted), got %d: %+v", len(sess.Blueprint.Items), sess.Blueprint.Items)
+	}
+	if sess.Blueprint.Items[1].Origin != "ai" || sess.Blueprint.Items[1].Role != "overlay" {
+		t.Fatalf("expected projected scrim to have origin=ai and legacy role other->overlay, got %+v", sess.Blueprint.Items[1])
+	}
+	if projectSelectedAssetsIntoBlueprint(sess) {
+		t.Fatalf("expected second projection to be a no-op (idempotent)")
+	}
+
+	// 4. applyBlueprintResults upgrades role:"auto", preserves non-auto user role, and adds new origin:"ai" item
+	applyBlueprintResults(sess.Blueprint, []BlueprintItemResult{
+		{ItemID: "bp-bg", Status: "adapted", Role: "background", ResultPath: bgAdapted, Summary: "Upgraded role"},
+		{ItemID: "ai-sig", Origin: "ai", SourcePath: sigPath, Role: "signature", Purpose: "Channel bar", Status: "generated", Summary: "Added bar"},
+	}, nil, composites, sess.ExcludedAssets, 2)
+	if sess.Blueprint.Items[0].Role != "background" {
+		t.Fatalf("expected auto item role upgraded to background, got %q", sess.Blueprint.Items[0].Role)
+	}
+	if len(sess.Blueprint.Items) != 3 || sess.Blueprint.Items[2].ID != "ai-sig" || sess.Blueprint.Items[2].CreatedByTurn != 2 {
+		t.Fatalf("expected new origin:ai item ai-sig with turn 2, got %+v", sess.Blueprint.Items)
+	}
+	// Editing role away from auto must NOT be overwritten by AI later.
+	sess.Blueprint.Items[0].Role = "text_plate"
+	applyBlueprintResults(sess.Blueprint, []BlueprintItemResult{
+		{ItemID: "bp-bg", Status: "adapted", Role: "background", Summary: "Should keep text_plate"},
+	}, nil, composites, sess.ExcludedAssets, 3)
+	if sess.Blueprint.Items[0].Role != "text_plate" {
+		t.Fatalf("expected user-owned role text_plate preserved, got %q", sess.Blueprint.Items[0].Role)
+	}
+
+	// 5. compactBlueprintForInput strips ephemeral preview URLs without mutating live session.
+	comp := compactBlueprintForInput(sess.Blueprint)
+	if comp.Items[0].SourcePreviewURL != "" || comp.Items[0].Result.ResultPreviewURL != "" {
+		t.Fatalf("expected preview URLs stripped in compacted copy, got %+v", comp.Items[0])
+	}
+	if sess.Blueprint.Items[0].SourcePreviewURL == "" {
+		t.Fatalf("compactBlueprintForInput must not mutate live session")
+	}
+
+	// 6. Manager RemoveRightPaneItem("blueprint"), ToggleRightPaneItemLock("blueprint"), and Clear Board tombstones.
+	baseDir := t.TempDir()
+	mgr, err := NewManager(baseDir, nil, nil, nil, logs.New(filepath.Join(baseDir, "logs")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := mgr.CreateSession("thumbnail-only", "Test Unified", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Blueprint = cloneBlueprintInput(sess.Blueprint)
+	created.RightPane = cloneRightPane(sess.RightPane)
+	if err := mgr.saveSessionLocked(&created); err != nil {
+		t.Fatal(err)
+	}
+	locked, err := mgr.ToggleRightPaneItemLock(created.ID, "blueprint", "bp-bg", true)
+	if err != nil || !locked.Blueprint.Items[0].Locked {
+		t.Fatalf("expected bp-bg locked, err=%v", err)
+	}
+	removed, err := mgr.RemoveRightPaneItem(created.ID, "blueprint", "ai-asset-scrim", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isExcludedAsset(removed.ExcludedAssets, "ai-asset-scrim", scrimPath) {
+		t.Fatalf("expected removed AI scrim tombstoned in ExcludedAssets, got %v", removed.ExcludedAssets)
+	}
+	if len(removed.RightPane.SelectedAssets) != 1 {
+		t.Fatalf("expected matching selectedAsset removed, got %+v", removed.RightPane.SelectedAssets)
+	}
+	// Attempting to re-add via AI result or projection must be blocked.
+	if projectSelectedAssetsIntoBlueprint(&removed) {
+		t.Fatalf("tombstoned asset must not resurrect via projection")
+	}
+	if applyBlueprintResults(removed.Blueprint, []BlueprintItemResult{
+		{ItemID: "ai-asset-scrim", Origin: "ai", SourcePath: scrimPath, Role: "scrim", Status: "generated"},
+	}, nil, nil, removed.ExcludedAssets, 4) {
+		t.Fatalf("tombstoned asset must not resurrect via applyBlueprintResults")
+	}
+	// Clear Board tombstones remaining AI items too.
+	cleared, err := mgr.UpdateBlueprint(created.ID, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isExcludedAsset(cleared.ExcludedAssets, "ai-sig", sigPath) {
+		t.Fatalf("expected Clear Board to tombstone ai-sig, got %v", cleared.ExcludedAssets)
+	}
+
+	// 7. Guard reference-only items (mode=="inspo", layout_reference, mood_reference) against adapted/generated + resultPath.
+	inspoBP := &BlueprintInput{
+		CompositionStyle: "auto",
+		Items: []BlueprintItem{
+			{ID: "bp-inspo", SourcePath: bgSrc, Role: "background", Mode: "inspo"},
+			{ID: "bp-layout", SourcePath: scrimPath, Role: "layout_reference", Mode: "explore"},
+			{ID: "bp-mood", SourcePath: sigPath, Role: "mood_reference", Mode: "inspo"},
+		},
+	}
+	applyBlueprintResults(inspoBP, []BlueprintItemResult{
+		{ItemID: "bp-inspo", Status: "adapted", ResultPath: bgAdapted, Summary: "Used for color inspo"},
+		{ItemID: "bp-layout", Status: "generated", ResultPath: isolatedOut, Summary: "Followed thirds spacing"},
+		{ItemID: "bp-mood", Status: "adapted", ResultPath: sigPath, Summary: "Matched icy palette"},
+	}, nil, nil, nil, 5)
+	for _, it := range inspoBP.Items {
+		if it.Result == nil {
+			t.Fatalf("expected result populated for %s", it.ID)
+		}
+		if it.Result.Status != "used_as_is" {
+			t.Fatalf("expected inspo/reference item %s status clamped to used_as_is, got %q", it.ID, it.Result.Status)
+		}
+		if it.Result.ResultPath != "" || it.Result.ResultPreviewURL != "" {
+			t.Fatalf("expected inspo/reference item %s resultPath cleared, got %+v", it.ID, it.Result)
+		}
+	}
+}
+
+func TestPhotopeaManagerLifecycleAndEnsureMCPConfig(t *testing.T) {
+	tmp := t.TempDir()
+	shimPath := filepath.Join(tmp, "studio-server", "photopea-shim.mjs")
+	if err := os.MkdirAll(filepath.Dir(shimPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shimPath, []byte("// shim\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mcpCfgPath := filepath.Join(tmp, "mcp_config.json")
+	origCfg := `{
+  "mcpServers": {
+    "other": { "command": "echo", "args": ["ok"] },
+    "photopea": { "command": "node", "args": ["C:\\Users\\x\\photopea-mcp-server\\dist\\index.js"] }
+  }
+}
+`
+	if err := os.WriteFile(mcpCfgPath, []byte(origCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// EnsureMCPConfig uses m.findScript("photopea-shim.mjs"), so run with CWD=tmp.
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	pm := NewPhotopeaManager(tmp, "", nil)
+	changed, err := pm.EnsureMCPConfig(mcpCfgPath)
+	if err != nil {
+		t.Fatalf("EnsureMCPConfig failed: %v", err)
+	}
+	if !changed {
+		t.Fatalf("expected EnsureMCPConfig to report changed=true on first run")
+	}
+	// Backup created and unrelated server preserved.
+	if _, err := os.Stat(mcpCfgPath + ".bak"); err != nil {
+		t.Fatalf("expected .bak created: %v", err)
+	}
+	updatedRaw, _ := os.ReadFile(mcpCfgPath)
+	if !strings.Contains(string(updatedRaw), "photopea-shim.mjs") || !strings.Contains(string(updatedRaw), `"other"`) {
+		t.Fatalf("unexpected updated mcp_config.json: %s", string(updatedRaw))
+	}
+	// Second run is idempotent.
+	changed2, err := pm.EnsureMCPConfig(mcpCfgPath)
+	if err != nil || changed2 {
+		t.Fatalf("expected second EnsureMCPConfig to be no-op, got changed=%v err=%v", changed2, err)
+	}
+
+	// Verify Stop() cleans up discovery file.
+	infoPath := filepath.Join(tmp, "photopea-daemon.json")
+	if err := os.WriteFile(infoPath, []byte(`{"port":4117}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pm.Stop()
+	if _, err := os.Stat(infoPath); !os.IsNotExist(err) {
+		t.Fatalf("expected Stop() to remove photopea-daemon.json")
 	}
 }

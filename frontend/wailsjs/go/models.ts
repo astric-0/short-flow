@@ -4964,6 +4964,13 @@ export namespace studio {
 	    resultPath?: string;
 	    resultPreviewUrl?: string;
 	    summary?: string;
+	    origin?: string;
+	    sourcePath?: string;
+	    sourceName?: string;
+	    role?: string;
+	    mode?: string;
+	    purpose?: string;
+	    parentItemId?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new BlueprintItemResult(source);
@@ -4976,6 +4983,13 @@ export namespace studio {
 	        this.resultPath = source["resultPath"];
 	        this.resultPreviewUrl = source["resultPreviewUrl"];
 	        this.summary = source["summary"];
+	        this.origin = source["origin"];
+	        this.sourcePath = source["sourcePath"];
+	        this.sourceName = source["sourceName"];
+	        this.role = source["role"];
+	        this.mode = source["mode"];
+	        this.purpose = source["purpose"];
+	        this.parentItemId = source["parentItemId"];
 	    }
 	}
 	export class BlueprintItem {
@@ -4989,6 +5003,10 @@ export namespace studio {
 	    customText?: string;
 	    placement?: string;
 	    note?: string;
+	    purpose?: string;
+	    origin?: string;
+	    createdByTurn?: number;
+	    parentItemId?: string;
 	    locked?: boolean;
 	    result?: BlueprintItemResult;
 	
@@ -5008,6 +5026,10 @@ export namespace studio {
 	        this.customText = source["customText"];
 	        this.placement = source["placement"];
 	        this.note = source["note"];
+	        this.purpose = source["purpose"];
+	        this.origin = source["origin"];
+	        this.createdByTurn = source["createdByTurn"];
+	        this.parentItemId = source["parentItemId"];
 	        this.locked = source["locked"];
 	        this.result = this.convertValues(source["result"], BlueprintItemResult);
 	    }
@@ -5586,6 +5608,32 @@ export namespace studio {
 	    }
 	}
 	
+	export class PhotopeaStatus {
+	    running: boolean;
+	    canvasReady: boolean;
+	    port?: number;
+	    url?: string;
+	    wsUrl?: string;
+	    shimConfigured: boolean;
+	    shimPath?: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PhotopeaStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.running = source["running"];
+	        this.canvasReady = source["canvasReady"];
+	        this.port = source["port"];
+	        this.url = source["url"];
+	        this.wsUrl = source["wsUrl"];
+	        this.shimConfigured = source["shimConfigured"];
+	        this.shimPath = source["shimPath"];
+	        this.error = source["error"];
+	    }
+	}
 	
 	
 	
@@ -5651,6 +5699,7 @@ export namespace studio {
 	    brief?: CreativeBrief;
 	    context?: Record<string, any>;
 	    userRemovals?: string[];
+	    excludedAssets?: string[];
 	    checkpoints?: Checkpoint[];
 	    allowedPermissions?: string[];
 	    pendingPermissions?: PermissionRequest[];
@@ -5681,6 +5730,7 @@ export namespace studio {
 	        this.brief = this.convertValues(source["brief"], CreativeBrief);
 	        this.context = source["context"];
 	        this.userRemovals = source["userRemovals"];
+	        this.excludedAssets = source["excludedAssets"];
 	        this.checkpoints = this.convertValues(source["checkpoints"], Checkpoint);
 	        this.allowedPermissions = source["allowedPermissions"];
 	        this.pendingPermissions = this.convertValues(source["pendingPermissions"], PermissionRequest);

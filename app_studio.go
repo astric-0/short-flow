@@ -254,6 +254,40 @@ func (a *App) ToggleStudioRightPaneItemLock(sessionID, kind, itemID string, lock
 	return a.studio.ToggleRightPaneItemLock(sessionID, kind, itemID, locked)
 }
 
+// GetStudioPhotopeaStatus returns the current status of the persistent Photopea daemon.
+func (a *App) GetStudioPhotopeaStatus() studio.PhotopeaStatus {
+	if a.photopea == nil {
+		return studio.PhotopeaStatus{Error: "Photopea manager is not initialized"}
+	}
+	return a.photopea.Status()
+}
+
+// StartStudioPhotopea starts or reuses the persistent Photopea daemon.
+func (a *App) StartStudioPhotopea() (studio.PhotopeaStatus, error) {
+	if a.photopea == nil {
+		return studio.PhotopeaStatus{}, errors.New("Photopea manager is not initialized")
+	}
+	_, _ = a.photopea.EnsureDefaultMCPConfig()
+	return a.photopea.Start(a.baseCtx())
+}
+
+// StopStudioPhotopea terminates the persistent Photopea daemon.
+func (a *App) StopStudioPhotopea() error {
+	if a.photopea == nil {
+		return nil
+	}
+	a.photopea.Stop()
+	return nil
+}
+
+// EnsureStudioPhotopeaMCPConfig safely updates mcp_config.json to use photopea-shim.mjs.
+func (a *App) EnsureStudioPhotopeaMCPConfig() (bool, error) {
+	if a.photopea == nil {
+		return false, errors.New("Photopea manager is not initialized")
+	}
+	return a.photopea.EnsureDefaultMCPConfig()
+}
+
 func isPathWithinAnyRoot(target string, roots []string) bool {
 	absTarget, err := filepath.Abs(filepath.Clean(target))
 	if err != nil {

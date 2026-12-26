@@ -105,6 +105,7 @@ type App struct {
 	skillsMgr    *skillsync.Manager
 	skillStudio *skillstudio.Manager
 	studio      *studio.Manager
+	photopea    *studio.PhotopeaManager
 	editorSvc   *editor.Service
 	hfStudio    *editor.StudioManager
 	updater     *updater.Manager
@@ -372,7 +373,12 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		_ = mediaSrv.Close()
 		return nil, err
 	}
+	ppMgr := studio.NewPhotopeaManager(d.baseDir, "", func() {
+		a.emit("shortflow:studio-photopea-wake", map[string]any{"wake": true})
+	})
+	studioMgr.SetPhotopeaManager(ppMgr)
 	a.studio = studioMgr
+	a.photopea = ppMgr
 	mediaSrv.SetQAGridHandler(func(rawPath string) (string, error) {
 		clean := filepath.Clean(rawPath)
 		cfg := a.settings.Get()
@@ -480,6 +486,9 @@ func (a *App) startup(ctx context.Context) {
 
 func (a *App) shutdown(ctx context.Context) {
 	a.logs.Info("ShortFlow shutting down")
+	if a.photopea != nil {
+		a.photopea.Stop()
+	}
 	if a.hfStudio != nil {
 		a.hfStudio.Stop()
 	}

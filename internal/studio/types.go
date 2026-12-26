@@ -237,27 +237,39 @@ type SubmitTurnRequest struct {
 	Brief       *CreativeBrief     `json:"brief,omitempty"`
 }
 
-// BlueprintItemResult tracks the AI's produced output/status against a user BlueprintItem.
+// BlueprintItemResult tracks the AI's produced output/status against a user BlueprintItem,
+// or introduces a genuinely new AI-created asset when Origin == "ai".
 type BlueprintItemResult struct {
 	ItemID           string `json:"itemId"`
 	Status           string `json:"status"` // "pending" | "adapted" | "generated" | "used_as_is" | "flagged"
 	ResultPath       string `json:"resultPath,omitempty"`
 	ResultPreviewURL string `json:"resultPreviewUrl,omitempty"`
 	Summary          string `json:"summary,omitempty"`
+	Origin           string `json:"origin,omitempty"`       // optional: "ai" when adding a new standalone asset
+	SourcePath       string `json:"sourcePath,omitempty"`   // optional: file path for new origin:"ai" item
+	SourceName       string `json:"sourceName,omitempty"`   // optional display name for new origin:"ai" item
+	Role             string `json:"role,omitempty"`         // optional canonical role for new or auto-classified items
+	Mode             string `json:"mode,omitempty"`         // optional mode for new origin:"ai" item
+	Purpose          string `json:"purpose,omitempty"`      // optional AI rationale
+	ParentItemID     string `json:"parentItemId,omitempty"` // optional parent link
 }
 
-// BlueprintItem describes one user-supplied asset or reference on the Role-Aware Thumbnail Board.
+// BlueprintItem describes one user-supplied or AI-created asset or reference on the unified Blueprint Board.
 type BlueprintItem struct {
 	ID               string               `json:"id"`
 	SourcePath       string               `json:"sourcePath"`
 	SourceName       string               `json:"sourceName"`
 	SourcePreviewURL string               `json:"sourcePreviewUrl,omitempty"`
-	Role             string               `json:"role"` // "hero" | "background" | "font_style" | "layout_reference" | "badge" | "signature" | "mood_reference"
+	Role             string               `json:"role"` // "auto" | "hero" | "background" | "logo" | "text_plate" | "font_style" | "badge" | "signature" | "scrim" | "overlay" | "layout_reference" | "mood_reference"
 	Mode             string               `json:"mode"` // adapt|exact|inspo | ai_render_style|photopea_editable | strict|explore
 	Tweaks           []string             `json:"tweaks,omitempty"`
 	CustomText       string               `json:"customText,omitempty"`
 	Placement        string               `json:"placement,omitempty"`
 	Note             string               `json:"note,omitempty"`
+	Purpose          string               `json:"purpose,omitempty"`
+	Origin           string               `json:"origin,omitempty"` // "user" (default) | "ai"
+	CreatedByTurn    int                  `json:"createdByTurn,omitempty"`
+	ParentItemID     string               `json:"parentItemId,omitempty"`
 	Locked           bool                 `json:"locked,omitempty"`
 	Result           *BlueprintItemResult `json:"result,omitempty"`
 }
@@ -309,6 +321,7 @@ type TurnInputEnvelope struct {
 	UserRemovals       []string            `json:"userRemovals,omitempty"`
 	BlueprintInput     *BlueprintInput     `json:"blueprintInput,omitempty"`
 	CreativeBrief      *CreativeBrief      `json:"creativeBrief,omitempty"`
+	PhotopeaStatus     *PhotopeaStatus     `json:"photopeaStatus,omitempty"`
 	QAGridEndpoint     string              `json:"qaGridEndpoint,omitempty"`
 	UICapabilities     map[string]any      `json:"uiCapabilities"`
 }
@@ -352,6 +365,7 @@ type Session struct {
 	Brief              *CreativeBrief      `json:"brief,omitempty"`
 	Context            map[string]any      `json:"context,omitempty"`
 	UserRemovals       []string            `json:"userRemovals,omitempty"`
+	ExcludedAssets     []string            `json:"excludedAssets,omitempty"`
 	Checkpoints        []Checkpoint        `json:"checkpoints,omitempty"`
 	AllowedPermissions []string            `json:"allowedPermissions,omitempty"`
 	PendingPermissions []PermissionRequest `json:"pendingPermissions,omitempty"`

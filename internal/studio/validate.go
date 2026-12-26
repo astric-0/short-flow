@@ -26,11 +26,16 @@ var allowedPhaseStatuses = map[string]bool{
 }
 
 var allowedAssetRoles = map[string]bool{
+	"auto":                 true,
 	"background":           true,
 	"hero":                 true,
+	"logo":                 true,
+	"text_plate":           true,
 	"font_style":           true,
 	"badge":                true,
 	"signature":            true,
+	"scrim":                true,
+	"overlay":              true,
 	"reference":            true,
 	"background_reference": true,
 	"hero_reference":       true,
@@ -299,8 +304,11 @@ func normalizeRightPanePatch(p *RightPanePatch) *RightPanePatch {
 
 func normalizeSelectedAsset(a SelectedAssetItem, idx int) SelectedAssetItem {
 	role := strings.ToLower(strings.TrimSpace(a.Role))
+	if role == "other" {
+		role = "overlay"
+	}
 	if !allowedAssetRoles[role] {
-		role = "other"
+		role = "auto"
 	}
 	lp := strings.TrimSpace(a.LocalPath)
 	if lp != "" {
@@ -341,11 +349,15 @@ func normalizeBlueprintLayer(l BlueprintLayer, idx int) BlueprintLayer {
 	if src != "" && (strings.Contains(src, `\`) || strings.Contains(src, `/`)) {
 		src = filepath.Clean(src)
 	}
+	role := strings.TrimSpace(l.Role)
+	if strings.EqualFold(role, "other") {
+		role = "overlay"
+	}
 	return BlueprintLayer{
 		Order:      order,
 		PhaseID:    strings.TrimSpace(l.PhaseID),
 		Name:       clampText(nonEmptyOr(l.Name, fmt.Sprintf("Layer %d", order)), 80),
-		Role:       clampText(strings.TrimSpace(l.Role), 80),
+		Role:       clampText(role, 80),
 		Text:       clampText(strings.TrimSpace(l.Text), 180),
 		SourcePath: clampText(src, 260),
 		PreviewURL: strings.TrimSpace(l.PreviewURL),
@@ -545,6 +557,9 @@ func ApplyLiveEvent(sess *Session, ev LivePatchEvent, resolvePreview func(localP
 	case "select_asset":
 		if ev.Asset != nil {
 			a := normalizeSelectedAsset(*ev.Asset, len(sess.RightPane.SelectedAssets))
+			if isExcludedAsset(sess.ExcludedAssets, a.ID, a.LocalPath) {
+				break
+			}
 			if a.PhaseID == "" {
 				a.PhaseID = sess.ActivePhaseID
 			}
@@ -552,6 +567,7 @@ func ApplyLiveEvent(sess *Session, ev LivePatchEvent, resolvePreview func(localP
 				a.PreviewURL = resolvePreview(a.LocalPath)
 			}
 			upsertSelectedAsset(&sess.RightPane.SelectedAssets, a)
+			projectSelectedAssetsIntoBlueprint(sess)
 			appendPulseEvent(&sess.Pulse, PulseEvent{
 				Kind:      "update",
 				Detail:    fmt.Sprintf("Selected %s (%s)", a.Name, a.Role),
@@ -582,14 +598,21 @@ func ApplyLiveEvent(sess *Session, ev LivePatchEvent, resolvePreview func(localP
 		}
 
 	case "blueprint_result":
-		if ev.BlueprintResult != nil && sess.Blueprint != nil {
-			if applyBlueprintResults(sess.Blueprint, []BlueprintItemResult{*ev.BlueprintResult}, resolvePreview) {
-				appendPulseEvent(&sess.Pulse, PulseEvent{
-					Kind:      "update",
-					Detail:    fmt.Sprintf("Blueprint result %s: %s", ev.BlueprintResult.ItemID, ev.BlueprintResult.Status),
-					Timestamp: ts,
-				})
-				changed = true
+		if ev.BlueprintResult != nil {
+			if sess.Blueprint == nil && strings.EqualFold(ev.BlueprintResult.Origin, "ai") {
+				sess.Blueprint = &BlueprintInput{CompositionStyle: "auto"}
+			}
+			if sess.Blueprint != nil {
+				composites := collectCompositeOutputPaths(sess.RightPane.Outputs)
+				turnNum := len(sess.Checkpoints) + 1
+				if applyBlueprintResults(sess.Blueprint, []BlueprintItemResult{*ev.BlueprintResult}, resolvePreview, composites, sess.ExcludedAssets, turnNum) {
+					appendPulseEvent(&sess.Pulse, PulseEvent{
+						Kind:      "update",
+						Detail:    fmt.Sprintf("Blueprint result %s: %s", ev.BlueprintResult.ItemID, ev.BlueprintResult.Status),
+						Timestamp: ts,
+					})
+					changed = true
+				}
 			}
 		}
 
@@ -603,6 +626,9 @@ func ApplyLiveEvent(sess *Session, ev LivePatchEvent, resolvePreview func(localP
 				o.PreviewURL = resolvePreview(o.LocalPath)
 			}
 			upsertOutputItem(&sess.RightPane.Outputs, o)
+			if sess.Blueprint != nil {
+				sanitizeBlueprintBoardResults(sess.Blueprint, collectCompositeOutputPaths(sess.RightPane.Outputs))
+			}
 			appendPulseEvent(&sess.Pulse, PulseEvent{
 				Kind:      "update",
 				Detail:    fmt.Sprintf("Updated output: %s", o.Title),

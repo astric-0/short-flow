@@ -81,6 +81,7 @@ import type {
   StudioBlueprintInput,
   StudioCreativeBrief,
   StudioLocalBrowseResult,
+  StudioPhotopeaStatus,
   StudioSession,
   StudioSubmitTurnRequest,
   StudioTurnAttachment,
@@ -407,18 +408,26 @@ export const api = {
     getApp().RespondStudioPermission(sessionId, rule, decision, retryLastTurn),
   removeStudioRightPaneItem: (
     sessionId: string,
-    kind: 'asset' | 'layer' | 'output',
+    kind: 'asset' | 'layer' | 'output' | 'blueprint',
     itemId: string,
     deleteLocalFile: boolean
   ): Promise<StudioSession> =>
     getApp().RemoveStudioRightPaneItem(sessionId, kind, itemId, deleteLocalFile),
   toggleStudioRightPaneItemLock: (
     sessionId: string,
-    kind: 'asset' | 'layer' | 'output',
+    kind: 'asset' | 'layer' | 'output' | 'blueprint',
     itemId: string,
     locked: boolean
   ): Promise<StudioSession> =>
     getApp().ToggleStudioRightPaneItemLock(sessionId, kind, itemId, locked),
+  getStudioPhotopeaStatus: (): Promise<StudioPhotopeaStatus> =>
+    getApp().GetStudioPhotopeaStatus(),
+  startStudioPhotopea: (): Promise<StudioPhotopeaStatus> =>
+    getApp().StartStudioPhotopea(),
+  stopStudioPhotopea: (): Promise<void> =>
+    getApp().StopStudioPhotopea(),
+  ensureStudioPhotopeaMCPConfig: (): Promise<boolean> =>
+    getApp().EnsureStudioPhotopeaMCPConfig(),
   listStudioBlueprints: (): Promise<StudioBlueprintArchetype[]> =>
     getApp().ListStudioBlueprints(),
   updateStudioBlueprint: (
