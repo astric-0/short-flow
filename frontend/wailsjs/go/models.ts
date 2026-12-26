@@ -2078,6 +2078,24 @@ export namespace main {
 	        this.notes = source["notes"];
 	    }
 	}
+	export class EditorBoundingBox {
+	    x: number;
+	    y: number;
+	    width: number;
+	    height: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorBoundingBox(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.width = source["width"];
+	        this.height = source["height"];
+	    }
+	}
 	export class EditorDirectorState {
 	    headConversationId?: string;
 	    understanding?: string;
@@ -2257,6 +2275,89 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class EditorSelectedElement {
+	    id?: string;
+	    hfId?: string;
+	    selector?: string;
+	    tagName?: string;
+	    label?: string;
+	    sourceFile?: string;
+	    textContent?: string;
+	    boundingBox?: EditorBoundingBox;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorSelectedElement(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.hfId = source["hfId"];
+	        this.selector = source["selector"];
+	        this.tagName = source["tagName"];
+	        this.label = source["label"];
+	        this.sourceFile = source["sourceFile"];
+	        this.textContent = source["textContent"];
+	        this.boundingBox = this.convertValues(source["boundingBox"], EditorBoundingBox);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class EditorLiveContext {
+	    playheadSec?: number;
+	    durationSec?: number;
+	    activeCompPath?: string;
+	    selectedTimelineClipId?: string;
+	    selectedElement?: EditorSelectedElement;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorLiveContext(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.playheadSec = source["playheadSec"];
+	        this.durationSec = source["durationSec"];
+	        this.activeCompPath = source["activeCompPath"];
+	        this.selectedTimelineClipId = source["selectedTimelineClipId"];
+	        this.selectedElement = this.convertValues(source["selectedElement"], EditorSelectedElement);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class EnqueueStandaloneResult {
 	    state: clips.DownloadState;
 	    errors?: string[];

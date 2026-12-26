@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { usePlayerStore } from '@hyperframes/studio';
 
 function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
@@ -136,6 +137,111 @@ import type {
 import type { EditorLayout } from './useEditorLayout';
 import { basename, fmtTime, isImagePath, type EditorPulseEvent, type PlayerTab, type RightTab } from './helpers';
 
+function fmtTimeTenths(sec: number): string {
+  const s = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const mins = Math.floor(s / 60);
+  const rem = s - mins * 60;
+  const whole = Math.floor(rem);
+  const tenths = Math.floor((rem - whole) * 10);
+  return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${tenths}`;
+}
+
+interface LiveContextPillProps {
+  activeClipLabel?: string;
+  activeClipId?: string;
+  fallbackTime: number;
+  fallbackDuration: number;
+  dismissed: boolean;
+  onSetDismissed: (dismissed: boolean) => void;
+}
+
+const LiveContextPill = React.memo(function LiveContextPill({
+  activeClipLabel,
+  activeClipId,
+  fallbackTime,
+  fallbackDuration,
+  dismissed,
+  onSetDismissed,
+}: LiveContextPillProps) {
+  const studioTime = usePlayerStore((s) => s.currentTime);
+  const studioDuration = usePlayerStore((s) => s.duration);
+  const studioSelectedId = usePlayerStore((s) => s.selectedElementId);
+  const prevStudioSelRef = useRef<string | null>(studioSelectedId);
+
+  // Auto-reset dismissal when Studio timeline selection changes.
+  useEffect(() => {
+    if (prevStudioSelRef.current !== studioSelectedId) {
+      prevStudioSelRef.current = studioSelectedId;
+      if (studioSelectedId) onSetDismissed(false);
+    }
+  }, [studioSelectedId, onSetDismissed]);
+
+  const usingStudio = studioDuration > 0 || Boolean(studioSelectedId);
+  const timeSec = usingStudio ? studioTime : fallbackTime;
+  const durationSec = usingStudio ? studioDuration : fallbackDuration;
+  const selLabel = usingStudio ? studioSelectedId : activeClipLabel || activeClipId;
+  const hasContext = timeSec > 0 || durationSec > 0 || Boolean(selLabel);
+
+  if (!hasContext) return null;
+
+  if (dismissed) {
+    return (
+      <div
+        className="px-2 py-1 border-t flex items-center justify-start shrink-0"
+        style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+      >
+        <button
+          type="button"
+          onClick={() => onSetDismissed(false)}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] hover:opacity-85"
+          style={{
+            background: 'var(--bg-card)',
+            borderColor: 'var(--border-main)',
+            color: 'var(--text-muted)',
+          }}
+          title="Re-attach live playhead and selection context to the next message"
+        >
+          + Context
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="px-2 py-1 border-t flex flex-wrap gap-1 shrink-0"
+      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+    >
+      <span
+        className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border text-[10px] max-w-full"
+        style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+        title="Live Studio context sent with your next message"
+      >
+        <span className="font-mono shrink-0" style={{ color: 'var(--accent)' }}>
+          {fmtTimeTenths(timeSec)}
+        </span>
+        {selLabel && (
+          <>
+            <span className="opacity-50 shrink-0">·</span>
+            <span className="truncate max-w-[160px]" style={{ color: 'var(--text-main)' }}>
+              {selLabel}
+            </span>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => onSetDismissed(true)}
+          className="hover:text-rose-400 shrink-0 ml-0.5"
+          title="Dismiss live context for general questions"
+          aria-label="Dismiss live context"
+        >
+          <X size={10} />
+        </button>
+      </span>
+    </div>
+  );
+});
+
 export interface EditorRightPaneProps {
   layout: EditorLayout;
   rightTab: RightTab;
@@ -162,6 +268,8 @@ export interface EditorRightPaneProps {
   chatBusy: boolean;
   chatRefs: { path: string; name: string }[];
   setChatRefs: React.Dispatch<React.SetStateAction<{ path: string; name: string }[]>>;
+  liveContextDismissed: boolean;
+  setLiveContextDismissed: React.Dispatch<React.SetStateAction<boolean>>;
   chatEndRef: React.RefObject<HTMLDivElement | null>;
   pulseRunning: boolean;
   pulseDoing: string;
@@ -208,6 +316,8 @@ export function EditorRightPane({
   chatBusy,
   chatRefs,
   setChatRefs,
+  liveContextDismissed,
+  setLiveContextDismissed,
   chatEndRef,
   pulseRunning,
   pulseDoing,
@@ -731,6 +841,18 @@ export function EditorRightPane({
               </span>
             ))}
           </div>
+        )}
+
+        {/* Live Studio / Preview Context Pill */}
+        {activeProject && (
+          <LiveContextPill
+            activeClipLabel={activeClip?.label}
+            activeClipId={activeClip?.id}
+            fallbackTime={currentTime}
+            fallbackDuration={videoRef.current && Number.isFinite(videoRef.current.duration) ? videoRef.current.duration : 0}
+            dismissed={liveContextDismissed}
+            onSetDismissed={setLiveContextDismissed}
+          />
         )}
 
         {/* Chat Composer */}

@@ -29,6 +29,7 @@ import type {
   EditorHyperFramesStatus,
   EditorKinocutStatus,
   EditorLearningEntry,
+  EditorLiveContext,
   EditorNote,
   EditorProject,
   EditorStyleProfile,
@@ -669,9 +670,10 @@ export const api = {
     projectId: string,
     userText: string,
     optionKind: string,
-    optionValue: string
+    optionValue: string,
+    liveContext?: EditorLiveContext | null
   ): Promise<EditorBriefTurnResult> =>
-    getApp().EditorSendBriefTurn(projectId, userText, optionKind, optionValue),
+    getApp().EditorSendBriefTurn(projectId, userText, optionKind, optionValue, liveContext ?? null),
   editorClearChat: (projectId: string): Promise<EditorChatMessage[]> =>
     getApp().EditorClearChat(projectId),
   editorLoadDirectorState: (projectId: string): Promise<EditorDirectorState> =>

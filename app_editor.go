@@ -851,6 +851,46 @@ func saveEditorDirectorState(svc *editor.Service, projectID string, st EditorDir
 	_ = svc.WriteSidecarJSON(projectID, "director_state.json", st)
 }
 
+// EditorBoundingBox describes an element's visual rectangle on the preview canvas.
+type EditorBoundingBox struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+// EditorSelectedElement describes the currently selected canvas/DOM element in HyperFrames Studio.
+type EditorSelectedElement struct {
+	ID          string             `json:"id,omitempty"`
+	HfID        string             `json:"hfId,omitempty"`
+	Selector    string             `json:"selector,omitempty"`
+	TagName     string             `json:"tagName,omitempty"`
+	Label       string             `json:"label,omitempty"`
+	SourceFile  string             `json:"sourceFile,omitempty"`
+	TextContent string             `json:"textContent,omitempty"`
+	BoundingBox *EditorBoundingBox `json:"boundingBox,omitempty"`
+}
+
+// EditorLiveContext carries a snapshot of live HyperFrames Studio / preview player UI state for an AI turn.
+type EditorLiveContext struct {
+	PlayheadSec            float64                `json:"playheadSec,omitempty"`
+	DurationSec            float64                `json:"durationSec,omitempty"`
+	ActiveCompPath         string                 `json:"activeCompPath,omitempty"`
+	SelectedTimelineClipID string                 `json:"selectedTimelineClipId,omitempty"`
+	SelectedElement        *EditorSelectedElement `json:"selectedElement,omitempty"`
+}
+
+func hasEditorLiveContext(ctx *EditorLiveContext) bool {
+	if ctx == nil {
+		return false
+	}
+	return ctx.PlayheadSec > 0 ||
+		ctx.DurationSec > 0 ||
+		strings.TrimSpace(ctx.ActiveCompPath) != "" ||
+		strings.TrimSpace(ctx.SelectedTimelineClipID) != "" ||
+		ctx.SelectedElement != nil
+}
+
 func buildEditorDirectorPrompt(
 	p editor.Project,
 	directorCtx string,
@@ -863,6 +903,7 @@ func buildEditorDirectorPrompt(
 	targetVersion int,
 	userMsg string,
 	forceAction bool,
+	liveCtx *EditorLiveContext,
 ) string {
 	var b strings.Builder
 	b.WriteString("You are ShortFlow's AI Video Director & Editor.\n")
@@ -941,6 +982,50 @@ func buildEditorDirectorPrompt(
 				text = text[:320] + "..."
 			}
 			fmt.Fprintf(&b, "- %s: %s\n", strings.ToUpper(m.Role), text)
+		}
+	}
+
+	if hasEditorLiveContext(liveCtx) {
+		b.WriteString("\n### Live Studio Context\n")
+		if liveCtx.PlayheadSec > 0 || liveCtx.DurationSec > 0 {
+			if liveCtx.DurationSec > 0 {
+				fmt.Fprintf(&b, "- Playhead: `%.2fs` / `%.2fs`\n", liveCtx.PlayheadSec, liveCtx.DurationSec)
+			} else {
+				fmt.Fprintf(&b, "- Playhead: `%.2fs`\n", liveCtx.PlayheadSec)
+			}
+		}
+		if comp := strings.TrimSpace(liveCtx.ActiveCompPath); comp != "" {
+			fmt.Fprintf(&b, "- Active Composition: `%s`\n", comp)
+		}
+		if clipID := strings.TrimSpace(liveCtx.SelectedTimelineClipID); clipID != "" {
+			fmt.Fprintf(&b, "- Selected Timeline Clip: `%s`\n", clipID)
+		}
+		if el := liveCtx.SelectedElement; el != nil {
+			b.WriteString("- Selected Element:\n")
+			if v := strings.TrimSpace(el.Label); v != "" {
+				fmt.Fprintf(&b, "  - label: %s\n", v)
+			}
+			if v := strings.TrimSpace(el.TagName); v != "" {
+				fmt.Fprintf(&b, "  - tagName: `%s`\n", v)
+			}
+			if v := strings.TrimSpace(el.ID); v != "" {
+				fmt.Fprintf(&b, "  - id: `%s`\n", v)
+			}
+			if v := strings.TrimSpace(el.HfID); v != "" {
+				fmt.Fprintf(&b, "  - hfId: `%s`\n", v)
+			}
+			if v := strings.TrimSpace(el.Selector); v != "" {
+				fmt.Fprintf(&b, "  - selector: `%s`\n", v)
+			}
+			if v := strings.TrimSpace(el.SourceFile); v != "" {
+				fmt.Fprintf(&b, "  - sourceFile: `%s`\n", v)
+			}
+			if v := strings.TrimSpace(el.TextContent); v != "" {
+				fmt.Fprintf(&b, "  - textContent: %q\n", v)
+			}
+			if bb := el.BoundingBox; bb != nil {
+				fmt.Fprintf(&b, "  - boundingBox: {x: %.1f, y: %.1f, width: %.1f, height: %.1f}\n", bb.X, bb.Y, bb.Width, bb.Height)
+			}
 		}
 	}
 
@@ -1065,7 +1150,7 @@ func starterBriefPrompt(p editor.Project) EditorChatMessage {
 
 // EditorSendBriefTurn runs a REAL AI Director agent turn via a.agentRunner (resuming headConversationId),
 // streams live progress to AI Pulse, applies notes/brief/workflowSpec updates, and optionally renders the draft MP4.
-func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue string) (EditorBriefTurnResult, error) {
+func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue string, liveCtx *EditorLiveContext) (EditorBriefTurnResult, error) {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return EditorBriefTurnResult{}, err
@@ -1170,7 +1255,7 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 		effectiveUserMsg = fmt.Sprintf("Set vibe to %s. Confirm briefly and propose the concrete edit plan or start building v%d right away (do NOT loop asking the vibe again).", optionValue, targetVersion)
 	}
 
-	prompt := buildEditorDirectorPrompt(p, directorCtx, notes, msgs, skillPath, projectDir, outPath, kino, targetVersion, effectiveUserMsg, forceAction)
+	prompt := buildEditorDirectorPrompt(p, directorCtx, notes, msgs, skillPath, projectDir, outPath, kino, targetVersion, effectiveUserMsg, forceAction, liveCtx)
 
 	taskID, taskCtx := a.tasks.Start(a.baseCtx(), tasks.KindAgent, "AI Editor directing...", "Analyzing clips & style...", cleanID, "editor", -1, true)
 	a.emitEditorProgress(EditorProgressEvent{

@@ -163,7 +163,7 @@ export function EditorSaveProject(arg1:editor.Project):Promise<void>;
 
 export function EditorSaveStyle(arg1:editor.StyleProfile):Promise<void>;
 
-export function EditorSendBriefTurn(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.EditorBriefTurnResult>;
+export function EditorSendBriefTurn(arg1:string,arg2:string,arg3:string,arg4:string,arg5:main.EditorLiveContext):Promise<main.EditorBriefTurnResult>;
 
 export function EditorStartHyperFramesPreview(arg1:string):Promise<editor.HyperFramesStatus>;
 

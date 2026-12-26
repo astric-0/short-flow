@@ -115,7 +115,8 @@ When building Shorts or Long-Form edits with expressive captions, memes, titles,
 1. **Kinocut / FFmpeg (Raw Media Prep):** Use Kinocut for dead-air removal, loudness normalization (`-14 LUFS`), BGM ducking, and 9:16 facecam/gameplay framing.
 2. **HyperFrames (`<projectDir>/cache/hf/`):** Use HyperFrames for all visual polish—kinetic word-by-word captions, animated memes/GIFs, titles, and shader transitions.
    - Pull from the ~450 ready-made visual blocks (`npx hyperframes add <item>`) before hand-coding complex animations.
-   - Read the user's clicked element in Studio with `npx hyperframes preview --context --json --context-fields selection` before editing a specific caption or overlay.
+   - When `### Live Studio Context` is present in the prompt, trust it first (zero extra CLI calls): resolve `"here"` / `"now"` / `"this moment"` to `playheadSec` and `"this"` / `"selected"` / `"that element"` to `selectedElement` (`hfId` / `selector` / `sourceFile`) inside `<projectDir>/cache/hf/`.
+   - Only fall back to `npx hyperframes preview --context --json --context-fields selection` if `### Live Studio Context` is absent or lacks `selectedElement`.
    - Run `npx hyperframes lint` and `npx hyperframes check` to catch overlapping text or contrast issues before rendering.
    - Keep `<projectDir>/cache/hf/` strictly local (never synced to Google Drive).
    - Render final MP4s via `npx hyperframes render --output <path>`.

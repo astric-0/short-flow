@@ -294,8 +294,8 @@ export function EditorSaveStyle(arg1) {
   return window['go']['main']['App']['EditorSaveStyle'](arg1);
 }
 
-export function EditorSendBriefTurn(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['EditorSendBriefTurn'](arg1, arg2, arg3, arg4);
+export function EditorSendBriefTurn(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['EditorSendBriefTurn'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function EditorStartHyperFramesPreview(arg1) {

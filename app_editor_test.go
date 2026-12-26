@@ -73,3 +73,71 @@ func TestEditorCreateProjectAtCustomLocation(t *testing.T) {
 		t.Fatalf("EditorLoadProject failed: %+v (err=%v)", loaded, err)
 	}
 }
+
+func TestBuildEditorDirectorPromptLiveContext(t *testing.T) {
+	projectDir := t.TempDir()
+	proj := editor.Project{
+		ID:     "proj-1",
+		Title:  "Live Context Test",
+		Format: editor.FormatShort,
+	}
+	kino := editor.KinocutStatus{Installed: false}
+
+	t.Run("omits section when liveCtx is nil", func(t *testing.T) {
+		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", kino, 1, "tighten this", false, nil)
+		if strings.Contains(got, "### Live Studio Context") {
+			t.Fatalf("expected ### Live Studio Context to be omitted for nil liveCtx")
+		}
+	})
+
+	t.Run("omits section when liveCtx is empty", func(t *testing.T) {
+		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", kino, 1, "tighten this", false, &EditorLiveContext{})
+		if strings.Contains(got, "### Live Studio Context") {
+			t.Fatalf("expected ### Live Studio Context to be omitted for empty liveCtx")
+		}
+	})
+
+	t.Run("includes section before current user message when populated", func(t *testing.T) {
+		live := &EditorLiveContext{
+			PlayheadSec:            12.4,
+			DurationSec:            45.0,
+			ActiveCompPath:         "index.html",
+			SelectedTimelineClipID: "clip-hero",
+			SelectedElement: &EditorSelectedElement{
+				ID:          "title-1",
+				HfID:        "hf-abc123",
+				Selector:    "#title-1",
+				TagName:     "h1",
+				Label:       "Main Title",
+				SourceFile:  "index.html",
+				TextContent: "WAIT FOR IT",
+				BoundingBox: &EditorBoundingBox{X: 10, Y: 20, Width: 300, Height: 80},
+			},
+		}
+		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", kino, 1, "make this pop here", false, live)
+		liveIdx := strings.Index(got, "### Live Studio Context")
+		msgIdx := strings.Index(got, "### Current User Message")
+		if liveIdx == -1 {
+			t.Fatalf("expected ### Live Studio Context to be present")
+		}
+		if msgIdx == -1 || liveIdx >= msgIdx {
+			t.Fatalf("expected ### Live Studio Context (%d) before ### Current User Message (%d)", liveIdx, msgIdx)
+		}
+		for _, want := range []string{
+			"`12.40s` / `45.00s`",
+			"`index.html`",
+			"`clip-hero`",
+			"Main Title",
+			"`h1`",
+			"`title-1`",
+			"`hf-abc123`",
+			"`#title-1`",
+			`"WAIT FOR IT"`,
+			"{x: 10.0, y: 20.0, width: 300.0, height: 80.0}",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("expected prompt to contain %q, got:\n%s", want, got)
+			}
+		}
+	})
+}
