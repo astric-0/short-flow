@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"short-flow/internal/ai"
+	"short-flow/internal/drive"
 	"short-flow/internal/editor"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -71,5 +75,96 @@ func TestEditorCreateProjectAtCustomLocation(t *testing.T) {
 	loaded, err := a.EditorLoadProject(proj.ID)
 	if err != nil || loaded.Title != "Custom Ratio Cut" {
 		t.Fatalf("EditorLoadProject failed: %+v (err=%v)", loaded, err)
+	}
+}
+
+type stubEditorRunner struct {
+	mu      sync.Mutex
+	calls   []ai.RunRequest
+	handler func(idx int, req ai.RunRequest) (ai.RawRunResult, error)
+}
+
+func (s *stubEditorRunner) Run(ctx context.Context, req ai.RunRequest) (ai.RunResult, error) {
+	return ai.RunResult{}, nil
+}
+
+func (s *stubEditorRunner) RunJSON(ctx context.Context, req ai.RunRequest) (ai.RawRunResult, error) {
+	s.mu.Lock()
+	idx := len(s.calls)
+	s.calls = append(s.calls, req)
+	s.mu.Unlock()
+	return s.handler(idx, req)
+}
+
+func TestEditorSendBriefTurnStatelessAndSameTurnRepair(t *testing.T) {
+	baseDir := t.TempDir()
+	agentSkillDir := filepath.Join(t.TempDir(), "short-flow")
+	runner := &stubEditorRunner{
+		handler: func(idx int, req ai.RunRequest) (ai.RawRunResult, error) {
+			if idx == 0 {
+				return ai.RawRunResult{JSON: []byte("not valid json"), ConversationID: "ed-conv-1"}, nil
+			}
+			if idx == 1 {
+				return ai.RawRunResult{
+					JSON:           []byte(`{"understanding":"u1","doing":"d1","next":"n1","assistantMessage":"Turn 1 repaired"}`),
+					ConversationID: "ed-conv-1",
+				}, nil
+			}
+			return ai.RawRunResult{
+				JSON:           []byte(`{"understanding":"u2","doing":"d2","next":"n2","assistantMessage":"Turn 2 stateless"}`),
+				ConversationID: "ed-conv-2",
+			}, nil
+		},
+	}
+
+	fd := newFakeAppDrive()
+	app, err := newAppWithDeps(appDeps{
+		baseDir:       baseDir,
+		agentSkillDir: agentSkillDir,
+		agentRunner:   runner,
+		driveClient: func(ctx context.Context) (drive.Client, error) {
+			return fd, nil
+		},
+		emitEvents: func(string, any) {},
+	})
+	if err != nil {
+		t.Fatalf("newAppWithDeps: %v", err)
+	}
+	defer app.shutdown(context.Background())
+	proj, err := app.EditorCreateProject("Stateless Edit", editor.FormatShort, "fast hook")
+	if err != nil {
+		t.Fatalf("EditorCreateProject: %v", err)
+	}
+
+	res1, err := app.EditorSendBriefTurn(proj.ID, "Plan v1", "", "")
+	if err != nil {
+		t.Fatalf("Turn 1 (with JSON repair) failed: %v", err)
+	}
+	if len(res1.Messages) == 0 || res1.Messages[len(res1.Messages)-1].Text != "Turn 1 repaired" {
+		t.Fatalf("unexpected Turn 1 reply: %+v", res1.Messages)
+	}
+
+	res2, err := app.EditorSendBriefTurn(proj.ID, "Tighten intro", "", "")
+	if err != nil {
+		t.Fatalf("Turn 2 failed: %v", err)
+	}
+	if len(res2.Messages) == 0 || res2.Messages[len(res2.Messages)-1].Text != "Turn 2 stateless" {
+		t.Fatalf("unexpected Turn 2 reply: %+v", res2.Messages)
+	}
+
+	if len(runner.calls) != 3 {
+		t.Fatalf("expected 3 runner calls (turn1 + repair + turn2), got %d", len(runner.calls))
+	}
+	if runner.calls[0].ConversationID != "" {
+		t.Fatalf("expected Turn 1 primary call stateless (empty convID), got %q", runner.calls[0].ConversationID)
+	}
+	if runner.calls[1].ConversationID != "ed-conv-1" {
+		t.Fatalf("expected Turn 1 repair retry to reuse same-turn convID \"ed-conv-1\", got %q", runner.calls[1].ConversationID)
+	}
+	if runner.calls[2].ConversationID != "" {
+		t.Fatalf("expected Turn 2 primary call stateless (empty convID), got %q", runner.calls[2].ConversationID)
+	}
+	if !strings.Contains(runner.calls[0].Prompt, "exists=false") {
+		t.Fatalf("expected prompt to include spec/draft existence status, got: %s", runner.calls[0].Prompt)
 	}
 }
