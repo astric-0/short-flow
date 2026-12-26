@@ -1878,3 +1878,29 @@ export interface EditorBriefTurnResult {
   taskId?: string;
   pulse?: EditorDirectorState;
 }
+
+export interface EditorBoundingBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface EditorSelectedElement {
+  id?: string;
+  hfId?: string;
+  selector?: string;
+  tagName?: string;
+  label?: string;
+  sourceFile?: string;
+  textContent?: string;
+  boundingBox?: EditorBoundingBox;
+}
+
+export interface EditorLiveContext {
+  playheadSec?: number;
+  durationSec?: number;
+  activeCompPath?: string;
+  selectedTimelineClipId?: string;
+  selectedElement?: EditorSelectedElement;
+}

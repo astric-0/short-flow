@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Sparkles } from 'lucide-react';
-import { StudioApp } from '@hyperframes/studio';
+import { StudioApp, liveTime, usePlayerStore } from '@hyperframes/studio';
 import '@hyperframes/studio/styles.css';
 import { api, onWailsEvent } from '../api';
 import type {
@@ -17,6 +17,7 @@ import type {
   EditorImportableClip,
   EditorHyperFramesStatus,
   EditorKinocutStatus,
+  EditorLiveContext,
   EditorNote,
   EditorProgressEvent,
   EditorProject,
@@ -121,6 +122,7 @@ export function EditorView({
   const [noteAttachPath, setNoteAttachPath] = useState('');
   const [noteThumbs, setNoteThumbs] = useState<Record<string, string>>({});
   const [chatRefs, setChatRefs] = useState<{ path: string; name: string }[]>([]);
+  const [liveContextDismissed, setLiveContextDismissed] = useState(false);
   const [bgm, setBgm] = useState<EditorBGMConfig>({ volumeDb: -18, enabled: false });
   const [rendering, setRendering] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -208,6 +210,43 @@ export function EditorView({
     }
     return activeProject.scenes?.[0]?.clips?.[0];
   }, [activeProject, selectedClipId]);
+
+  // Auto-reset live context dismissal when the selected clip changes.
+  useEffect(() => {
+    setLiveContextDismissed(false);
+  }, [activeClip?.id]);
+
+  const collectLiveContext = useCallback((): EditorLiveContext | null => {
+    if (liveContextDismissed) return null;
+    const ps = usePlayerStore.getState();
+    let playheadSec = 0;
+    let durationSec = 0;
+    let selectedTimelineClipId: string | undefined;
+
+    if (ps.duration > 0 || ps.selectedElementId) {
+      playheadSec = liveTime.latest() || ps.currentTime || 0;
+      durationSec = ps.duration || 0;
+      selectedTimelineClipId = ps.selectedElementId || undefined;
+    } else {
+      const el = videoRef.current;
+      playheadSec = el && Number.isFinite(el.currentTime) ? el.currentTime : currentTime || 0;
+      durationSec =
+        el && Number.isFinite(el.duration) ? el.duration : videoDuration || 0;
+      selectedTimelineClipId = activeClip?.id || undefined;
+    }
+
+    if (playheadSec < 0) playheadSec = 0;
+    if (durationSec < 0) durationSec = 0;
+
+    if (!(playheadSec > 0 || durationSec > 0 || selectedTimelineClipId)) {
+      return null;
+    }
+    const ctx: EditorLiveContext = {};
+    if (playheadSec > 0) ctx.playheadSec = Math.round(playheadSec * 100) / 100;
+    if (durationSec > 0) ctx.durationSec = Math.round(durationSec * 100) / 100;
+    if (selectedTimelineClipId) ctx.selectedTimelineClipId = selectedTimelineClipId;
+    return ctx;
+  }, [liveContextDismissed, currentTime, videoDuration, activeClip?.id]);
 
   const versionNumbers = useMemo(() => {
     const set = new Set<number>([1]);
@@ -845,11 +884,13 @@ export function EditorView({
     setErrorMsg('');
     pushPulseEvent(`Starting AI Director turn: "${sendText.slice(0, 72)}"`, 'Running AI Director...');
     try {
+      const liveCtx = collectLiveContext();
       const res = await api.editorSendBriefTurn(
         activeProject.id,
         sendText,
         opt?.kind || 'free',
-        opt?.value || sendText
+        opt?.value || sendText,
+        liveCtx
       );
       setChatMsgs(Array.isArray(res.messages) ? res.messages : []);
       if (res.project) {
@@ -1264,6 +1305,8 @@ export function EditorView({
           chatBusy={chatBusy}
           chatRefs={chatRefs}
           setChatRefs={setChatRefs}
+          liveContextDismissed={liveContextDismissed}
+          setLiveContextDismissed={setLiveContextDismissed}
           chatEndRef={chatEndRef}
           pulseRunning={pulseRunning}
           pulseDoing={pulseDoing}
