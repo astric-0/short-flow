@@ -101,10 +101,11 @@ type SelectedAssetItem struct {
 	Key         string `json:"key,omitempty"`
 	LocalPath   string `json:"localPath"`
 	DriveFileID string `json:"driveFileId,omitempty"`
-	Role        string `json:"role"`    // "background" | "hero" | "font_style" | "badge" | "signature" | "reference" | "other"
+	Role        string `json:"role"`    // "background" | "hero" | "font_style" | "badge" | "signature" | "reference" | "*_reference" | "layout_reference" | "other"
 	Purpose     string `json:"purpose"` // Clear explanation of why/how this asset is used
 	PreviewURL  string `json:"previewUrl,omitempty"`
 	Source      string `json:"source,omitempty"` // "local" | "drive" | "synced"
+	Locked      bool   `json:"locked,omitempty"`
 }
 
 // BlueprintLayer describes one visual composition layer in bottom-to-top order.
@@ -118,6 +119,7 @@ type BlueprintLayer struct {
 	PreviewURL string `json:"previewUrl,omitempty"`
 	FontSpec   string `json:"fontSpec,omitempty"`
 	Treatment  string `json:"treatment,omitempty"`
+	Locked     bool   `json:"locked,omitempty"`
 }
 
 // OutputItem renders an agent output card in the Right Pane (copy blocks, markdown, image previews, links).
@@ -131,6 +133,7 @@ type OutputItem struct {
 	LocalPath  string `json:"localPath,omitempty"`
 	PreviewURL string `json:"previewUrl,omitempty"`
 	Badge      string `json:"badge,omitempty"`
+	Locked     bool   `json:"locked,omitempty"`
 }
 
 // UIAction declares an allowlisted safe UI trigger surfaced on the Right Pane.
@@ -157,18 +160,19 @@ type RightPaneState struct {
 
 // RightPanePatch allows either full replacement or targeted incremental updates per turn.
 type RightPanePatch struct {
-	Title           *string             `json:"title,omitempty"`
-	Subtitle        *string             `json:"subtitle,omitempty"`
-	LinkedPhaseIDs  []string            `json:"linkedPhaseIds,omitempty"`
-	JoinedTabTitle  *string             `json:"joinedTabTitle,omitempty"`
-	SelectedAssets  []SelectedAssetItem `json:"selectedAssets,omitempty"`
-	BlueprintLayers []BlueprintLayer    `json:"blueprintLayers,omitempty"`
-	Outputs         []OutputItem        `json:"outputs,omitempty"`
-	Actions         []UIAction          `json:"actions,omitempty"`
-	ReplaceAssets   bool                `json:"replaceAssets,omitempty"`
-	ReplaceLayers   bool                `json:"replaceLayers,omitempty"`
-	ReplaceOutputs  bool                `json:"replaceOutputs,omitempty"`
-	ReplaceActions  bool                `json:"replaceActions,omitempty"`
+	Title            *string               `json:"title,omitempty"`
+	Subtitle         *string               `json:"subtitle,omitempty"`
+	LinkedPhaseIDs   []string              `json:"linkedPhaseIds,omitempty"`
+	JoinedTabTitle   *string               `json:"joinedTabTitle,omitempty"`
+	SelectedAssets   []SelectedAssetItem   `json:"selectedAssets,omitempty"`
+	BlueprintLayers  []BlueprintLayer      `json:"blueprintLayers,omitempty"`
+	BlueprintResults []BlueprintItemResult `json:"blueprintResults,omitempty"`
+	Outputs          []OutputItem          `json:"outputs,omitempty"`
+	Actions          []UIAction            `json:"actions,omitempty"`
+	ReplaceAssets    bool                  `json:"replaceAssets,omitempty"`
+	ReplaceLayers    bool                  `json:"replaceLayers,omitempty"`
+	ReplaceOutputs   bool                  `json:"replaceOutputs,omitempty"`
+	ReplaceActions   bool                  `json:"replaceActions,omitempty"`
 }
 
 // TurnOutputEnvelope is the strict validated JSON contract returned by an agent turn.
@@ -187,17 +191,18 @@ type TurnOutputEnvelope struct {
 
 // LivePatchEvent is one NDJSON line optionally emitted mid-turn by the agent into live.jsonl.
 type LivePatchEvent struct {
-	Type           string             `json:"type"` // "pulse" | "phases" | "select_asset" | "blueprint_layer" | "output" | "summary"
-	Understanding  string             `json:"understanding,omitempty"`
-	Doing          string             `json:"doing,omitempty"`
-	Next           string             `json:"next,omitempty"`
-	Summary        string             `json:"summary,omitempty"`
-	Phases         []PhaseNode        `json:"phases,omitempty"`
-	ActivePhaseID  string             `json:"activePhaseId,omitempty"`
-	ActiveSubID    string             `json:"activeSubPhaseId,omitempty"`
-	Asset          *SelectedAssetItem `json:"asset,omitempty"`
-	Layer          *BlueprintLayer    `json:"layer,omitempty"`
-	Output         *OutputItem        `json:"output,omitempty"`
+	Type            string               `json:"type"` // "pulse" | "phases" | "select_asset" | "blueprint_layer" | "blueprint_result" | "output" | "summary"
+	Understanding   string               `json:"understanding,omitempty"`
+	Doing           string               `json:"doing,omitempty"`
+	Next            string               `json:"next,omitempty"`
+	Summary         string               `json:"summary,omitempty"`
+	Phases          []PhaseNode          `json:"phases,omitempty"`
+	ActivePhaseID   string               `json:"activePhaseId,omitempty"`
+	ActiveSubID     string               `json:"activeSubPhaseId,omitempty"`
+	Asset           *SelectedAssetItem   `json:"asset,omitempty"`
+	Layer           *BlueprintLayer      `json:"layer,omitempty"`
+	BlueprintResult *BlueprintItemResult `json:"result,omitempty"`
+	Output          *OutputItem          `json:"output,omitempty"`
 }
 
 // TurnAttachment represents a local or hydrated-Drive file dropped into the active turn.
@@ -228,6 +233,45 @@ type SubmitTurnRequest struct {
 	WriteIn     string             `json:"writeIn"`
 	Answers     []AnswerSubmission `json:"answers,omitempty"`
 	Attachments []TurnAttachment   `json:"attachments,omitempty"`
+	Blueprint   *BlueprintInput    `json:"blueprint,omitempty"`
+	Brief       *CreativeBrief     `json:"brief,omitempty"`
+}
+
+// BlueprintItemResult tracks the AI's produced output/status against a user BlueprintItem.
+type BlueprintItemResult struct {
+	ItemID           string `json:"itemId"`
+	Status           string `json:"status"` // "pending" | "adapted" | "generated" | "used_as_is" | "flagged"
+	ResultPath       string `json:"resultPath,omitempty"`
+	ResultPreviewURL string `json:"resultPreviewUrl,omitempty"`
+	Summary          string `json:"summary,omitempty"`
+}
+
+// BlueprintItem describes one user-supplied asset or reference on the Role-Aware Thumbnail Board.
+type BlueprintItem struct {
+	ID               string               `json:"id"`
+	SourcePath       string               `json:"sourcePath"`
+	SourceName       string               `json:"sourceName"`
+	SourcePreviewURL string               `json:"sourcePreviewUrl,omitempty"`
+	Role             string               `json:"role"` // "hero" | "background" | "font_style" | "layout_reference" | "badge" | "signature" | "mood_reference"
+	Mode             string               `json:"mode"` // adapt|exact|inspo | ai_render_style|photopea_editable | strict|explore
+	Tweaks           []string             `json:"tweaks,omitempty"`
+	CustomText       string               `json:"customText,omitempty"`
+	Placement        string               `json:"placement,omitempty"`
+	Note             string               `json:"note,omitempty"`
+	Locked           bool                 `json:"locked,omitempty"`
+	Result           *BlueprintItemResult `json:"result,omitempty"`
+}
+
+// BlueprintInput stores the user's optional Role-Aware Multi-Item Thumbnail Board.
+type BlueprintInput struct {
+	CompositionStyle string          `json:"compositionStyle,omitempty"` // "auto" | "big-face-hook" | "split-before-after" | "object-spotlight" | "vs-tier" | "clean-irl"
+	Items            []BlueprintItem `json:"items,omitempty"`
+}
+
+// CreativeBrief stores lightweight optional intent pills riding alongside a Studio session.
+type CreativeBrief struct {
+	Energy    string `json:"energy,omitempty"`    // "" | "clean" | "bold" | "high-click"
+	ThumbText string `json:"thumbText,omitempty"` // "" | "short" | "none"
 }
 
 // DecisionLogEntry captures one compact prior turn summary for stateless turn continuity.
@@ -261,7 +305,11 @@ type TurnInputEnvelope struct {
 	ActiveSubPhaseID   string              `json:"activeSubPhaseId,omitempty"`
 	CurrentRightPane   RightPaneState      `json:"currentRightPane"`
 	LockedContext      map[string]any      `json:"lockedContext,omitempty"`
+	UserLockedItems    []string            `json:"userLockedItems,omitempty"`
 	UserRemovals       []string            `json:"userRemovals,omitempty"`
+	BlueprintInput     *BlueprintInput     `json:"blueprintInput,omitempty"`
+	CreativeBrief      *CreativeBrief      `json:"creativeBrief,omitempty"`
+	QAGridEndpoint     string              `json:"qaGridEndpoint,omitempty"`
 	UICapabilities     map[string]any      `json:"uiCapabilities"`
 }
 
@@ -300,6 +348,8 @@ type Session struct {
 	Pulse              PulseState          `json:"pulse"`
 	PendingQuestions   []QuestionItem      `json:"pendingQuestions,omitempty"`
 	RightPane          RightPaneState      `json:"rightPane"`
+	Blueprint          *BlueprintInput     `json:"blueprint,omitempty"`
+	Brief              *CreativeBrief      `json:"brief,omitempty"`
 	Context            map[string]any      `json:"context,omitempty"`
 	UserRemovals       []string            `json:"userRemovals,omitempty"`
 	Checkpoints        []Checkpoint        `json:"checkpoints,omitempty"`

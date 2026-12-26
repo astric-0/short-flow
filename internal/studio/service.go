@@ -72,6 +72,28 @@ func NewManager(
 	}, nil
 }
 
+// ListBlueprints returns built-in starter composition archetypes for the Two-Way Blueprint Builder.
+func (m *Manager) ListBlueprints() []BlueprintArchetype {
+	return ListStudioBlueprints()
+}
+
+// UpdateBlueprint persists the user's optional BlueprintInput and CreativeBrief on a Studio session.
+func (m *Manager) UpdateBlueprint(sessionID string, bp *BlueprintInput, brief *CreativeBrief) (Session, error) {
+	sess, err := m.GetSession(sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	sess.Blueprint = mergeBlueprintUpdate(sess.Blueprint, bp)
+	sess.Brief = normalizeCreativeBrief(brief)
+	sess.UpdatedAt = m.now().UTC().Format(time.RFC3339)
+	m.refreshSessionPreviews(&sess)
+	if err := m.saveSessionLocked(&sess); err != nil {
+		return sess, err
+	}
+	m.emit(sess)
+	return sess, nil
+}
+
 // ListWorkflows returns built-in Studio starter templates plus custom Skill Studio workflows targeting studio-3pane.
 func (m *Manager) ListWorkflows() []WorkflowPreset {
 	out := []WorkflowPreset{
@@ -268,8 +290,8 @@ func (m *Manager) CreateSession(workflowID, title, initialPrompt string) (Sessio
 				{ID: "other-game", Label: "Another Game / Just Chatting", Hint: "Specify game or theme below"},
 			}
 		case "thumbnail-only":
-			qPrompt = "What is this thumbnail for, and which production mode?"
-			qPlaceholder = "Share stream/video title, thumbnail text idea, or attach assets from Left Explorer..."
+			qPrompt = "Which production mode should we use for this thumbnail?"
+			qPlaceholder = "Optional: share video/stream title, hook text idea, or attach assets from Left Explorer..."
 			opts = []QuestionOption{
 				{ID: "photopea-mix", Label: "Photopea Layered Mix (.PSD + .PNG)", Hint: "Editable layers, custom fonts, strokes & glows", Recommended: true},
 				{ID: "ai-blend", Label: "AI Full-Blend (.PNG)", Hint: "Cohesive full-scene blend anchored to your kept assets"},
@@ -392,6 +414,44 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		resolvedAtts = append(resolvedAtts, resolved)
 	}
 
+	if req.Blueprint != nil {
+		sess.Blueprint = mergeBlueprintUpdate(sess.Blueprint, req.Blueprint)
+	}
+	if req.Brief != nil {
+		sess.Brief = normalizeCreativeBrief(req.Brief)
+	}
+	m.refreshSessionPreviews(&sess)
+
+	// Auto-promote any asset dropped onto the Blueprint Board into resolvedAtts with its mapped role.
+	if sess.Blueprint != nil {
+		existingPaths := map[string]bool{}
+		for _, a := range resolvedAtts {
+			if a.LocalPath != "" {
+				existingPaths[strings.ToLower(filepath.Clean(a.LocalPath))] = true
+			}
+		}
+		for _, it := range sess.Blueprint.Items {
+			sp := strings.TrimSpace(it.SourcePath)
+			if sp == "" {
+				continue
+			}
+			clean := strings.ToLower(filepath.Clean(sp))
+			if existingPaths[clean] {
+				continue
+			}
+			existingPaths[clean] = true
+			attRole := mapBlueprintItemToAttachmentRole(it.Role, it.Mode)
+			resolvedAtts = append(resolvedAtts, TurnAttachment{
+				Name:       nonEmptyOr(it.SourceName, filepath.Base(sp)),
+				LocalPath:  filepath.Clean(sp),
+				Source:     "local",
+				Role:       attRole,
+				Category:   it.Role,
+				PreviewURL: m.ResolvePreviewURL(sp),
+			})
+		}
+	}
+
 	// Mark running and record user reply on current step telemetry.
 	now := m.now().UTC().Format(time.RFC3339)
 	reqCopy := req
@@ -428,6 +488,11 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		sess.UserRemovals = filterOutReattachedRemovals(sess.UserRemovals, resolvedAtts)
 	}
 
+	qaGridEndpoint := ""
+	if m.media != nil {
+		qaGridEndpoint = m.media.QAGridURL()
+	}
+
 	inEnv := TurnInputEnvelope{
 		SchemaVersion:      1,
 		SessionID:          sess.ID,
@@ -448,9 +513,13 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		CurrentPhases:      sess.Phases,
 		ActivePhaseID:      sess.ActivePhaseID,
 		ActiveSubPhaseID:   sess.ActiveSubPhaseID,
-		CurrentRightPane:   sess.RightPane,
+		CurrentRightPane:   compactRightPaneForInput(sess.RightPane, sess.Phases, sess.ActivePhaseID),
 		LockedContext:      sess.Context,
+		UserLockedItems:    buildUserLockedSummary(sess.RightPane, sess.Blueprint),
 		UserRemovals:       append([]string(nil), sess.UserRemovals...),
+		BlueprintInput:     cloneBlueprintInput(sess.Blueprint),
+		CreativeBrief:      cloneCreativeBrief(sess.Brief),
+		QAGridEndpoint:     qaGridEndpoint,
 		UICapabilities:     buildUICapabilities(),
 	}
 	rawIn, err := json.MarshalIndent(inEnv, "", "  ")
@@ -550,33 +619,42 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 	})
 
 	if runErr != nil {
-		finishTail()
 		isCanceled := errors.Is(runCtx.Err(), context.Canceled)
-		stateMu.Lock()
-		m.markStoppedOrErr(&sess, runErr, isCanceled)
-		stateMu.Unlock()
-		return sess, runErr
+		isMissingJSON := !isCanceled && strings.Contains(runErr.Error(), "without valid JSON output")
+		if !isMissingJSON {
+			finishTail()
+			stateMu.Lock()
+			m.markStoppedOrErr(&sess, runErr, isCanceled)
+			stateMu.Unlock()
+			return sess, runErr
+		}
+		// Fall through to one automatic repair retry when the agent exited without writing output.json.
+		rawRes.JSON = nil
 	}
 
-	repairConvID := rawRes.ConversationID
-
-	env, valErr := ValidateAndNormalizeTurn(rawRes.JSON)
+	var env TurnOutputEnvelope
+	var valErr error
+	if runErr != nil {
+		valErr = runErr
+	} else {
+		env, valErr = ValidateAndNormalizeTurn(rawRes.JSON)
+	}
 	if valErr != nil {
 		// One silent automatic schema-repair retry using only this turn's conversation ID (discarded afterward).
 		contextHint := ""
-		if repairConvID == "" {
+		if repairConvID := rawRes.ConversationID; repairConvID == "" {
 			contextHint = fmt.Sprintf("Read input.json at %q first if you need context.\n", inputPath)
 		}
 		repairPrompt := fmt.Sprintf(
-			"Your previous Studio response failed JSON schema validation: %v.\n%s"+
-				"Write ONLY a valid JSON object matching the shortflow-studio turn envelope directly to %q (with turnSummary, concise pulse, phases, questions, and rightPane). Do not ask in terminal chat.",
+			"Your previous Studio turn failed to produce valid JSON (%v).\n%s"+
+				"Do NOT spawn background tasks. Write ONLY a valid JSON object matching the shortflow-studio turn envelope directly to %q (with turnSummary, concise pulse, phases, questions, and rightPane). Do not ask in terminal chat.",
 			valErr, contextHint, outputPath,
 		)
 		repairRes, repairErr := m.runner.RunJSON(runCtx, ai.RunRequest{
 			Agent:          params.Agent,
 			Model:          params.Model,
 			Effort:         params.Effort,
-			ConversationID: repairConvID,
+			ConversationID: rawRes.ConversationID,
 			BundleDir:      turnDir,
 			SkillDir:       filepath.Dir(studioSkillPath),
 			ExtraDirs:      extraDirs,
@@ -588,6 +666,8 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		})
 		if repairErr == nil {
 			env, valErr = ValidateAndNormalizeTurn(repairRes.JSON)
+		} else {
+			valErr = repairErr
 		}
 		if valErr != nil {
 			finishTail()
@@ -632,6 +712,9 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 	}
 	if env.RightPane != nil {
 		ApplyRightPanePatch(&sess.RightPane, env.RightPane, sess.ActivePhaseID, m.ResolvePreviewURL)
+		if len(env.RightPane.BlueprintResults) > 0 && sess.Blueprint != nil {
+			applyBlueprintResults(sess.Blueprint, env.RightPane.BlueprintResults, m.ResolvePreviewURL)
+		}
 	}
 	m.refreshSessionPreviews(&sess)
 	for k, v := range env.ContextPatch {
@@ -939,6 +1022,21 @@ func (m *Manager) refreshSessionPreviews(sess *Session) {
 			}
 		}
 	}
+	if sess.Blueprint != nil {
+		for i := range sess.Blueprint.Items {
+			it := &sess.Blueprint.Items[i]
+			if it.SourcePath != "" {
+				if u := m.ResolvePreviewURL(it.SourcePath); u != "" {
+					it.SourcePreviewURL = u
+				}
+			}
+			if it.Result != nil && it.Result.ResultPath != "" {
+				if u := m.ResolvePreviewURL(it.Result.ResultPath); u != "" {
+					it.Result.ResultPreviewURL = u
+				}
+			}
+		}
+	}
 }
 
 // RenameSession updates a persisted Studio session's title cleanly and notifies listeners.
@@ -1190,6 +1288,80 @@ func (m *Manager) RemoveRightPaneItem(sessionID, kind, itemID string, deleteLoca
 	if n := len(sess.Checkpoints); n > 0 {
 		sess.Checkpoints[n-1].RightPaneSnapshot = cloneRightPane(sess.RightPane)
 		sess.Checkpoints[n-1].ContextSnapshot = cloneContextMap(sess.Context)
+	}
+	sess.UpdatedAt = now
+	if err := m.saveSessionLocked(&sess); err != nil {
+		return sess, err
+	}
+	m.emit(sess)
+	return sess, nil
+}
+
+// ToggleRightPaneItemLock marks an asset, blueprint layer, or output card as locked/unlocked for future turns.
+func (m *Manager) ToggleRightPaneItemLock(sessionID, kind, itemID string, locked bool) (Session, error) {
+	sess, err := m.GetSession(sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	m.mu.Lock()
+	_, busy := m.activeCancels[sess.ID]
+	m.mu.Unlock()
+	if busy {
+		return sess, errors.New("stop the active run before changing item locks")
+	}
+
+	label := itemID
+	found := false
+	normKind := strings.ToLower(strings.TrimSpace(kind))
+	switch normKind {
+	case "asset":
+		for i := range sess.RightPane.SelectedAssets {
+			if sess.RightPane.SelectedAssets[i].ID == itemID {
+				sess.RightPane.SelectedAssets[i].Locked = locked
+				label = sess.RightPane.SelectedAssets[i].Name
+				found = true
+				break
+			}
+		}
+	case "layer":
+		for i := range sess.RightPane.BlueprintLayers {
+			l := &sess.RightPane.BlueprintLayers[i]
+			key := fmt.Sprintf("%d-%s", l.Order, l.Name)
+			if key == itemID || strings.EqualFold(l.Name, itemID) {
+				l.Locked = locked
+				label = l.Name
+				found = true
+				break
+			}
+		}
+	case "output":
+		for i := range sess.RightPane.Outputs {
+			if sess.RightPane.Outputs[i].ID == itemID {
+				sess.RightPane.Outputs[i].Locked = locked
+				label = sess.RightPane.Outputs[i].Title
+				found = true
+				break
+			}
+		}
+	default:
+		return sess, fmt.Errorf("unknown right pane item kind %q", kind)
+	}
+	if !found {
+		return sess, fmt.Errorf("%s %q not found in right pane", normKind, itemID)
+	}
+
+	now := m.now().UTC().Format(time.RFC3339)
+	verb := "Unlocked"
+	if locked {
+		verb = "Locked"
+	}
+	appendPulseEvent(&sess.Pulse, PulseEvent{
+		Kind:      "info",
+		Detail:    fmt.Sprintf("%s %s: %s", verb, normKind, clampText(label, 60)),
+		Timestamp: now,
+	})
+	if n := len(sess.Checkpoints); n > 0 {
+		sess.Checkpoints[n-1].RightPaneSnapshot = cloneRightPane(sess.RightPane)
 	}
 	sess.UpdatedAt = now
 	if err := m.saveSessionLocked(&sess); err != nil {
@@ -1466,7 +1638,7 @@ func buildStudioTurnPrompt(in TurnInputEnvelope) string {
 	b.WriteString("4. As you inspect files or pick assets, append compact real-time NDJSON lines to: ")
 	b.WriteString(in.LiveEventsPath)
 	b.WriteByte('\n')
-	b.WriteString("5. Do NOT call ask_question (no terminal prompt exists). Instead, write one valid JSON TurnOutputEnvelope object to: ")
+	b.WriteString("5. Do NOT call ask_question (no terminal prompt exists) and do NOT leave background tasks running. Always finish all exports and write one valid JSON TurnOutputEnvelope object to: ")
 	b.WriteString(in.OutputPath)
 	b.WriteByte('\n')
 	if len(in.UserRemovals) > 0 {
@@ -1477,7 +1649,156 @@ func buildStudioTurnPrompt(in TurnInputEnvelope) string {
 			b.WriteByte('\n')
 		}
 	}
+	if len(in.UserLockedItems) > 0 {
+		b.WriteString("7. HARD CONSTRAINT — User explicitly LOCKED these Right Pane items; DO NOT alter, remove, rename, or overwrite them (keep them verbatim in both output.json and generated artifacts):\n")
+		for _, item := range in.UserLockedItems {
+			b.WriteString("   - ")
+			b.WriteString(item)
+			b.WriteByte('\n')
+		}
+	}
+	if in.CreativeBrief != nil && (in.CreativeBrief.Energy != "" || in.CreativeBrief.ThumbText != "") {
+		b.WriteString("8. USER CREATIVE BRIEF — Honor without re-asking:\n")
+		if in.CreativeBrief.Energy != "" {
+			b.WriteString("   - Energy / Tone: ")
+			b.WriteString(in.CreativeBrief.Energy)
+			b.WriteByte('\n')
+		}
+		if in.CreativeBrief.ThumbText != "" {
+			b.WriteString("   - Thumbnail Text Policy: ")
+			if in.CreativeBrief.ThumbText == "none" {
+				b.WriteString("NO text on thumbnail\n")
+			} else {
+				b.WriteString("short (2-4 bold words)\n")
+			}
+		}
+	}
+	if in.BlueprintInput != nil && (in.BlueprintInput.CompositionStyle != "" || len(in.BlueprintInput.Items) > 0) {
+		style := nonEmptyOr(in.BlueprintInput.CompositionStyle, "auto")
+		b.WriteString("9. USER BLUEPRINT BOARD (Composition Style: " + style + ") — Process every non-locked item and report status + resultPath + 1-line summary via `live.jsonl` (`blueprint_result`) and `output.json` (`rightPane.blueprintResults[]`):\n")
+		for _, it := range in.BlueprintInput.Items {
+			lockTag := ""
+			if it.Locked {
+				lockTag = " [LOCKED — DO NOT ALTER OR OVERWRITE]"
+			}
+			b.WriteString(fmt.Sprintf("   - [%s] %s (%s) | role=%s | mode=%s%s\n", it.ID, it.SourceName, it.SourcePath, it.Role, it.Mode, lockTag))
+			if it.Role == "font_style" && it.Mode == "ai_render_style" {
+				b.WriteString("     -> FONT RULE: Do NOT substitute a stock Photopea font; use image generation to render this exact typography style/texture/bevel with customText (or chosen hook).\n")
+			}
+			if it.CustomText != "" {
+				b.WriteString("     -> customText: " + it.CustomText + "\n")
+			}
+			if it.Placement != "" && it.Placement != "auto" {
+				b.WriteString("     -> placement: " + it.Placement + "\n")
+			}
+			if len(it.Tweaks) > 0 {
+				b.WriteString("     -> tweaks: " + strings.Join(it.Tweaks, ", ") + "\n")
+			}
+			if it.Note != "" {
+				b.WriteString("     -> note: " + it.Note + "\n")
+			}
+		}
+	}
+	var optOuts []string
+	for _, a := range in.Answers {
+		for _, oid := range a.OptionIDs {
+			if oid == "__none__" {
+				label := nonEmptyOr(a.Prompt, a.QuestionID)
+				optOuts = append(optOuts, label)
+				break
+			}
+		}
+	}
+	if len(optOuts) > 0 {
+		b.WriteString("10. HARD USER OPT-OUTS — User explicitly chose NONE / DO NOT INCLUDE; omit completely and do NOT re-ask:\n")
+		for _, o := range optOuts {
+			b.WriteString("   - " + o + "\n")
+		}
+	}
+	if in.QAGridEndpoint != "" {
+		b.WriteString("11. VISUAL GRID QA ENDPOINT — After exporting a draft PNG, call GET " + in.QAGridEndpoint + "?path=<url-encoded-png-path> to render a 10% coordinate grid + YouTube safe zone overlay (<stem>_qa_grid.png), inspect it visually, and fix any collision in 1 pass.\n")
+	}
 	return b.String()
+}
+
+func mapBlueprintItemToAttachmentRole(role, mode string) string {
+	switch role {
+	case "font_style":
+		return "font_style_reference"
+	case "layout_reference":
+		return "layout_reference"
+	case "mood_reference":
+		return "mood_reference"
+	case "hero", "background", "badge", "signature":
+		if mode == "inspo" {
+			return role + "_reference"
+		}
+		return role
+	default:
+		return "other"
+	}
+}
+
+func compactRightPaneForInput(rp RightPaneState, phases []PhaseNode, activePhaseID string) RightPaneState {
+	out := cloneRightPane(rp)
+	if len(out.Outputs) == 0 {
+		return out
+	}
+	completed := map[string]bool{}
+	for _, ph := range phases {
+		if ph.Status == "completed" && ph.ID != activePhaseID {
+			completed[ph.ID] = true
+		}
+	}
+	for i := range out.Outputs {
+		o := &out.Outputs[i]
+		if o.Locked || o.Kind == "copy" || !completed[o.PhaseID] {
+			continue
+		}
+		if len([]rune(o.Content)) > 240 {
+			o.Content = clampText(o.Content, 240) + " [compacted]"
+		}
+	}
+	return out
+}
+
+func buildUserLockedSummary(rp RightPaneState, bp *BlueprintInput) []string {
+	var out []string
+	for _, a := range rp.SelectedAssets {
+		if a.Locked {
+			entry := fmt.Sprintf("Locked asset %q (role=%s)", a.Name, a.Role)
+			if a.LocalPath != "" {
+				entry += fmt.Sprintf(" [%s]", a.LocalPath)
+			}
+			out = append(out, entry)
+		}
+	}
+	for _, l := range rp.BlueprintLayers {
+		if l.Locked {
+			entry := fmt.Sprintf("Locked layer %d %q (role=%s)", l.Order, l.Name, l.Role)
+			if l.Text != "" {
+				entry += fmt.Sprintf(" text=%q", l.Text)
+			}
+			out = append(out, entry)
+		}
+	}
+	for _, o := range rp.Outputs {
+		if o.Locked {
+			out = append(out, fmt.Sprintf("Locked output %q (id=%s, kind=%s)", o.Title, o.ID, o.Kind))
+		}
+	}
+	if bp != nil {
+		for _, it := range bp.Items {
+			if it.Locked {
+				entry := fmt.Sprintf("Locked blueprint item %s %q (role=%s, mode=%s)", it.ID, it.SourceName, it.Role, it.Mode)
+				if it.Result != nil && it.Result.ResultPath != "" {
+					entry += fmt.Sprintf(" result=%s", it.Result.ResultPath)
+				}
+				out = append(out, entry)
+			}
+		}
+	}
+	return out
 }
 
 func isPathReferencedInRightPane(rp RightPaneState, cleanPath string) bool {
@@ -1533,7 +1854,7 @@ func buildUICapabilities() map[string]any {
 		"doNotIncludeOtherOption": true,
 		"rightPanePhaseLinked":   true,
 		"rightPaneSupportsJoin":  true,
-		"rightPaneAssetRoles":    []string{"background", "hero", "font_style", "badge", "signature", "reference", "background_reference", "hero_reference", "font_style_reference", "badge_reference", "signature_reference", "other"},
+		"rightPaneAssetRoles":    []string{"background", "hero", "font_style", "badge", "signature", "reference", "background_reference", "hero_reference", "font_style_reference", "badge_reference", "signature_reference", "layout_reference", "mood_reference", "other"},
 		"rightPaneOutputKinds":   []string{"copy", "markdown", "image", "file"},
 		"rightPaneActionKinds":   []string{"open_photopea", "open_path", "open_url", "approve_gate", "restart_phase", "custom"},
 		"guardrails": []string{
@@ -1541,7 +1862,8 @@ func buildUICapabilities() map[string]any {
 			"Tag rightPane items with phaseId matching the phase they belong to (defaults to activePhaseId).",
 			"Set rightPane.linkedPhaseIds (and optional joinedTabTitle) when a question spans multiple phases.",
 			"Always explain WHY each asset in rightPane.selectedAssets is selected via its purpose field.",
-			"Respect attachments[].role when the user picks 'Add as' (direct role like 'background'/'hero' means use the exact file; '*_reference' like 'background_reference' means inspiration/reference only for that role, not direct compositing).",
+			"Respect attachments[].role when the user picks 'Add as' (direct role like 'background'/'hero' means use the exact file; '*_reference' and 'layout_reference' mean inspiration/composition reference only, not direct compositing).",
+			"Strictly preserve any Right Pane item with locked: true (and listed in userLockedItems[]) — do not modify, delete, or overwrite it during tweak turns.",
 			"Never emit raw HTML/JS or self-approve user approval gates.",
 			"Do not call ask_question; express all questions via output.json questions[].",
 		},
@@ -1623,7 +1945,7 @@ func classifyPreviewKind(name string, isDir bool) string {
 		return "audio"
 	case ".ttf", ".otf", ".woff", ".woff2":
 		return "font"
-	case ".md", ".txt", ".json", ".yaml", ".yml", ".ps1", ".psd":
+	case ".md", ".txt", ".json", ".yaml", ".yml", ".ps1":
 		return "text"
 	default:
 		return "file"

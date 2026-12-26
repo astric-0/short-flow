@@ -988,6 +988,7 @@ export interface StudioSelectedAssetItem {
   purpose: string;
   previewUrl?: string;
   source?: string;
+  locked?: boolean;
 }
 
 export interface StudioBlueprintLayer {
@@ -1000,6 +1001,7 @@ export interface StudioBlueprintLayer {
   previewUrl?: string;
   fontSpec?: string;
   treatment?: string;
+  locked?: boolean;
 }
 
 export interface StudioOutputItem {
@@ -1012,6 +1014,7 @@ export interface StudioOutputItem {
   localPath?: string;
   previewUrl?: string;
   badge?: string;
+  locked?: boolean;
 }
 
 export interface StudioUIAction {
@@ -1054,11 +1057,62 @@ export interface StudioAnswerSubmission {
   writeIn?: string;
 }
 
+export interface StudioBlueprintSlotSpec {
+  key: string;
+  label: string;
+  placeholder: string;
+  acceptsAsset: boolean;
+  defaultRole?: string;
+}
+
+export interface StudioBlueprintArchetype {
+  id: string;
+  name: string;
+  description: string;
+  aspect: string;
+  slots: StudioBlueprintSlotSpec[];
+}
+
+export interface StudioBlueprintItemResult {
+  itemId: string;
+  status: 'pending' | 'adapted' | 'generated' | 'used_as_is' | 'flagged' | string;
+  resultPath?: string;
+  resultPreviewUrl?: string;
+  summary?: string;
+}
+
+export interface StudioBlueprintItem {
+  id: string;
+  sourcePath: string;
+  sourceName: string;
+  sourcePreviewUrl?: string;
+  role: 'hero' | 'background' | 'font_style' | 'layout_reference' | 'badge' | 'signature' | 'mood_reference' | string;
+  mode: string;
+  tweaks?: string[];
+  customText?: string;
+  placement?: string;
+  note?: string;
+  locked?: boolean;
+  result?: StudioBlueprintItemResult;
+}
+
+export interface StudioBlueprintInput {
+  compositionStyle?: string;
+  items?: StudioBlueprintItem[];
+}
+
+export interface StudioCreativeBrief {
+  energy?: '' | 'clean' | 'bold' | 'high-click' | string;
+  thumbText?: '' | 'short' | 'none' | string;
+}
+
 export interface StudioSubmitTurnRequest {
   sessionId: string;
   writeIn: string;
   answers?: StudioAnswerSubmission[];
   attachments?: StudioTurnAttachment[];
+  blueprint?: StudioBlueprintInput | null;
+  brief?: StudioCreativeBrief | null;
 }
 
 export interface StudioCheckpoint {
@@ -1094,6 +1148,8 @@ export interface StudioSession {
   pulse: StudioPulseState;
   pendingQuestions?: StudioQuestionItem[];
   rightPane: StudioRightPaneState;
+  blueprint?: StudioBlueprintInput | null;
+  brief?: StudioCreativeBrief | null;
   context?: Record<string, unknown>;
   checkpoints?: StudioCheckpoint[];
   allowedPermissions?: string[];

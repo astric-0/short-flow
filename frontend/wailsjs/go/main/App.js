@@ -446,6 +446,10 @@ export function ListDriveFolders() {
   return window['go']['main']['App']['ListDriveFolders']();
 }
 
+export function ListStudioBlueprints() {
+  return window['go']['main']['App']['ListStudioBlueprints']();
+}
+
 export function ListStudioGlobalPermissions() {
   return window['go']['main']['App']['ListStudioGlobalPermissions']();
 }
@@ -926,6 +930,10 @@ export function ToggleMaximizeWindow() {
   return window['go']['main']['App']['ToggleMaximizeWindow']();
 }
 
+export function ToggleStudioRightPaneItemLock(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ToggleStudioRightPaneItemLock'](arg1, arg2, arg3, arg4);
+}
+
 export function TrashAssetItems(arg1, arg2) {
   return window['go']['main']['App']['TrashAssetItems'](arg1, arg2);
 }
@@ -952,6 +960,10 @@ export function TrashSkillFiles(arg1, arg2) {
 
 export function UnlinkSkillCustomDep(arg1, arg2) {
   return window['go']['main']['App']['UnlinkSkillCustomDep'](arg1, arg2);
+}
+
+export function UpdateStudioBlueprint(arg1, arg2, arg3) {
+  return window['go']['main']['App']['UpdateStudioBlueprint'](arg1, arg2, arg3);
 }
 
 export function UploadFilesToDrive(arg1, arg2, arg3, arg4) {

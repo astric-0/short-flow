@@ -1215,6 +1215,10 @@ export function App() {
               onRemoveRightPaneItem={(sid, kind, itemId, del) =>
                 api.removeStudioRightPaneItem(sid, kind, itemId, del)
               }
+              onToggleRightPaneItemLock={(sid, kind, itemId, locked) =>
+                api.toggleStudioRightPaneItemLock(sid, kind, itemId, locked)
+              }
+              onUpdateBlueprint={(sid, bp, brief) => api.updateStudioBlueprint(sid, bp, brief)}
               onSaveToNotes={async (sid, sec) => {
                 await api.saveStudioSessionToNote(sid, sec);
                 applyNotesScan(await api.getNotesScanState());

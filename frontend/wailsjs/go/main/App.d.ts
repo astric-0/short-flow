@@ -239,6 +239,8 @@ export function ListAgents():Promise<Array<store.AgentStatus>>;
 
 export function ListDriveFolders():Promise<Array<drive.Item>>;
 
+export function ListStudioBlueprints():Promise<Array<studio.BlueprintArchetype>>;
+
 export function ListStudioGlobalPermissions():Promise<Array<string>>;
 
 export function ListStudioSessions():Promise<Array<studio.Session>>;
@@ -479,6 +481,8 @@ export function SyncSkillStudioToAgent(arg1:string):Promise<skillstudio.StudioSt
 
 export function ToggleMaximizeWindow():Promise<void>;
 
+export function ToggleStudioRightPaneItemLock(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<studio.Session>;
+
 export function TrashAssetItems(arg1:Array<string>,arg2:assets.TrashTarget):Promise<assets.ActionResult>;
 
 export function TrashAssetsSyncedDrive(arg1:string,arg2:boolean):Promise<assets.FreeUpResult>;
@@ -492,6 +496,8 @@ export function TrashOBSSyncedDrive(arg1:string,arg2:boolean):Promise<obs.FreeUp
 export function TrashSkillFiles(arg1:Array<string>,arg2:skillsync.TrashTarget):Promise<skillsync.ActionResult>;
 
 export function UnlinkSkillCustomDep(arg1:string,arg2:string):Promise<skillsync.ScanState>;
+
+export function UpdateStudioBlueprint(arg1:string,arg2:studio.BlueprintInput,arg3:studio.CreativeBrief):Promise<studio.Session>;
 
 export function UploadFilesToDrive(arg1:string,arg2:string,arg3:Array<string>,arg4:boolean):Promise<Array<drive.Item>>;
 

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
   Bot,
   Check,
@@ -14,12 +13,16 @@ import {
   Plus,
   RotateCcw,
   Send,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
 import type {
   AssetsScanState,
   StudioAnswerSubmission,
+  StudioBlueprintInput,
+  StudioBlueprintItem,
+  StudioCreativeBrief,
   StudioLocalBrowseResult,
   StudioQuestionItem,
   StudioSession,
@@ -64,12 +67,23 @@ interface StudioViewProps {
     itemId: string,
     deleteLocalFile: boolean
   ) => Promise<StudioSession>;
+  onToggleRightPaneItemLock?: (
+    sessionId: string,
+    kind: 'asset' | 'layer' | 'output',
+    itemId: string,
+    locked: boolean
+  ) => Promise<StudioSession>;
+  onUpdateBlueprint?: (
+    sessionId: string,
+    bp: StudioBlueprintInput | null,
+    brief: StudioCreativeBrief | null
+  ) => Promise<StudioSession>;
   onSaveToNotes?: (sessionId: string, section: string) => Promise<void>;
   onOpenPath: (target: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
 }
 
-const LAYOUT_KEY = 'shortflow.studio.layout.v1';
+const LAYOUT_KEY = 'shortflow.studio.layout.v2';
 
 interface LayoutSizes {
   leftWidth: number;
@@ -83,15 +97,15 @@ function loadLayout(): LayoutSizes {
     if (raw) {
       const p = JSON.parse(raw);
       return {
-        leftWidth: Math.min(440, Math.max(210, Number(p.leftWidth) || 275)),
-        rightWidth: Math.min(560, Math.max(260, Number(p.rightWidth) || 380)),
-        pulseHeight: Math.min(380, Math.max(140, Number(p.pulseHeight) || 225)),
+        leftWidth: Math.min(440, Math.max(210, Number(p.leftWidth) || 265)),
+        rightWidth: Math.min(560, Math.max(260, Number(p.rightWidth) || 370)),
+        pulseHeight: Math.min(320, Math.max(76, Number(p.pulseHeight) || 108)),
       };
     }
   } catch {
     // ignore storage errors
   }
-  return { leftWidth: 275, rightWidth: 380, pulseHeight: 225 };
+  return { leftWidth: 265, rightWidth: 370, pulseHeight: 108 };
 }
 
 export function StudioView({
@@ -117,12 +131,15 @@ export function StudioView({
   onResolveLocalURL,
   onResolveBatchURLs,
   onRemoveRightPaneItem,
+  onToggleRightPaneItemLock,
+  onUpdateBlueprint,
   onSaveToNotes,
   onOpenPath,
   onOpenExternalUrl,
 }: StudioViewProps) {
   const [layout, setLayout] = useState<LayoutSizes>(loadLayout);
   const leftColRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
 
   const [centerMode, setCenterMode] = useState<'session' | 'history'>('session');
   const [phasesCollapsed, setPhasesCollapsed] = useState(true);
@@ -138,6 +155,11 @@ export function StudioView({
   const [mainWriteIn, setMainWriteIn] = useState('');
   const [attachments, setAttachments] = useState<StudioTurnAttachment[]>([]);
   const [dropActive, setDropActive] = useState(false);
+  const [blueprintDraft, setBlueprintDraft] = useState<StudioBlueprintInput | null>(null);
+  const [briefDraft, setBriefDraft] = useState<StudioCreativeBrief | null>(null);
+  const [openBlueprintTabSignal, setOpenBlueprintTabSignal] = useState(0);
+  const [addToBlueprint, setAddToBlueprint] = useState<boolean>(true);
+  const [briefOpen, setBriefOpen] = useState(false);
 
   const activeSession = useMemo(() => {
     if (!sessions.length) return null;
@@ -152,6 +174,7 @@ export function StudioView({
 
   useEffect(() => {
     setPhasesCollapsed(true);
+    setAddToBlueprint(activeSession?.workflowId !== 'packaging-only');
   }, [activeSession?.id]);
 
   useEffect(() => {
@@ -160,7 +183,22 @@ export function StudioView({
     setQuestionWriteIns({});
     setLocalError('');
     setRenaming(false);
+    setBlueprintDraft(activeSession?.blueprint ?? null);
+    setBriefDraft(activeSession?.brief ?? null);
   }, [activeSession?.id, activeSession?.checkpoints?.length, activeSession?.activeBranchId]);
+
+  const persistBlueprintAndBrief = (
+    nextBp: StudioBlueprintInput | null,
+    nextBrief: StudioCreativeBrief | null
+  ) => {
+    setBlueprintDraft(nextBp);
+    setBriefDraft(nextBrief);
+    if (activeSession && onUpdateBlueprint) {
+      onUpdateBlueprint(activeSession.id, nextBp, nextBrief).catch(() => {
+        // non-fatal; also sent inline on SubmitTurn
+      });
+    }
+  };
 
   useEffect(() => {
     try {
@@ -207,8 +245,8 @@ export function StudioView({
     const startY = e.clientY;
     const startH = layout.pulseHeight;
     const onMove = (ev: MouseEvent) => {
-      const maxH = leftColRef.current ? Math.min(400, leftColRef.current.clientHeight - 160) : 380;
-      const next = Math.min(Math.max(140, maxH), Math.max(140, startH - (ev.clientY - startY)));
+      const maxH = leftColRef.current ? Math.min(320, leftColRef.current.clientHeight - 160) : 300;
+      const next = Math.min(Math.max(76, maxH), Math.max(76, startH - (ev.clientY - startY)));
       setLayout((prev) => ({ ...prev, pulseHeight: next }));
     };
     const onUp = () => {
@@ -230,10 +268,66 @@ export function StudioView({
       if (a.key) s.add(a.key);
       if (a.localPath) s.add(a.localPath);
     }
+    for (const it of blueprintDraft?.items ?? []) {
+      if (it.sourcePath) s.add(it.sourcePath);
+    }
     return s;
-  }, [attachments]);
+  }, [attachments, blueprintDraft]);
 
-  const handleAttach = (att: StudioTurnAttachment) => {
+  const mapAttachmentToBlueprintItem = (att: StudioTurnAttachment): StudioBlueprintItem => {
+    const explicit = (att.role || '').toLowerCase();
+    let role: StudioBlueprintItem['role'] = 'background';
+    let mode = 'adapt';
+
+    if (explicit === 'layout_reference') {
+      role = 'layout_reference';
+      mode = 'explore';
+    } else if (explicit === 'reference' || explicit === 'mood_reference') {
+      role = 'mood_reference';
+      mode = 'inspo';
+    } else if (explicit === 'font_style_reference' || explicit === 'font_style') {
+      role = 'font_style';
+      mode = 'ai_render_style';
+    } else if (explicit.endsWith('_reference')) {
+      const base = explicit.replace(/_reference$/, '');
+      role = (['hero', 'background', 'badge', 'signature'].includes(base) ? base : 'background') as StudioBlueprintItem['role'];
+      mode = 'inspo';
+    } else if (['hero', 'background', 'badge', 'signature'].includes(explicit)) {
+      role = explicit as StudioBlueprintItem['role'];
+      mode = role === 'badge' || role === 'signature' ? 'exact' : 'adapt';
+    } else {
+      const hay = `${att.relDir || ''} ${att.category || ''} ${att.name}`.toLowerCase();
+      if (hay.includes('mascot') || hay.includes('character') || hay.includes('hero')) {
+        role = 'hero';
+        mode = 'adapt';
+      } else if (hay.includes('font') || hay.includes('typo')) {
+        role = 'font_style';
+        mode = 'ai_render_style';
+      } else if (hay.includes('signature') || hay.includes('watermark') || hay.includes('bottom_')) {
+        role = 'signature';
+        mode = 'exact';
+      } else if (hay.includes('logo') || hay.includes('badge') || hay.includes('sticker') || hay.includes('emote')) {
+        role = 'badge';
+        mode = 'exact';
+      } else if (hay.includes('sketch') || hay.includes('wireframe') || hay.includes('layout')) {
+        role = 'layout_reference';
+        mode = 'explore';
+      }
+    }
+
+    return {
+      id: `bp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      sourcePath: att.localPath,
+      sourceName: att.name,
+      sourcePreviewUrl: att.previewUrl || '',
+      role,
+      mode,
+      tweaks: [],
+      placement: role === 'hero' || role === 'badge' ? 'auto' : '',
+    };
+  };
+
+  const attachToCenter = (att: StudioTurnAttachment) => {
     setAttachments((prev) => {
       const idx = prev.findIndex(
         (x) => (att.key && x.key === att.key) || (att.localPath && x.localPath === att.localPath)
@@ -248,6 +342,39 @@ export function StudioView({
     });
   };
 
+  const handleAttach = (att: StudioTurnAttachment) => {
+    const isImage =
+      att.previewKind === 'image' ||
+      /\.(png|jpe?g|webp|gif|bmp)$/i.test(att.name || att.localPath || '');
+    if (addToBlueprint && isImage && activeSession) {
+      const nextItem = mapAttachmentToBlueprintItem(att);
+      const curItems = blueprintDraft?.items ?? [];
+      const existingIdx = curItems.findIndex(
+        (x) => x.sourcePath && att.localPath && x.sourcePath.toLowerCase() === att.localPath.toLowerCase()
+      );
+      let nextItems: StudioBlueprintItem[];
+      if (existingIdx >= 0) {
+        if (att.role) {
+          nextItems = curItems.map((x, i) =>
+            i === existingIdx ? { ...x, role: nextItem.role, mode: nextItem.mode } : x
+          );
+        } else {
+          setOpenBlueprintTabSignal((n) => n + 1);
+          return;
+        }
+      } else {
+        nextItems = [...curItems, nextItem];
+      }
+      persistBlueprintAndBrief(
+        { compositionStyle: blueprintDraft?.compositionStyle || 'auto', items: nextItems },
+        briefDraft
+      );
+      setOpenBlueprintTabSignal((n) => n + 1);
+      return;
+    }
+    attachToCenter(att);
+  };
+
   const handleDropOnComposer = async (e: DragEvent) => {
     e.preventDefault();
     setDropActive(false);
@@ -257,13 +384,13 @@ export function StudioView({
       const data = JSON.parse(raw);
       if (data.kind === 'merged' && data.key) {
         const att = await onHydrateAsset(data.key);
-        handleAttach(att);
+        attachToCenter(att);
       } else if (data.kind === 'local' && data.entry?.path) {
         let previewUrl = data.entry.previewUrl || '';
         if (!previewUrl && data.entry.previewKind === 'image') {
           previewUrl = await onResolveLocalURL(data.entry.path);
         }
-        handleAttach({
+        attachToCenter({
           name: data.entry.name,
           localPath: data.entry.path,
           source: 'local',
@@ -278,7 +405,7 @@ export function StudioView({
 
   const toggleOption = (q: StudioQuestionItem, optId: string) => {
     setSelectedOptions((prev) => {
-      const cur = prev[q.id] ?? [];
+      const cur = (prev[q.id] ?? []).filter((x) => x !== '__none__');
       if (q.multiSelect || q.kind === 'multi') {
         return {
           ...prev,
@@ -290,6 +417,25 @@ export function StudioView({
         [q.id]: cur.includes(optId) ? [] : [optId],
       };
     });
+  };
+
+  const toggleNoneOptOut = (q: StudioQuestionItem) => {
+    setSelectedOptions((prev) => {
+      const isNone = (prev[q.id] ?? []).includes('__none__');
+      return {
+        ...prev,
+        [q.id]: isNone ? [] : ['__none__'],
+      };
+    });
+  };
+
+  const canShowNoneOptOut = (q: StudioQuestionItem): boolean => {
+    if (q.id === 'q-start') return false;
+    const lp = q.prompt.toLowerCase();
+    if (lp.includes('approve') || lp.includes('confirm')) return false;
+    const opts = q.options ?? [];
+    if (opts.length === 0) return false;
+    return !opts.some((o) => /^(no\b|none\b|skip\b|cancel\b)/i.test(o.label.trim()));
   };
 
   const handleStartWorkflow = async (workflowId: string) => {
@@ -327,7 +473,11 @@ export function StudioView({
     for (const q of questions) {
       const optIds = selectedOptions[q.id] ?? [];
       const optTexts = optIds
-        .map((oid) => q.options?.find((o) => o.id === oid)?.label || '')
+        .map((oid) =>
+          oid === '__none__'
+            ? 'None — do not include this'
+            : q.options?.find((o) => o.id === oid)?.label || ''
+        )
         .filter(Boolean);
       const qNote = (questionWriteIns[q.id] ?? '').trim();
       if (optIds.length > 0 || qNote) {
@@ -347,6 +497,7 @@ export function StudioView({
     }
 
     setLocalError('');
+    const prevWriteIn = mainWriteIn;
     const payloadAtts = [...attachments];
     setMainWriteIn('');
     setAttachments([]);
@@ -356,10 +507,42 @@ export function StudioView({
         writeIn,
         answers,
         attachments: payloadAtts,
+        blueprint: blueprintDraft,
+        brief: briefDraft,
       });
     } catch (err: any) {
+      // Restore composer text and attachments so the user never loses input on failure.
+      setMainWriteIn(prevWriteIn);
+      setAttachments(payloadAtts);
       setLocalError(err?.message || String(err));
     }
+  };
+
+  const toggleAttachmentRefMode = (att: StudioTurnAttachment) => {
+    setAttachments((prev) =>
+      prev.map((x) => {
+        if ((x.key || x.localPath) !== (att.key || att.localPath)) return x;
+        const cur = x.role || '';
+        if (cur === 'layout_reference') return x;
+        let nextRole = 'reference';
+        if (!cur) nextRole = 'reference';
+        else if (cur === 'reference') nextRole = 'other';
+        else if (cur === 'other') nextRole = 'reference';
+        else if (cur.endsWith('_reference')) nextRole = cur.replace(/_reference$/, '');
+        else nextRole = `${cur}_reference`;
+        return { ...x, role: nextRole };
+      })
+    );
+  };
+
+  const resolveNoteSection = (sess: StudioSession): string => {
+    const target = typeof sess.context?.targetNoteSection === 'string' ? sess.context.targetNoteSection.trim() : '';
+    if (target) return target;
+    const fmt = typeof sess.context?.format === 'string' ? sess.context.format.toLowerCase() : '';
+    if (fmt.includes('short') || sess.workflowId === 'custom:clip-hook') {
+      return 'clip-caption';
+    }
+    return 'streams';
   };
 
   const hasMultiQuestions = questions.length > 1;
@@ -419,6 +602,8 @@ export function StudioView({
             onAttachToTurn={handleAttach}
             onOpenPath={onOpenPath}
             attachedKeysOrPaths={attachedKeysOrPaths}
+            addToBlueprint={addToBlueprint}
+            onToggleAddToBlueprint={setAddToBlueprint}
           />
         </div>
 
@@ -476,14 +661,14 @@ export function StudioView({
       >
         {/* Top Session Title, Rename, History Tab & New Launchers */}
         <div
-          className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
+          className="px-2.5 py-1.5 border-b flex items-center justify-between gap-1.5 shrink-0"
           style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
         >
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <Bot size={15} style={{ color: 'var(--accent)' }} className="shrink-0" />
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <Bot size={14} style={{ color: 'var(--accent)' }} className="shrink-0" />
             {activeSession && centerMode === 'session' ? (
               renaming ? (
-                <div className="flex items-center gap-1 min-w-0 flex-1 max-w-[320px]">
+                <div className="flex items-center gap-1 min-w-0 flex-1 max-w-[280px]">
                   <input
                     type="text"
                     autoFocus
@@ -493,13 +678,13 @@ export function StudioView({
                       if (e.key === 'Enter') handleSaveRename();
                       if (e.key === 'Escape') setRenaming(false);
                     }}
-                    className="flex-1 min-w-0 rounded-md border px-2 py-0.5 text-xs outline-none"
+                    className="flex-1 min-w-0 rounded border px-1.5 py-0.5 text-xs outline-none"
                     style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
                   />
                   <button
                     type="button"
                     onClick={handleSaveRename}
-                    className="p-1 rounded border text-emerald-300 hover:bg-white/10 cursor-pointer"
+                    className="p-0.5 rounded border text-emerald-300 hover:bg-white/10 cursor-pointer"
                     style={{ borderColor: 'var(--border-main)' }}
                     title="Save Session Name"
                   >
@@ -508,7 +693,7 @@ export function StudioView({
                   <button
                     type="button"
                     onClick={() => setRenaming(false)}
-                    className="p-1 rounded border hover:bg-white/10 cursor-pointer"
+                    className="p-0.5 rounded border hover:bg-white/10 cursor-pointer"
                     style={{ borderColor: 'var(--border-main)' }}
                     title="Cancel Rename"
                   >
@@ -516,8 +701,8 @@ export function StudioView({
                   </button>
                 </div>
               ) : (
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-xs font-semibold truncate max-w-[260px]" title={activeSession.title}>
+                <div className="flex items-center gap-1 min-w-0">
+                  <span className="text-xs font-semibold truncate" title={activeSession.title}>
                     {activeSession.title}
                   </span>
                   <button
@@ -526,31 +711,51 @@ export function StudioView({
                       setRenameDraft(activeSession.title);
                       setRenaming(true);
                     }}
-                    className="p-1 rounded hover:bg-white/[0.08] cursor-pointer opacity-70 hover:opacity-100"
-                    title="Rename Session: Edit standardized session title"
+                    className="p-0.5 rounded hover:bg-white/[0.08] cursor-pointer opacity-65 hover:opacity-100 shrink-0"
+                    title="Rename Session"
                   >
-                    <Pencil size={11} />
+                    <Pencil size={10} />
                   </button>
                 </div>
               )
             ) : (
-              <span className="text-xs font-semibold">
-                {centerMode === 'history' ? `Session History (${sessions.length})` : 'AI Studio'}
+              <span className="text-xs font-semibold truncate">
+                {centerMode === 'history' ? `History (${sessions.length})` : 'AI Studio'}
               </span>
             )}
             <span
-              className="text-[10px] px-2 py-0.5 rounded-full border shrink-0"
+              className="text-[9px] px-1.5 py-0.5 rounded-full border shrink-0 opacity-75"
               style={{ borderColor: 'var(--border-main)', color: 'var(--text-muted)' }}
+              title={`Active agent: ${activeAgentName || 'agy'}`}
             >
               {activeAgentName || 'agy'}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            {activeSession && centerMode === 'session' && activeSession.phases && activeSession.phases.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setPhasesCollapsed((c) => !c)}
+                className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-md border text-[10px] font-medium cursor-pointer ${
+                  !phasesCollapsed ? 'border-sky-400/50 bg-sky-500/15 text-sky-200' : 'hover:opacity-85'
+                }`}
+                style={phasesCollapsed ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
+                title={
+                  activePhase
+                    ? `Phases (${activeSession.phases.length}) — Active: ${activePhase.title}. Click to ${phasesCollapsed ? 'expand' : 'collapse'}.`
+                    : `Phases (${activeSession.phases.length})`
+                }
+              >
+                {phasesCollapsed ? <ChevronRight size={9} /> : <ChevronDown size={9} />}
+                <span>Phases ({activeSession.phases.length})</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setCenterMode((m) => (m === 'history' ? 'session' : 'history'))}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-medium cursor-pointer ${
                 centerMode === 'history'
                   ? 'border-sky-400/50 bg-sky-500/15 text-sky-200'
                   : 'hover:opacity-85'
@@ -558,8 +763,8 @@ export function StudioView({
               style={centerMode !== 'history' ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
               title="Session History: Browse and reopen past sessions"
             >
-              <History size={11} />
-              History ({sessions.length})
+              <History size={10} />
+              <span>{sessions.length}</span>
             </button>
 
             <div className="relative">
@@ -567,13 +772,13 @@ export function StudioView({
                 type="button"
                 disabled={creating}
                 onClick={() => setNewMenuOpen((o) => !o)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85 disabled:opacity-45 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-medium hover:opacity-85 disabled:opacity-45 cursor-pointer"
                 style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
                 title="New Session: Choose Brainstorm, Go-Live Prep, Thumbnail Only, or Title & Copy"
               >
-                <Plus size={11} />
+                <Plus size={10} />
                 New
-                <ChevronDown size={10} />
+                <ChevronDown size={9} />
               </button>
               {newMenuOpen && (
                 <div
@@ -710,95 +915,73 @@ export function StudioView({
           </div>
         ) : (
           <div className="flex-1 min-h-0 flex flex-col">
-            {/* Collapsible Phases & Sub-phases Panel */}
-            {activeSession.phases && activeSession.phases.length > 0 && (
+            {/* Expanded Phases & Sub-phases Drawer (toggled from Center Top Bar) */}
+            {!phasesCollapsed && activeSession.phases && activeSession.phases.length > 0 && (
               <div
-                className="px-4 py-1.5 border-b shrink-0"
+                className="px-2.5 py-1.5 border-b shrink-0 space-y-1.5"
                 style={{ borderColor: 'var(--border-main)', background: 'var(--bg-sidebar)' }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPhasesCollapsed((c) => !c)}
-                    className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider cursor-pointer hover:opacity-85"
-                    style={{ color: 'var(--text-muted)' }}
-                    title={phasesCollapsed ? 'Expand Phases Panel' : 'Collapse Phases Panel'}
-                  >
-                    {phasesCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
-                    <span>Phases ({activeSession.phases.length})</span>
-                    {phasesCollapsed && activePhase && (
-                      <span className="normal-case tracking-normal text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-200 font-medium">
-                        Active: {activePhase.title}
-                      </span>
-                    )}
-                  </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeSession.phases.map((ph, idx) => {
+                    const isActive = ph.id === activeSession.activePhaseId || ph.status === 'active';
+                    const isDone = ph.status === 'completed';
+                    return (
+                      <div
+                        key={ph.id}
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] ${
+                          isActive
+                            ? 'border-sky-500/50 bg-sky-500/10 text-sky-200 font-semibold'
+                            : isDone
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                              : 'opacity-65'
+                        }`}
+                        style={!isActive && !isDone ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
+                      >
+                        <span>
+                          {idx + 1}. {ph.title}
+                        </span>
+                        {(isActive || isDone) && !isRunning && (
+                          <button
+                            type="button"
+                            onClick={() => onRestartPhase(activeSession.id, ph.id)}
+                            className="p-0.5 rounded hover:bg-white/15 cursor-pointer"
+                            title={`Restart ${ph.title}: Rewind and rerun from the start of this phase`}
+                          >
+                            <RotateCcw size={9} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
 
-                {!phasesCollapsed && (
-                  <div className="mt-1.5 space-y-1.5 pb-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {activeSession.phases.map((ph, idx) => {
-                        const isActive = ph.id === activeSession.activePhaseId || ph.status === 'active';
-                        const isDone = ph.status === 'completed';
-                        return (
-                          <div
-                            key={ph.id}
-                            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] ${
-                              isActive
-                                ? 'border-sky-500/50 bg-sky-500/10 text-sky-200 font-semibold'
-                                : isDone
-                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                                  : 'opacity-65'
-                            }`}
-                            style={!isActive && !isDone ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
-                          >
-                            <span>
-                              {idx + 1}. {ph.title}
-                            </span>
-                            {(isActive || isDone) && !isRunning && (
-                              <button
-                                type="button"
-                                onClick={() => onRestartPhase(activeSession.id, ph.id)}
-                                className="p-0.5 rounded hover:bg-white/15 cursor-pointer"
-                                title={`Restart ${ph.title}: Rewind and rerun from the start of this phase`}
-                              >
-                                <RotateCcw size={9} />
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {activePhase?.subPhases && activePhase.subPhases.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                        <span className="opacity-60 mr-1">Sub-steps:</span>
-                        {activePhase.subPhases.map((sp) => (
-                          <span
-                            key={sp.id}
-                            className={`px-1.5 py-0.5 rounded ${
-                              sp.id === activeSession.activeSubPhaseId || sp.status === 'active'
-                                ? 'bg-amber-500/15 text-amber-300 font-medium'
-                                : sp.status === 'completed'
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : 'bg-white/5 opacity-70'
-                            }`}
-                          >
-                            {sp.title}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                {activePhase?.subPhases && activePhase.subPhases.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                    <span className="opacity-60 mr-1">Sub-steps:</span>
+                    {activePhase.subPhases.map((sp) => (
+                      <span
+                        key={sp.id}
+                        className={`px-1.5 py-0.5 rounded ${
+                          sp.id === activeSession.activeSubPhaseId || sp.status === 'active'
+                            ? 'bg-amber-500/15 text-amber-300 font-medium'
+                            : sp.status === 'completed'
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : 'bg-white/5 opacity-70'
+                        }`}
+                      >
+                        {sp.title}
+                      </span>
+                    ))}
                   </div>
                 )}
               </div>
             )}
 
             {/* Scrollable Focused Question Area */}
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
               {(localError || activeSession.lastError) && (
-                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 flex items-start gap-2">
-                  <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300 flex items-start gap-2">
+                  <AlertTriangle size={13} className="shrink-0 mt-0.5" />
                   <span>{localError || activeSession.lastError}</span>
                 </div>
               )}
@@ -806,104 +989,82 @@ export function StudioView({
               {/* Concise Agent Summary */}
               {activeSession.turnSummary && (
                 <div
-                  className="rounded-xl border p-3.5 space-y-1 text-xs"
+                  className="rounded-lg border px-2.5 py-2 space-y-0.5 text-xs"
                   style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
                 >
                   <div
-                    className="text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                    className="text-[9px] font-semibold uppercase tracking-wider flex items-center gap-1"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {activeSession.status === 'completed' ? (
-                      <CheckCircle2 size={11} className="text-emerald-400" />
+                      <CheckCircle2 size={10} className="text-emerald-400" />
                     ) : (
-                      <Sparkles size={11} style={{ color: 'var(--accent)' }} />
+                      <Sparkles size={10} style={{ color: 'var(--accent)' }} />
                     )}
-                    Agent Summary
+                    Summary
                   </div>
-                  <p className="leading-relaxed whitespace-pre-wrap">{activeSession.turnSummary}</p>
+                  <p className="text-[11px] leading-relaxed whitespace-pre-wrap">{activeSession.turnSummary}</p>
                 </div>
               )}
 
               {/* ONE Focused Question Card at a Time */}
               {activeQ ? (
                 <div
-                  className="rounded-2xl border p-4 space-y-3"
+                  className="rounded-xl border p-2.5 space-y-2"
                   style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full"
+                      className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full"
                       style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
                     >
                       Question {Math.min(qIndex + 1, questions.length)} of {questions.length}
-                      {activeQ.multiSelect || activeQ.kind === 'multi' ? ' · Multi-select' : ''}
+                      {activeQ.multiSelect || activeQ.kind === 'multi' ? ' · Multi' : ''}
                     </span>
 
                     {questions.length > 1 && (
-                      <div className="flex items-center gap-1.5">
-                        <div className="flex items-center gap-1 mr-1">
-                          {questions.map((q, idx) => {
-                            const answered = isQuestionAnswered(q);
-                            const current = idx === qIndex;
-                            return (
-                              <button
-                                key={q.id}
-                                type="button"
-                                onClick={() => setQIndex(idx)}
-                                className={`w-5 h-5 rounded-full text-[9px] font-semibold border flex items-center justify-center cursor-pointer transition-colors ${
-                                  current
-                                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                                    : answered
-                                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-                                      : 'opacity-65 hover:opacity-100'
-                                }`}
-                                style={
-                                  !current && !answered
-                                    ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' }
-                                    : undefined
-                                }
-                                title={`Question ${idx + 1}${answered ? ' (answered)' : ''}`}
-                              >
-                                {answered && !current ? '✓' : idx + 1}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <button
-                          type="button"
-                          disabled={qIndex === 0}
-                          onClick={() => setQIndex((i) => Math.max(0, i - 1))}
-                          className="p-1 rounded border disabled:opacity-35 hover:opacity-85 cursor-pointer"
-                          style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                          title="Previous Question"
-                        >
-                          <ArrowLeft size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={qIndex >= questions.length - 1}
-                          onClick={() => setQIndex((i) => Math.min(questions.length - 1, i + 1))}
-                          className="p-1 rounded border disabled:opacity-35 hover:opacity-85 cursor-pointer"
-                          style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                          title="Next Question"
-                        >
-                          <ArrowRight size={12} />
-                        </button>
+                      <div className="flex items-center gap-1">
+                        {questions.map((q, idx) => {
+                          const answered = isQuestionAnswered(q);
+                          const current = idx === qIndex;
+                          return (
+                            <button
+                              key={q.id}
+                              type="button"
+                              onClick={() => setQIndex(idx)}
+                              className={`w-5 h-5 rounded-full text-[9px] font-semibold border flex items-center justify-center cursor-pointer transition-colors ${
+                                current
+                                  ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                                  : answered
+                                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                                    : 'opacity-65 hover:opacity-100'
+                              }`}
+                              style={
+                                !current && !answered
+                                  ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' }
+                                  : undefined
+                              }
+                              title={`Question ${idx + 1}${answered ? ' (answered)' : ''}`}
+                            >
+                              {answered && !current ? '✓' : idx + 1}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
 
-                  <div className="space-y-1">
-                    <h3 className="text-sm font-semibold leading-snug">{activeQ.prompt}</h3>
+                  <div className="space-y-0.5">
+                    <h3 className="text-[13px] font-semibold leading-snug">{activeQ.prompt}</h3>
                     {activeQ.detail && (
-                      <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                      <p className="text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
                         {activeQ.detail}
                       </p>
                     )}
                   </div>
 
                   {activeQ.options && activeQ.options.length > 0 && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       {activeQ.options.map((opt) => {
                         const chosen = (selectedOptions[activeQ.id] ?? []).includes(opt.id);
                         const isMulti = Boolean(activeQ.multiSelect || activeQ.kind === 'multi');
@@ -913,45 +1074,45 @@ export function StudioView({
                             type="button"
                             disabled={isRunning}
                             onClick={() => toggleOption(activeQ, opt.id)}
-                            className={`w-full rounded-xl border px-3 py-2 text-left transition-colors flex items-start justify-between gap-2 cursor-pointer disabled:opacity-50 ${
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition-colors flex items-start justify-between gap-2 cursor-pointer disabled:opacity-50 ${
                               chosen ? 'border-sky-400 bg-sky-500/15' : 'hover:border-white/25'
                             }`}
                             style={!chosen ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
                           >
                             <div className="space-y-0.5 min-w-0">
-                              <div className="text-xs font-medium flex items-center gap-1.5 flex-wrap">
+                              <div className="text-[11px] font-medium flex items-center gap-1.5 flex-wrap">
                                 <span>{opt.label}</span>
                                 {opt.recommended && (
-                                  <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
+                                  <span className="text-[8px] px-1.5 py-0 rounded-full bg-emerald-500/15 text-emerald-300">
                                     Recommended
                                   </span>
                                 )}
                               </div>
                               {opt.hint && (
-                                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                <div className="text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
                                   {opt.hint}
                                 </div>
                               )}
                             </div>
                             {isMulti ? (
                               <span
-                                className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
+                                className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 mt-0.5 ${
                                   chosen ? 'border-sky-400 bg-sky-500 text-white' : ''
                                 }`}
                                 style={!chosen ? { borderColor: 'var(--border-main)' } : undefined}
                                 title="Multi-select checkbox"
                               >
-                                {chosen && <Check size={10} />}
+                                {chosen && <Check size={9} />}
                               </span>
                             ) : (
                               <span
-                                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
+                                className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
                                   chosen ? 'border-sky-400 bg-sky-500/20' : ''
                                 }`}
                                 style={!chosen ? { borderColor: 'var(--border-main)' } : undefined}
                                 title="Single-select radio"
                               >
-                                {chosen && <span className="w-2 h-2 rounded-full bg-sky-400" />}
+                                {chosen && <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />}
                               </span>
                             )}
                           </button>
@@ -960,26 +1121,27 @@ export function StudioView({
                     </div>
                   )}
 
-                  {/* Per-question inline write-in note when navigating multiple questions */}
-                  {questions.length > 1 && (
-                    <input
-                      type="text"
-                      disabled={isRunning}
-                      value={questionWriteIns[activeQ.id] ?? ''}
-                      onChange={(e) =>
-                        setQuestionWriteIns((prev) => ({ ...prev, [activeQ.id]: e.target.value }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && hasNextQuestion) {
-                          e.preventDefault();
-                          setLocalError('');
-                          setQIndex((i) => Math.min(questions.length - 1, i + 1));
+                  {/* Quiet opt-out toggle only */}
+                  {activeQ.options && activeQ.options.length > 0 && canShowNoneOptOut(activeQ) && (
+                    <div className="pt-0.5">
+                      <button
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() => toggleNoneOptOut(activeQ)}
+                        className={`px-2 py-0.5 rounded-full border text-[10px] cursor-pointer transition-colors disabled:opacity-45 ${
+                          (selectedOptions[activeQ.id] ?? []).includes('__none__')
+                            ? 'border-rose-400/60 bg-rose-500/15 text-rose-200 font-medium'
+                            : 'opacity-65 hover:opacity-100'
+                        }`}
+                        style={
+                          !(selectedOptions[activeQ.id] ?? []).includes('__none__')
+                            ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' }
+                            : undefined
                         }
-                      }}
-                      placeholder={activeQ.placeholder || 'Optional custom answer/twist for this question...'}
-                      className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none"
-                      style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                    />
+                      >
+                        None / Don&apos;t include
+                      </button>
+                    </div>
                   )}
                 </div>
               ) : (
@@ -1002,7 +1164,7 @@ export function StudioView({
               }}
               onDragLeave={() => setDropActive(false)}
               onDrop={handleDropOnComposer}
-              className={`p-3 border-t space-y-2 shrink-0 transition-colors ${
+              className={`p-2 border-t space-y-1.5 shrink-0 transition-colors ${
                 dropActive ? 'bg-sky-500/10' : ''
               }`}
               style={{ borderColor: 'var(--border-main)', background: dropActive ? undefined : 'var(--bg-card)' }}
@@ -1022,9 +1184,24 @@ export function StudioView({
                       )}
                       <span className="max-w-[140px] truncate">{att.name}</span>
                       {att.role && (
-                        <span className="text-[8px] px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 uppercase">
+                        <button
+                          type="button"
+                          onClick={() => toggleAttachmentRefMode(att)}
+                          className={`text-[8px] px-1.5 py-0.5 rounded-full uppercase cursor-pointer transition-opacity hover:opacity-80 ${
+                            att.role === 'layout_reference'
+                              ? 'bg-fuchsia-500/20 text-fuchsia-200 border border-dashed border-fuchsia-400/40'
+                              : att.role === 'reference' || att.role.endsWith('_reference')
+                                ? 'bg-amber-500/20 text-amber-200 border border-dashed border-amber-400/40'
+                                : 'bg-purple-500/20 text-purple-300'
+                          }`}
+                          title={
+                            att.role === 'layout_reference'
+                              ? 'Composition/layout reference only'
+                              : 'Click to toggle Direct vs Reference-only'
+                          }
+                        >
                           {att.role.replace(/_/g, ' ')}
-                        </span>
+                        </button>
                       )}
                       <button
                         type="button"
@@ -1043,37 +1220,145 @@ export function StudioView({
                 </div>
               )}
 
-              <div className="flex items-end gap-2">
-                <textarea
-                  rows={2}
-                  disabled={isRunning}
-                  value={mainWriteIn}
-                  onChange={(e) => setMainWriteIn(e.target.value)}
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSubmit();
-                    }
-                  }}
-                  placeholder={
-                    activeQ?.options?.length
-                      ? 'Always available: add a custom reply, twist, or drop assets from Left Explorer... (Ctrl+Enter)'
-                      : activeQ?.placeholder || 'Write a reply, steer the direction, or drop assets... (Ctrl+Enter)'
+              {briefOpen && (
+                <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                  <span className="text-[9px] uppercase tracking-wider font-semibold opacity-55 mr-0.5">
+                    Energy
+                  </span>
+                  {(['clean', 'bold', 'high-click'] as const).map((val) => {
+                    const active = briefDraft?.energy === val;
+                    const lbl = val === 'high-click' ? 'High-Click' : val === 'bold' ? 'Bold' : 'Clean';
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() =>
+                          persistBlueprintAndBrief(blueprintDraft, {
+                            ...(briefDraft || {}),
+                            energy: active ? '' : val,
+                          })
+                        }
+                        className={`px-2 py-0.5 rounded-full border cursor-pointer transition-colors disabled:opacity-45 ${
+                          active
+                            ? 'border-sky-400/60 bg-sky-500/20 text-sky-200 font-medium'
+                            : 'opacity-70 hover:opacity-100'
+                        }`}
+                        style={!active ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+
+                  <span className="w-px h-3 mx-1 opacity-25" style={{ background: 'var(--border-main)' }} />
+
+                  <span className="text-[9px] uppercase tracking-wider font-semibold opacity-55 mr-0.5">
+                    Text
+                  </span>
+                  {([
+                    { val: 'short', lbl: '2–4 Words' },
+                    { val: 'none', lbl: 'No Text' },
+                  ] as const).map(({ val, lbl }) => {
+                    const active = briefDraft?.thumbText === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() =>
+                          persistBlueprintAndBrief(blueprintDraft, {
+                            ...(briefDraft || {}),
+                            thumbText: active ? '' : val,
+                          })
+                        }
+                        className={`px-2 py-0.5 rounded-full border cursor-pointer transition-colors disabled:opacity-45 ${
+                          active
+                            ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 font-medium'
+                            : 'opacity-70 hover:opacity-100'
+                        }`}
+                        style={!active ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <textarea
+                ref={composerRef}
+                rows={2}
+                disabled={isRunning}
+                value={mainWriteIn}
+                onChange={(e) => setMainWriteIn(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSubmit();
                   }
-                  className="flex-1 rounded-xl border px-3 py-2 text-xs resize-none outline-none"
-                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
-                />
+                }}
+                placeholder={
+                  activeQ?.options?.length
+                    ? 'Add a custom reply, twist, or drop assets... (Ctrl+Enter)'
+                    : activeQ?.placeholder || 'Write a reply, steer direction, or drop assets... (Ctrl+Enter)'
+                }
+                className="w-full rounded-lg border px-2.5 py-1.5 text-xs resize-none outline-none"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+              />
+
+              {/* Single Bottom Action Bar: [Brief] [Blueprint] on left, [Send Now] [Continue/Send] on right */}
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setBriefOpen((o) => !o)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[9px] cursor-pointer transition-colors shrink-0 ${
+                      briefDraft?.energy || briefDraft?.thumbText || briefOpen
+                        ? 'border-sky-400/50 bg-sky-500/10 text-sky-200 font-medium'
+                        : 'opacity-70 hover:opacity-100'
+                    }`}
+                    style={!(briefDraft?.energy || briefDraft?.thumbText || briefOpen) ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
+                    title="Optional Creative Brief (Energy & Thumbnail Text)"
+                  >
+                    <SlidersHorizontal size={9} />
+                    <span>
+                      Brief
+                      {(briefDraft?.energy || briefDraft?.thumbText)
+                        ? `: ${[
+                            briefDraft.energy === 'high-click' ? 'High-Click' : briefDraft.energy,
+                            briefDraft.thumbText === 'none' ? 'No Text' : briefDraft.thumbText === 'short' ? '2–4 Words' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}`
+                        : ''}
+                    </span>
+                    {briefOpen ? <ChevronDown size={9} /> : <ChevronRight size={9} />}
+                  </button>
+
+                  {blueprintDraft && (blueprintDraft.items?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setOpenBlueprintTabSignal((n) => n + 1)}
+                      className="px-2 py-1 rounded-md border border-fuchsia-400/40 bg-fuchsia-500/10 text-fuchsia-200 text-[9px] font-medium truncate max-w-[160px] cursor-pointer hover:bg-fuchsia-500/20"
+                      title="Open Blueprint Board tab"
+                    >
+                      Blueprint ({blueprintDraft.items?.length})
+                    </button>
+                  )}
+                </div>
+
                 {hasNextQuestion ? (
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       disabled={isRunning}
                       onClick={handleSubmit}
-                      className="inline-flex items-center gap-1 px-2.5 py-2.5 rounded-xl border text-[11px] font-medium disabled:opacity-45 hover:bg-white/5 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium disabled:opacity-45 hover:bg-white/5 cursor-pointer"
                       style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)', color: 'var(--text-muted)' }}
                       title="Send Now: Submit current answers & composer reply without stepping through remaining questions"
                     >
-                      <Send size={11} />
+                      <Send size={10} />
                       Send Now
                     </button>
                     <button
@@ -1083,12 +1368,12 @@ export function StudioView({
                         setLocalError('');
                         setQIndex((i) => Math.min(questions.length - 1, i + 1));
                       }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-medium text-xs text-white disabled:opacity-45 hover:opacity-90 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-medium text-[11px] text-white disabled:opacity-45 hover:opacity-90 cursor-pointer"
                       style={{ background: 'var(--accent)' }}
                       title={`Continue: Move to question ${qIndex + 2} of ${questions.length}`}
                     >
                       Continue
-                      <ArrowRight size={13} />
+                      <ArrowRight size={12} />
                     </button>
                   </div>
                 ) : (
@@ -1096,11 +1381,11 @@ export function StudioView({
                     type="button"
                     disabled={isRunning}
                     onClick={handleSubmit}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-medium text-xs text-white disabled:opacity-45 hover:opacity-90 cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-medium text-[11px] text-white disabled:opacity-45 hover:opacity-90 cursor-pointer shrink-0"
                     style={{ background: 'var(--accent)' }}
                     title="Send Reply: Submit selected options, write-in note, and attached assets"
                   >
-                    <Send size={13} />
+                    <Send size={12} />
                     {hasMultiQuestions ? 'Send Answers' : questions.length === 1 ? 'Send Answer' : 'Send'}
                   </button>
                 )}
@@ -1141,7 +1426,7 @@ export function StudioView({
           }}
           onSaveToNotes={
             activeSession && onSaveToNotes
-              ? () => onSaveToNotes(activeSession.id, 'streams')
+              ? () => onSaveToNotes(activeSession.id, resolveNoteSection(activeSession))
               : undefined
           }
           onRemoveItem={async (kind, itemId, deleteLocalFile) => {
@@ -1149,6 +1434,25 @@ export function StudioView({
               await onRemoveRightPaneItem(activeSession.id, kind, itemId, deleteLocalFile);
             }
           }}
+          onToggleLockItem={
+            activeSession && onToggleRightPaneItemLock
+              ? async (kind, itemId, locked) => {
+                  await onToggleRightPaneItemLock(activeSession.id, kind, itemId, locked);
+                }
+              : undefined
+          }
+          blueprintInput={activeSession ? blueprintDraft : null}
+          stagedAttachments={attachments}
+          onChangeBlueprintInput={
+            activeSession ? (next) => persistBlueprintAndBrief(next, briefDraft) : undefined
+          }
+          onRedoBlueprintItem={(it) => {
+            setMainWriteIn(`Redo only '${it.sourceName}' (${it.id}): `);
+            composerRef.current?.focus();
+          }}
+          openBlueprintTabSignal={openBlueprintTabSignal}
+          onHydrateAsset={onHydrateAsset}
+          onResolveLocalURL={onResolveLocalURL}
         />
       </div>
     </div>

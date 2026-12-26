@@ -115,6 +115,15 @@ code {
   background: var(--scroll-thumb-hover);
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 /* Native hand pointers & tactile micro-feedback */
 button:not(:disabled),
 [role="button"]:not([aria-disabled="true"]),

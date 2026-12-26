@@ -4900,6 +4900,170 @@ export namespace studio {
 	        this.writeIn = source["writeIn"];
 	    }
 	}
+	export class BlueprintSlotSpec {
+	    key: string;
+	    label: string;
+	    placeholder: string;
+	    acceptsAsset: boolean;
+	    defaultRole?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BlueprintSlotSpec(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.label = source["label"];
+	        this.placeholder = source["placeholder"];
+	        this.acceptsAsset = source["acceptsAsset"];
+	        this.defaultRole = source["defaultRole"];
+	    }
+	}
+	export class BlueprintArchetype {
+	    id: string;
+	    name: string;
+	    description: string;
+	    aspect: string;
+	    slots: BlueprintSlotSpec[];
+	
+	    static createFrom(source: any = {}) {
+	        return new BlueprintArchetype(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.aspect = source["aspect"];
+	        this.slots = this.convertValues(source["slots"], BlueprintSlotSpec);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class BlueprintItemResult {
+	    itemId: string;
+	    status: string;
+	    resultPath?: string;
+	    resultPreviewUrl?: string;
+	    summary?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BlueprintItemResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.itemId = source["itemId"];
+	        this.status = source["status"];
+	        this.resultPath = source["resultPath"];
+	        this.resultPreviewUrl = source["resultPreviewUrl"];
+	        this.summary = source["summary"];
+	    }
+	}
+	export class BlueprintItem {
+	    id: string;
+	    sourcePath: string;
+	    sourceName: string;
+	    sourcePreviewUrl?: string;
+	    role: string;
+	    mode: string;
+	    tweaks?: string[];
+	    customText?: string;
+	    placement?: string;
+	    note?: string;
+	    locked?: boolean;
+	    result?: BlueprintItemResult;
+	
+	    static createFrom(source: any = {}) {
+	        return new BlueprintItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.sourcePath = source["sourcePath"];
+	        this.sourceName = source["sourceName"];
+	        this.sourcePreviewUrl = source["sourcePreviewUrl"];
+	        this.role = source["role"];
+	        this.mode = source["mode"];
+	        this.tweaks = source["tweaks"];
+	        this.customText = source["customText"];
+	        this.placement = source["placement"];
+	        this.note = source["note"];
+	        this.locked = source["locked"];
+	        this.result = this.convertValues(source["result"], BlueprintItemResult);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class BlueprintInput {
+	    compositionStyle?: string;
+	    items?: BlueprintItem[];
+	
+	    static createFrom(source: any = {}) {
+	        return new BlueprintInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.compositionStyle = source["compositionStyle"];
+	        this.items = this.convertValues(source["items"], BlueprintItem);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
 	export class BlueprintLayer {
 	    order: number;
 	    phaseId?: string;
@@ -4910,6 +5074,7 @@ export namespace studio {
 	    previewUrl?: string;
 	    fontSpec?: string;
 	    treatment?: string;
+	    locked?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new BlueprintLayer(source);
@@ -4926,8 +5091,10 @@ export namespace studio {
 	        this.previewUrl = source["previewUrl"];
 	        this.fontSpec = source["fontSpec"];
 	        this.treatment = source["treatment"];
+	        this.locked = source["locked"];
 	    }
 	}
+	
 	export class UIAction {
 	    id: string;
 	    phaseId?: string;
@@ -4960,6 +5127,7 @@ export namespace studio {
 	    localPath?: string;
 	    previewUrl?: string;
 	    badge?: string;
+	    locked?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new OutputItem(source);
@@ -4976,6 +5144,7 @@ export namespace studio {
 	        this.localPath = source["localPath"];
 	        this.previewUrl = source["previewUrl"];
 	        this.badge = source["badge"];
+	        this.locked = source["locked"];
 	    }
 	}
 	export class SelectedAssetItem {
@@ -4989,6 +5158,7 @@ export namespace studio {
 	    purpose: string;
 	    previewUrl?: string;
 	    source?: string;
+	    locked?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new SelectedAssetItem(source);
@@ -5006,6 +5176,7 @@ export namespace studio {
 	        this.purpose = source["purpose"];
 	        this.previewUrl = source["previewUrl"];
 	        this.source = source["source"];
+	        this.locked = source["locked"];
 	    }
 	}
 	export class RightPaneState {
@@ -5314,6 +5485,20 @@ export namespace studio {
 		    return a;
 		}
 	}
+	export class CreativeBrief {
+	    energy?: string;
+	    thumbText?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CreativeBrief(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.energy = source["energy"];
+	        this.thumbText = source["thumbText"];
+	    }
+	}
 	export class LocalFileEntry {
 	    name: string;
 	    path: string;
@@ -5412,6 +5597,8 @@ export namespace studio {
 	    writeIn: string;
 	    answers?: AnswerSubmission[];
 	    attachments?: TurnAttachment[];
+	    blueprint?: BlueprintInput;
+	    brief?: CreativeBrief;
 	
 	    static createFrom(source: any = {}) {
 	        return new SubmitTurnRequest(source);
@@ -5423,6 +5610,8 @@ export namespace studio {
 	        this.writeIn = source["writeIn"];
 	        this.answers = this.convertValues(source["answers"], AnswerSubmission);
 	        this.attachments = this.convertValues(source["attachments"], TurnAttachment);
+	        this.blueprint = this.convertValues(source["blueprint"], BlueprintInput);
+	        this.brief = this.convertValues(source["brief"], CreativeBrief);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -5458,6 +5647,8 @@ export namespace studio {
 	    pulse: PulseState;
 	    pendingQuestions?: QuestionItem[];
 	    rightPane: RightPaneState;
+	    blueprint?: BlueprintInput;
+	    brief?: CreativeBrief;
 	    context?: Record<string, any>;
 	    userRemovals?: string[];
 	    checkpoints?: Checkpoint[];
@@ -5486,6 +5677,8 @@ export namespace studio {
 	        this.pulse = this.convertValues(source["pulse"], PulseState);
 	        this.pendingQuestions = this.convertValues(source["pendingQuestions"], QuestionItem);
 	        this.rightPane = this.convertValues(source["rightPane"], RightPaneState);
+	        this.blueprint = this.convertValues(source["blueprint"], BlueprintInput);
+	        this.brief = this.convertValues(source["brief"], CreativeBrief);
 	        this.context = source["context"];
 	        this.userRemovals = source["userRemovals"];
 	        this.checkpoints = this.convertValues(source["checkpoints"], Checkpoint);

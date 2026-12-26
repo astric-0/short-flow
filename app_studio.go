@@ -229,3 +229,53 @@ func (a *App) RemoveStudioRightPaneItem(sessionID, kind, itemID string, deleteLo
 	}
 	return a.studio.RemoveRightPaneItem(sessionID, kind, itemID, deleteLocalFile)
 }
+
+// ListStudioBlueprints returns starter composition archetypes for AI Studio's Two-Way Blueprint Builder.
+func (a *App) ListStudioBlueprints() []studio.BlueprintArchetype {
+	if a.studio == nil {
+		return studio.ListStudioBlueprints()
+	}
+	return a.studio.ListBlueprints()
+}
+
+// UpdateStudioBlueprint persists optional BlueprintInput and CreativeBrief edits on a Studio session.
+func (a *App) UpdateStudioBlueprint(sessionID string, bp *studio.BlueprintInput, brief *studio.CreativeBrief) (studio.Session, error) {
+	if a.studio == nil {
+		return studio.Session{}, errors.New("AI Studio manager is not initialized")
+	}
+	return a.studio.UpdateBlueprint(sessionID, bp, brief)
+}
+
+// ToggleStudioRightPaneItemLock marks a Right Pane asset, blueprint layer, or output as locked/unlocked.
+func (a *App) ToggleStudioRightPaneItemLock(sessionID, kind, itemID string, locked bool) (studio.Session, error) {
+	if a.studio == nil {
+		return studio.Session{}, errors.New("AI Studio manager is not initialized")
+	}
+	return a.studio.ToggleRightPaneItemLock(sessionID, kind, itemID, locked)
+}
+
+func isPathWithinAnyRoot(target string, roots []string) bool {
+	absTarget, err := filepath.Abs(filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	lowerTarget := strings.ToLower(absTarget)
+	for _, root := range roots {
+		r := strings.TrimSpace(root)
+		if r == "" {
+			continue
+		}
+		absRoot, err := filepath.Abs(filepath.Clean(r))
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(strings.ToLower(absRoot), lowerTarget)
+		if err != nil {
+			continue
+		}
+		if rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "..") {
+			return true
+		}
+	}
+	return false
+}

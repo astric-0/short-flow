@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
@@ -21,19 +22,24 @@ import (
 // DriveThumbFunc fetches thumbnail image bytes and MIME type for a Google Drive file ID.
 type DriveThumbFunc func(ctx context.Context, fileID, hintURL, version string) ([]byte, string, error)
 
+// QAGridFunc generates an annotated coordinate QA grid PNG for srcPath and returns dstPath.
+type QAGridFunc func(srcPath string) (string, error)
+
 // Server serves registered local cached media files and proxied Drive thumbnails over 127.0.0.1.
 type Server struct {
-	mu           sync.RWMutex
-	token        string
-	baseURL      string
-	thumbBaseURL string
-	files        map[string]string
-	driveHints   map[string]string
-	thumbFailAt  map[string]time.Time
+	mu            sync.RWMutex
+	token         string
+	baseURL       string
+	thumbBaseURL  string
+	qaGridURL     string
+	files         map[string]string
+	driveHints    map[string]string
+	thumbFailAt   map[string]time.Time
 	thumbInflight map[string]*thumbFlight
-	thumbFn      DriveThumbFunc
-	ln           net.Listener
-	srv          *http.Server
+	thumbFn       DriveThumbFunc
+	qaGridFn      QAGridFunc
+	ln            net.Listener
+	srv           *http.Server
 }
 
 type thumbFlight struct {
@@ -61,6 +67,7 @@ func Start() (*Server, error) {
 		token:         token,
 		baseURL:       fmt.Sprintf("http://%s/media/%s", addr, token),
 		thumbBaseURL:  fmt.Sprintf("http://%s/thumb/%s", addr, token),
+		qaGridURL:     fmt.Sprintf("http://%s/studio/qa-grid", addr),
 		files:         make(map[string]string),
 		driveHints:    make(map[string]string),
 		thumbFailAt:   make(map[string]time.Time),
@@ -71,6 +78,7 @@ func Start() (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/media/", s.handleMedia)
 	mux.HandleFunc("/thumb/", s.handleDriveThumb)
+	mux.HandleFunc("/studio/qa-grid", s.handleQAGrid)
 	s.srv = &http.Server{Handler: mux}
 
 	go func() {
@@ -87,6 +95,61 @@ func (s *Server) SetDriveThumbnailHandler(fn DriveThumbFunc) {
 	s.mu.Lock()
 	s.thumbFn = fn
 	s.mu.Unlock()
+}
+
+// SetQAGridHandler registers the callback used to render 10% coordinate QA grids for Studio images.
+func (s *Server) SetQAGridHandler(fn QAGridFunc) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.qaGridFn = fn
+	s.mu.Unlock()
+}
+
+// QAGridURL returns the loopback endpoint URL for generating Studio QA grid overlays.
+func (s *Server) QAGridURL() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	hasFn := s.qaGridFn != nil
+	u := s.qaGridURL
+	s.mu.RUnlock()
+	if !hasFn {
+		return ""
+	}
+	return u
+}
+
+func (s *Server) handleQAGrid(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.mu.RLock()
+	fn := s.qaGridFn
+	s.mu.RUnlock()
+	if fn == nil {
+		http.NotFound(w, r)
+		return
+	}
+	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if rawPath == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "path query parameter is required"})
+		return
+	}
+	dstPath, err := fn(rawPath)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "gridPath": dstPath})
 }
 
 // RegisterDriveThumbnail stores an optional Drive thumbnailLink hint and returns a tokenized loopback URL.
