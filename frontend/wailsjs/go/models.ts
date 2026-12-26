@@ -2097,7 +2097,6 @@ export namespace main {
 	    }
 	}
 	export class EditorDirectorState {
-	    headConversationId?: string;
 	    understanding?: string;
 	    doing?: string;
 	    next?: string;
@@ -2109,7 +2108,6 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.headConversationId = source["headConversationId"];
 	        this.understanding = source["understanding"];
 	        this.doing = source["doing"];
 	        this.next = source["next"];
@@ -5265,7 +5263,6 @@ export namespace studio {
 	    createdAt: string;
 	    phaseId?: string;
 	    subPhaseId?: string;
-	    conversationId?: string;
 	    turnSummary: string;
 	    userWriteIn?: string;
 	    submittedAnswers?: AnswerSubmission[];
@@ -5288,7 +5285,6 @@ export namespace studio {
 	        this.createdAt = source["createdAt"];
 	        this.phaseId = source["phaseId"];
 	        this.subPhaseId = source["subPhaseId"];
-	        this.conversationId = source["conversationId"];
 	        this.turnSummary = source["turnSummary"];
 	        this.userWriteIn = source["userWriteIn"];
 	        this.submittedAnswers = this.convertValues(source["submittedAnswers"], AnswerSubmission);
@@ -5455,8 +5451,6 @@ export namespace studio {
 	    updatedAt: string;
 	    status: string;
 	    activeBranchId: string;
-	    forceFreshConv?: boolean;
-	    headConversationId?: string;
 	    phases?: PhaseNode[];
 	    activePhaseId?: string;
 	    activeSubPhaseId?: string;
@@ -5485,8 +5479,6 @@ export namespace studio {
 	        this.updatedAt = source["updatedAt"];
 	        this.status = source["status"];
 	        this.activeBranchId = source["activeBranchId"];
-	        this.forceFreshConv = source["forceFreshConv"];
-	        this.headConversationId = source["headConversationId"];
 	        this.phases = this.convertValues(source["phases"], PhaseNode);
 	        this.activePhaseId = source["activePhaseId"];
 	        this.activeSubPhaseId = source["activeSubPhaseId"];

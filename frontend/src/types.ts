@@ -1068,7 +1068,6 @@ export interface StudioCheckpoint {
   createdAt: string;
   phaseId?: string;
   subPhaseId?: string;
-  conversationId?: string;
   turnSummary: string;
   userWriteIn?: string;
   submittedAnswers?: StudioAnswerSubmission[];
@@ -1088,7 +1087,6 @@ export interface StudioSession {
   updatedAt: string;
   status: StudioSessionStatus | string;
   activeBranchId: string;
-  headConversationId?: string;
   phases?: StudioPhaseNode[];
   activePhaseId?: string;
   activeSubPhaseId?: string;
@@ -1854,7 +1852,6 @@ export interface EditorBGMConfig {
 }
 
 export interface EditorDirectorState {
-  headConversationId?: string;
   understanding?: string;
   doing?: string;
   next?: string;

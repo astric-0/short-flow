@@ -423,12 +423,6 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 	_ = os.WriteFile(livePath, []byte{}, 0o644)
 
 	studioSkillPath, workflowSkillPath := m.resolveSkillPaths(sess.WorkflowID)
-	convID := sess.HeadConversationID
-	branched := false
-	if sess.ForceFreshConv {
-		convID = ""
-		branched = true
-	}
 
 	if len(resolvedAtts) > 0 && len(sess.UserRemovals) > 0 {
 		sess.UserRemovals = filterOutReattachedRemovals(sess.UserRemovals, resolvedAtts)
@@ -439,7 +433,6 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		SessionID:          sess.ID,
 		WorkflowID:         sess.WorkflowID,
 		TurnNumber:         turnNumber,
-		BranchedFromReset:  branched,
 		AssetsRootDir:      params.AssetsRootDir,
 		NotesRootDir:       params.NotesRootDir,
 		RecentNotes:        params.RecentNotes,
@@ -451,6 +444,7 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		UserMessage:        strings.TrimSpace(req.WriteIn),
 		Answers:            req.Answers,
 		Attachments:        resolvedAtts,
+		DecisionLog:        buildDecisionLog(sess.Checkpoints, 10),
 		CurrentPhases:      sess.Phases,
 		ActivePhaseID:      sess.ActivePhaseID,
 		ActiveSubPhaseID:   sess.ActiveSubPhaseID,
@@ -510,7 +504,7 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		Agent:          params.Agent,
 		Model:          params.Model,
 		Effort:         params.Effort,
-		ConversationID: convID,
+		ConversationID: "",
 		BundleDir:      turnDir,
 		SkillDir:       filepath.Dir(studioSkillPath),
 		ExtraDirs:      extraDirs,
@@ -523,9 +517,6 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 			stateMu.Lock()
 			defer stateMu.Unlock()
 			ts := m.now().UTC().Format(time.RFC3339)
-			if ev.ConversationID != "" {
-				sess.HeadConversationID = ev.ConversationID
-			}
 			sess.Pulse.CurrentTool = ev.ToolName
 			if ev.DeniedRule != "" {
 				upsertPendingPermission(&sess.PendingPermissions, PermissionRequest{
@@ -567,23 +558,25 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		return sess, runErr
 	}
 
-	if rawRes.ConversationID != "" {
-		convID = rawRes.ConversationID
-	}
+	repairConvID := rawRes.ConversationID
 
 	env, valErr := ValidateAndNormalizeTurn(rawRes.JSON)
 	if valErr != nil {
-		// One silent automatic schema-repair turn on the same conversation before surfacing error.
+		// One silent automatic schema-repair retry using only this turn's conversation ID (discarded afterward).
+		contextHint := ""
+		if repairConvID == "" {
+			contextHint = fmt.Sprintf("Read input.json at %q first if you need context.\n", inputPath)
+		}
 		repairPrompt := fmt.Sprintf(
-			"Your previous Studio response failed JSON schema validation: %v.\n"+
+			"Your previous Studio response failed JSON schema validation: %v.\n%s"+
 				"Write ONLY a valid JSON object matching the shortflow-studio turn envelope directly to %q (with turnSummary, concise pulse, phases, questions, and rightPane). Do not ask in terminal chat.",
-			valErr, outputPath,
+			valErr, contextHint, outputPath,
 		)
 		repairRes, repairErr := m.runner.RunJSON(runCtx, ai.RunRequest{
 			Agent:          params.Agent,
 			Model:          params.Model,
 			Effort:         params.Effort,
-			ConversationID: convID,
+			ConversationID: repairConvID,
 			BundleDir:      turnDir,
 			SkillDir:       filepath.Dir(studioSkillPath),
 			ExtraDirs:      extraDirs,
@@ -594,9 +587,6 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 			SettingsPath:   settingsPath,
 		})
 		if repairErr == nil {
-			if repairRes.ConversationID != "" {
-				convID = repairRes.ConversationID
-			}
 			env, valErr = ValidateAndNormalizeTurn(repairRes.JSON)
 		}
 		if valErr != nil {
@@ -614,10 +604,6 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 	defer stateMu.Unlock()
 
 	doneAt := m.now().UTC().Format(time.RFC3339)
-	sess.ForceFreshConv = false
-	if convID != "" {
-		sess.HeadConversationID = convID
-	}
 	if env.SessionTitle != "" {
 		sess.Title = standardizeSessionTitle(env.SessionTitle, m.now())
 	}
@@ -671,7 +657,6 @@ func (m *Manager) SubmitTurn(ctx context.Context, req SubmitTurnRequest, params 
 		CreatedAt:         doneAt,
 		PhaseID:           sess.ActivePhaseID,
 		SubPhaseID:        sess.ActiveSubPhaseID,
-		ConversationID:    sess.HeadConversationID,
 		TurnSummary:       sess.TurnSummary,
 		UserWriteIn:       strings.TrimSpace(req.WriteIn),
 		SubmittedAnswers:  cloneAnswers(req.Answers),
@@ -722,7 +707,7 @@ func (m *Manager) StopRun(sessionID string) (Session, error) {
 	return sess, nil
 }
 
-// JumpToCheckpoint rewinds session state cleanly to a prior question checkpoint and forces a clean conversation branch next turn.
+// JumpToCheckpoint rewinds session state cleanly to a prior question checkpoint and starts a fresh branch.
 func (m *Manager) JumpToCheckpoint(sessionID, checkpointID string) (Session, error) {
 	sess, err := m.GetSession(sessionID)
 	if err != nil {
@@ -749,8 +734,6 @@ func (m *Manager) JumpToCheckpoint(sessionID, checkpointID string) (Session, err
 	cp := sess.Checkpoints[idx]
 	now := m.now().UTC().Format(time.RFC3339)
 	sess.ActiveBranchID = fmt.Sprintf("branch-%d", m.now().UnixMilli())
-	sess.ForceFreshConv = true
-	sess.HeadConversationID = ""
 	sess.ActivePhaseID = cp.PhaseID
 	sess.ActiveSubPhaseID = cp.SubPhaseID
 	sess.TurnSummary = cp.TurnSummary
@@ -833,7 +816,6 @@ func (m *Manager) RestartPhase(sessionID, phaseID string) (Session, error) {
 	fresh.ID = sess.ID
 	fresh.CreatedAt = sess.CreatedAt
 	fresh.ActiveBranchID = fmt.Sprintf("branch-%d", m.now().UnixMilli())
-	fresh.ForceFreshConv = true
 	if err := m.saveSessionLocked(&fresh); err != nil {
 		return sess, err
 	}
@@ -1564,6 +1546,51 @@ func buildUICapabilities() map[string]any {
 			"Do not call ask_question; express all questions via output.json questions[].",
 		},
 	}
+}
+
+func buildDecisionLog(checkpoints []Checkpoint, maxEntries int) []DecisionLogEntry {
+	if len(checkpoints) == 0 || maxEntries <= 0 {
+		return nil
+	}
+	start := 0
+	if len(checkpoints) > maxEntries {
+		start = len(checkpoints) - maxEntries
+	}
+	out := make([]DecisionLogEntry, 0, len(checkpoints)-start)
+	for _, cp := range checkpoints[start:] {
+		user := strings.TrimSpace(cp.UserWriteIn)
+		if len(cp.SubmittedAnswers) > 0 {
+			ansParts := make([]string, 0, len(cp.SubmittedAnswers))
+			for _, a := range cp.SubmittedAnswers {
+				part := strings.Join(a.OptionTexts, ", ")
+				if w := strings.TrimSpace(a.WriteIn); w != "" {
+					if part != "" {
+						part += " + " + w
+					} else {
+						part = w
+					}
+				}
+				if part != "" {
+					ansParts = append(ansParts, part)
+				}
+			}
+			if len(ansParts) > 0 {
+				joined := strings.Join(ansParts, "; ")
+				if user != "" {
+					user = joined + " | " + user
+				} else {
+					user = joined
+				}
+			}
+		}
+		out = append(out, DecisionLogEntry{
+			Index:   cp.Index,
+			PhaseID: cp.PhaseID,
+			User:    clampText(user, 160),
+			Summary: clampText(strings.TrimSpace(cp.TurnSummary), 180),
+		})
+	}
+	return out
 }
 
 func summarizeUserTurnInput(writeIn string, answers []AnswerSubmission, attCount int) string {

@@ -230,31 +230,39 @@ type SubmitTurnRequest struct {
 	Attachments []TurnAttachment   `json:"attachments,omitempty"`
 }
 
+// DecisionLogEntry captures one compact prior turn summary for stateless turn continuity.
+type DecisionLogEntry struct {
+	Index   int    `json:"index"`
+	PhaseID string `json:"phaseId,omitempty"`
+	User    string `json:"user,omitempty"`
+	Summary string `json:"summary"`
+}
+
 // TurnInputEnvelope is written to disk so `agy` receives bounded context, UI contract limits, and user input cleanly.
 type TurnInputEnvelope struct {
-	SchemaVersion      int                `json:"schemaVersion"`
-	SessionID          string             `json:"sessionId"`
-	WorkflowID         string             `json:"workflowId"`
-	TurnNumber         int                `json:"turnNumber"`
-	BranchedFromReset  bool               `json:"branchedFromReset,omitempty"`
-	AssetsRootDir      string             `json:"assetsRootDir,omitempty"`
-	NotesRootDir       string             `json:"notesRootDir,omitempty"`
+	SchemaVersion      int                 `json:"schemaVersion"`
+	SessionID          string              `json:"sessionId"`
+	WorkflowID         string              `json:"workflowId"`
+	TurnNumber         int                 `json:"turnNumber"`
+	AssetsRootDir      string              `json:"assetsRootDir,omitempty"`
+	NotesRootDir       string              `json:"notesRootDir,omitempty"`
 	RecentNotes        []notes.NoteSummary `json:"recentNotes,omitempty"`
-	ChannelProfilePath string             `json:"channelProfilePath,omitempty"`
-	StudioSkillPath    string             `json:"studioSkillPath,omitempty"`
-	WorkflowSkillPath  string             `json:"workflowSkillPath,omitempty"`
-	LiveEventsPath     string             `json:"liveEventsPath"`
-	OutputPath         string             `json:"outputPath"`
-	UserMessage        string             `json:"userMessage,omitempty"`
-	Answers            []AnswerSubmission `json:"answers,omitempty"`
-	Attachments        []TurnAttachment   `json:"attachments,omitempty"`
-	CurrentPhases      []PhaseNode        `json:"currentPhases,omitempty"`
-	ActivePhaseID      string             `json:"activePhaseId,omitempty"`
-	ActiveSubPhaseID   string             `json:"activeSubPhaseId,omitempty"`
-	CurrentRightPane   RightPaneState     `json:"currentRightPane"`
-	LockedContext      map[string]any     `json:"lockedContext,omitempty"`
-	UserRemovals       []string           `json:"userRemovals,omitempty"`
-	UICapabilities     map[string]any     `json:"uiCapabilities"`
+	ChannelProfilePath string              `json:"channelProfilePath,omitempty"`
+	StudioSkillPath    string              `json:"studioSkillPath,omitempty"`
+	WorkflowSkillPath  string              `json:"workflowSkillPath,omitempty"`
+	LiveEventsPath     string              `json:"liveEventsPath"`
+	OutputPath         string              `json:"outputPath"`
+	UserMessage        string              `json:"userMessage,omitempty"`
+	Answers            []AnswerSubmission  `json:"answers,omitempty"`
+	Attachments        []TurnAttachment    `json:"attachments,omitempty"`
+	DecisionLog        []DecisionLogEntry  `json:"decisionLog,omitempty"`
+	CurrentPhases      []PhaseNode         `json:"currentPhases,omitempty"`
+	ActivePhaseID      string              `json:"activePhaseId,omitempty"`
+	ActiveSubPhaseID   string              `json:"activeSubPhaseId,omitempty"`
+	CurrentRightPane   RightPaneState      `json:"currentRightPane"`
+	LockedContext      map[string]any      `json:"lockedContext,omitempty"`
+	UserRemovals       []string            `json:"userRemovals,omitempty"`
+	UICapabilities     map[string]any      `json:"uiCapabilities"`
 }
 
 // Checkpoint records one complete turn snapshot for non-linear question jump-back and phase restarts.
@@ -265,7 +273,6 @@ type Checkpoint struct {
 	CreatedAt         string             `json:"createdAt"`
 	PhaseID           string             `json:"phaseId,omitempty"`
 	SubPhaseID        string             `json:"subPhaseId,omitempty"`
-	ConversationID    string             `json:"conversationId,omitempty"`
 	TurnSummary       string             `json:"turnSummary"`
 	UserWriteIn       string             `json:"userWriteIn,omitempty"`
 	SubmittedAnswers  []AnswerSubmission `json:"submittedAnswers,omitempty"`
@@ -286,8 +293,6 @@ type Session struct {
 	UpdatedAt          string              `json:"updatedAt"`
 	Status             SessionStatus       `json:"status"`
 	ActiveBranchID     string              `json:"activeBranchId"`
-	ForceFreshConv     bool                `json:"forceFreshConv,omitempty"`
-	HeadConversationID string              `json:"headConversationId,omitempty"`
 	Phases             []PhaseNode         `json:"phases,omitempty"`
 	ActivePhaseID      string              `json:"activePhaseId,omitempty"`
 	ActiveSubPhaseID   string              `json:"activeSubPhaseId,omitempty"`

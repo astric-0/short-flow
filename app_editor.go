@@ -812,13 +812,12 @@ func (a *App) EditorDeleteNote(projectID, noteID string) ([]editor.Note, error) 
 	return kept, nil
 }
 
-// EditorDirectorState persists conversation resume ID and last pulse telemetry outside internal/editor.
+// EditorDirectorState persists last pulse telemetry and BGM recommendation outside internal/editor.
 type EditorDirectorState struct {
-	HeadConversationID string `json:"headConversationId,omitempty"`
-	Understanding      string `json:"understanding,omitempty"`
-	Doing              string `json:"doing,omitempty"`
-	Next               string `json:"next,omitempty"`
-	BGMRecommendation  string `json:"bgmRecommendation,omitempty"`
+	Understanding     string `json:"understanding,omitempty"`
+	Doing             string `json:"doing,omitempty"`
+	Next              string `json:"next,omitempty"`
+	BGMRecommendation string `json:"bgmRecommendation,omitempty"`
 }
 
 // EditorDirectorResponse is the structured JSON contract returned by the AI Editor agent.
@@ -920,8 +919,12 @@ func buildEditorDirectorPrompt(
 	}
 	fmt.Fprintf(&b, "- Project workspace dir: `%s`\n", projectDir)
 	fmt.Fprintf(&b, "- HyperFrames Studio workspace (local-only): `%s`\n", editor.HyperFramesDir(projectDir))
-	fmt.Fprintf(&b, "- Target version: `v%d` (spec will be written to `%s`)\n", targetVersion, filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", targetVersion)))
-	fmt.Fprintf(&b, "- Draft output target: `%s`\n", filepath.Join(projectDir, "cache", fmt.Sprintf("v%d_draft.mp4", targetVersion)))
+	specPath := filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", targetVersion))
+	draftPath := filepath.Join(projectDir, "cache", fmt.Sprintf("v%d_draft.mp4", targetVersion))
+	_, specErr := os.Stat(specPath)
+	_, draftErr := os.Stat(draftPath)
+	fmt.Fprintf(&b, "- Target version: `v%d` (spec: `%s`, exists=%v)\n", targetVersion, specPath, specErr == nil)
+	fmt.Fprintf(&b, "- Draft output target: `%s` (exists=%v)\n", draftPath, draftErr == nil)
 	fmt.Fprintf(&b, "- Kinocut CLI installed: %v", kino.Installed)
 	if kino.Command != "" {
 		fmt.Fprintf(&b, " (`%s`)", kino.Command)
@@ -972,14 +975,14 @@ func buildEditorDirectorPrompt(
 
 	if len(chat) > 0 {
 		start := 0
-		if len(chat) > 6 {
-			start = len(chat) - 6
+		if len(chat) > 8 {
+			start = len(chat) - 8
 		}
 		b.WriteString("\n### Recent Conversation\n")
 		for _, m := range chat[start:] {
 			text := strings.TrimSpace(m.Text)
-			if len(text) > 320 {
-				text = text[:320] + "..."
+			if len(text) > 400 {
+				text = text[:400] + "..."
 			}
 			fmt.Fprintf(&b, "- %s: %s\n", strings.ToUpper(m.Role), text)
 		}
@@ -1148,7 +1151,7 @@ func starterBriefPrompt(p editor.Project) EditorChatMessage {
 	}
 }
 
-// EditorSendBriefTurn runs a REAL AI Director agent turn via a.agentRunner (resuming headConversationId),
+// EditorSendBriefTurn runs a stateless per-turn AI Director agent turn via a.agentRunner,
 // streams live progress to AI Pulse, applies notes/brief/workflowSpec updates, and optionally renders the draft MP4.
 func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue string, liveCtx *EditorLiveContext) (EditorBriefTurnResult, error) {
 	svc, err := a.editorSvcForProject(projectID)
@@ -1270,7 +1273,7 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 		Agent:          ag,
 		Model:          cfg.AgentModels[ag.ID],
 		Effort:         cfg.AgentEffort,
-		ConversationID: state.HeadConversationID,
+		ConversationID: "",
 		BundleDir:      projectDir,
 		SkillDir:       filepath.Dir(skillPath),
 		OutputPath:     outPath,
@@ -1296,17 +1299,6 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 	}
 
 	res, err := a.agentRunner.RunJSON(taskCtx, req)
-	if err != nil && state.HeadConversationID != "" && taskCtx.Err() == nil {
-		a.emitEditorProgress(EditorProgressEvent{
-			ProjectID: cleanID,
-			TaskID:    taskID,
-			StepType:  "retry",
-			Detail:    "Session resume unavailable — retrying fresh with full project context...",
-			Doing:     "Retrying fresh turn...",
-		})
-		req.ConversationID = ""
-		res, err = a.agentRunner.RunJSON(taskCtx, req)
-	}
 	if err != nil {
 		a.tasks.Fail(taskID, err)
 		state.Doing = "Error"
@@ -1325,13 +1317,29 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 
 	var parsed EditorDirectorResponse
 	if err := json.Unmarshal(res.JSON, &parsed); err != nil {
-		a.tasks.Fail(taskID, err)
-		return EditorBriefTurnResult{Messages: msgs, Project: p, Notes: notes, TaskID: taskID, Pulse: state}, fmt.Errorf("parse AI Director JSON: %w", err)
+		// One silent automatic JSON-repair retry using only this turn's conversation ID (discarded afterward).
+		repairConvID := res.ConversationID
+		contextHint := ""
+		if repairConvID == "" {
+			contextHint = fmt.Sprintf("Project workspace: %q.\n", projectDir)
+		}
+		repairReq := req
+		repairReq.ConversationID = repairConvID
+		repairReq.Prompt = fmt.Sprintf(
+			"Your previous AI Director response failed JSON parsing: %v.\n%s"+
+				"Write ONLY a valid JSON object matching the EditorDirectorResponse schema directly to %q (no markdown fences).",
+			err, contextHint, outPath,
+		)
+		repairReq.OnProgress = nil
+		if repairRes, repairErr := a.agentRunner.RunJSON(taskCtx, repairReq); repairErr == nil {
+			err = json.Unmarshal(repairRes.JSON, &parsed)
+		}
+		if err != nil {
+			a.tasks.Fail(taskID, err)
+			return EditorBriefTurnResult{Messages: msgs, Project: p, Notes: notes, TaskID: taskID, Pulse: state}, fmt.Errorf("parse AI Director JSON: %w", err)
+		}
 	}
 
-	if res.ConversationID != "" {
-		state.HeadConversationID = res.ConversationID
-	}
 	if strings.TrimSpace(parsed.Understanding) != "" {
 		state.Understanding = strings.TrimSpace(parsed.Understanding)
 	}
@@ -1563,7 +1571,7 @@ func (a *App) EditorClearChat(projectID string) ([]EditorChatMessage, error) {
 	return seeded, nil
 }
 
-// EditorLoadDirectorState returns the last persisted Pulse state & conversation ID for a project.
+// EditorLoadDirectorState returns the last persisted Pulse state for a project.
 func (a *App) EditorLoadDirectorState(projectID string) EditorDirectorState {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
