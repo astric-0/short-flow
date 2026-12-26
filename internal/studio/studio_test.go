@@ -191,13 +191,37 @@ func TestStudioSessionTurnsLivePatchesAndJumpBack(t *testing.T) {
 		t.Fatalf("unexpected Turn 2 state: %+v", s2)
 	}
 
-	// Jump back to Checkpoint 1 and verify rollback + forced clean branch.
+	if len(runner.calls) != 3 {
+		t.Fatalf("expected 3 runner calls (turn1 + repair + turn2), got %d", len(runner.calls))
+	}
+	if runner.calls[0].ConversationID != "" {
+		t.Fatalf("expected Turn 1 primary call to be stateless (empty convID), got %q", runner.calls[0].ConversationID)
+	}
+	if runner.calls[1].ConversationID != "conv-1" {
+		t.Fatalf("expected Turn 1 repair retry to reuse same-turn convID \"conv-1\", got %q", runner.calls[1].ConversationID)
+	}
+	if runner.calls[2].ConversationID != "" {
+		t.Fatalf("expected Turn 2 primary call to be stateless (empty convID), got %q", runner.calls[2].ConversationID)
+	}
+	var turn2In TurnInputEnvelope
+	rawTurn2In, err := os.ReadFile(runner.calls[2].ContextPath)
+	if err != nil {
+		t.Fatalf("read Turn 2 input.json: %v", err)
+	}
+	if err := json.Unmarshal(rawTurn2In, &turn2In); err != nil {
+		t.Fatalf("decode Turn 2 input.json: %v", err)
+	}
+	if len(turn2In.DecisionLog) != 1 || turn2In.DecisionLog[0].Index != 1 || turn2In.DecisionLog[0].PhaseID != "phase-1" || !strings.Contains(turn2In.DecisionLog[0].Summary, "Checked last 15 uploads") {
+		t.Fatalf("expected Turn 2 decisionLog to include Turn 1 summary, got %+v", turn2In.DecisionLog)
+	}
+
+	// Jump back to Checkpoint 1 and verify rollback + clean branch.
 	rewound, err := mgr.JumpToCheckpoint(sess.ID, s1.Checkpoints[0].ID)
 	if err != nil {
 		t.Fatalf("JumpToCheckpoint failed: %v", err)
 	}
-	if !rewound.ForceFreshConv || rewound.HeadConversationID != "" {
-		t.Fatalf("expected clean branch flag & empty convID after jump-back, got force=%v conv=%q", rewound.ForceFreshConv, rewound.HeadConversationID)
+	if rewound.ActiveBranchID == s1.ActiveBranchID {
+		t.Fatalf("expected new ActiveBranchID after jump-back, got %q", rewound.ActiveBranchID)
 	}
 	if rewound.ActivePhaseID != "phase-1" || len(rewound.Checkpoints) != 1 {
 		t.Fatalf("expected rewind to phase-1 & 1 checkpoint, got phase=%s cps=%d", rewound.ActivePhaseID, len(rewound.Checkpoints))
