@@ -7,10 +7,15 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   History,
+  Maximize2,
+  Minimize2,
   Paperclip,
   Pencil,
   Plus,
+  PowerOff,
+  RefreshCw,
   RotateCcw,
   Send,
   SlidersHorizontal,
@@ -19,20 +24,25 @@ import {
 } from 'lucide-react';
 import type {
   AssetsScanState,
+  PhotopeaActivityEntry,
+  PhotopeaBridgeState,
   StudioAnswerSubmission,
   StudioBlueprintInput,
   StudioBlueprintItem,
   StudioCreativeBrief,
   StudioLocalBrowseResult,
+  StudioPhotopeaStatus,
   StudioQuestionItem,
   StudioSession,
   StudioSubmitTurnRequest,
   StudioTurnAttachment,
   StudioWorkflowPreset,
 } from '../types';
+import type { PhotopeaSlotRect } from './StudioPhotopeaHost';
 import { StudioExplorer } from './StudioExplorer';
 import { StudioPulse } from './StudioPulse';
 import { StudioRightPane } from './StudioRightPane';
+import { inferRoleAndMode } from './studioRoles';
 
 interface StudioViewProps {
   workflows: StudioWorkflowPreset[];
@@ -63,13 +73,13 @@ interface StudioViewProps {
   onResolveBatchURLs: (paths: string[]) => Promise<Record<string, string>>;
   onRemoveRightPaneItem: (
     sessionId: string,
-    kind: 'asset' | 'layer' | 'output',
+    kind: 'asset' | 'layer' | 'output' | 'blueprint',
     itemId: string,
     deleteLocalFile: boolean
   ) => Promise<StudioSession>;
   onToggleRightPaneItemLock?: (
     sessionId: string,
-    kind: 'asset' | 'layer' | 'output',
+    kind: 'asset' | 'layer' | 'output' | 'blueprint',
     itemId: string,
     locked: boolean
   ) => Promise<StudioSession>;
@@ -81,6 +91,15 @@ interface StudioViewProps {
   onSaveToNotes?: (sessionId: string, section: string) => Promise<void>;
   onOpenPath: (target: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
+  photopeaStatus?: StudioPhotopeaStatus | null;
+  photopeaBridgeState?: PhotopeaBridgeState;
+  photopeaReady?: boolean;
+  photopeaActivity?: PhotopeaActivityEntry[];
+  onEnsurePhotopeaMounted?: () => void;
+  onUnloadPhotopea?: () => void;
+  onReconnectPhotopea?: () => void;
+  onPopOutPhotopea?: () => void;
+  onPhotopeaSlotChange?: (visible: boolean, rect: PhotopeaSlotRect | null) => void;
 }
 
 const LAYOUT_KEY = 'shortflow.studio.layout.v2';
@@ -136,12 +155,25 @@ export function StudioView({
   onSaveToNotes,
   onOpenPath,
   onOpenExternalUrl,
+  photopeaStatus = null,
+  photopeaBridgeState = 'unloaded',
+  photopeaReady = false,
+  photopeaActivity = [],
+  onEnsurePhotopeaMounted,
+  onUnloadPhotopea,
+  onReconnectPhotopea,
+  onPopOutPhotopea,
+  onPhotopeaSlotChange,
 }: StudioViewProps) {
   const [layout, setLayout] = useState<LayoutSizes>(loadLayout);
   const leftColRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
   const [centerMode, setCenterMode] = useState<'session' | 'history'>('session');
+  const [centerTab, setCenterTab] = useState<'chat' | 'photopea'>('chat');
+  const [ppExpanded, setPpExpanded] = useState(false);
+  const [ppActivityOpen, setPpActivityOpen] = useState(false);
+  const ppSlotRef = useRef<HTMLDivElement | null>(null);
   const [phasesCollapsed, setPhasesCollapsed] = useState(true);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -175,7 +207,47 @@ export function StudioView({
   useEffect(() => {
     setPhasesCollapsed(true);
     setAddToBlueprint(activeSession?.workflowId !== 'packaging-only');
+    if (activeSession?.workflowId === 'packaging-only') {
+      setCenterTab('chat');
+      setPpExpanded(false);
+    }
   }, [activeSession?.id]);
+
+  const supportsPhotopea =
+    Boolean(activeSession) && activeSession?.workflowId !== 'packaging-only';
+  const showPhotopeaCanvas =
+    supportsPhotopea && centerMode === 'session' && centerTab === 'photopea';
+
+  useEffect(() => {
+    if (!onPhotopeaSlotChange) return;
+    if (!showPhotopeaCanvas) {
+      onPhotopeaSlotChange(false, null);
+      return;
+    }
+    const updateRect = () => {
+      const el = ppSlotRef.current;
+      if (!el) {
+        onPhotopeaSlotChange(false, null);
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      onPhotopeaSlotChange(true, {
+        top: Math.round(r.top),
+        left: Math.round(r.left),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+      });
+    };
+    updateRect();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateRect) : null;
+    if (ro && ppSlotRef.current) ro.observe(ppSlotRef.current);
+    window.addEventListener('resize', updateRect);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateRect);
+      onPhotopeaSlotChange(false, null);
+    };
+  }, [showPhotopeaCanvas, layout.leftWidth, layout.rightWidth, ppExpanded, ppActivityOpen, onPhotopeaSlotChange]);
 
   useEffect(() => {
     setQIndex(0);
@@ -186,6 +258,12 @@ export function StudioView({
     setBlueprintDraft(activeSession?.blueprint ?? null);
     setBriefDraft(activeSession?.brief ?? null);
   }, [activeSession?.id, activeSession?.checkpoints?.length, activeSession?.activeBranchId]);
+
+  // Keep live mid-turn blueprint_result / AI-added items reflected in real time.
+  useEffect(() => {
+    if (!activeSession || activeSession.status !== 'running') return;
+    setBlueprintDraft(activeSession.blueprint ?? null);
+  }, [activeSession?.status, activeSession?.blueprint]);
 
   const persistBlueprintAndBrief = (
     nextBp: StudioBlueprintInput | null,
@@ -275,45 +353,7 @@ export function StudioView({
   }, [attachments, blueprintDraft]);
 
   const mapAttachmentToBlueprintItem = (att: StudioTurnAttachment): StudioBlueprintItem => {
-    const explicit = (att.role || '').toLowerCase();
-    let role: StudioBlueprintItem['role'] = 'background';
-    let mode = 'adapt';
-
-    if (explicit === 'layout_reference') {
-      role = 'layout_reference';
-      mode = 'explore';
-    } else if (explicit === 'reference' || explicit === 'mood_reference') {
-      role = 'mood_reference';
-      mode = 'inspo';
-    } else if (explicit === 'font_style_reference' || explicit === 'font_style') {
-      role = 'font_style';
-      mode = 'ai_render_style';
-    } else if (explicit.endsWith('_reference')) {
-      const base = explicit.replace(/_reference$/, '');
-      role = (['hero', 'background', 'badge', 'signature'].includes(base) ? base : 'background') as StudioBlueprintItem['role'];
-      mode = 'inspo';
-    } else if (['hero', 'background', 'badge', 'signature'].includes(explicit)) {
-      role = explicit as StudioBlueprintItem['role'];
-      mode = role === 'badge' || role === 'signature' ? 'exact' : 'adapt';
-    } else {
-      const hay = `${att.relDir || ''} ${att.category || ''} ${att.name}`.toLowerCase();
-      if (hay.includes('mascot') || hay.includes('character') || hay.includes('hero')) {
-        role = 'hero';
-        mode = 'adapt';
-      } else if (hay.includes('font') || hay.includes('typo')) {
-        role = 'font_style';
-        mode = 'ai_render_style';
-      } else if (hay.includes('signature') || hay.includes('watermark') || hay.includes('bottom_')) {
-        role = 'signature';
-        mode = 'exact';
-      } else if (hay.includes('logo') || hay.includes('badge') || hay.includes('sticker') || hay.includes('emote')) {
-        role = 'badge';
-        mode = 'exact';
-      } else if (hay.includes('sketch') || hay.includes('wireframe') || hay.includes('layout')) {
-        role = 'layout_reference';
-        mode = 'explore';
-      }
-    }
+    const { role, mode } = inferRoleAndMode(`${att.relDir || ''} ${att.category || ''}`, att.name, att.role);
 
     return {
       id: `bp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -323,7 +363,7 @@ export function StudioView({
       role,
       mode,
       tweaks: [],
-      placement: role === 'hero' || role === 'badge' ? 'auto' : '',
+      placement: role === 'hero' || role === 'badge' || role === 'logo' ? 'auto' : '',
     };
   };
 
@@ -585,6 +625,7 @@ export function StudioView({
   return (
     <div className="h-full flex min-h-0 overflow-hidden select-none">
       {/* LEFT COLUMN: Top Explorer + Bottom Pulse/Steps Tabs (Resizable) */}
+      {!ppExpanded && (
       <div
         ref={leftColRef}
         className="flex flex-col min-h-0 shrink-0 select-text"
@@ -645,14 +686,17 @@ export function StudioView({
           />
         </div>
       </div>
+      )}
 
       {/* Horizontal Splitter (Left <-> Center) */}
+      {!ppExpanded && (
       <div
         onMouseDown={startDragLeft}
         className="w-1.5 shrink-0 cursor-col-resize border-x hover:bg-sky-500/30 transition-colors"
         style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
         title="Drag to resize Explorer panel"
       />
+      )}
 
       {/* CENTER COLUMN: Focused Communication Engine & History */}
       <div
@@ -733,7 +777,55 @@ export function StudioView({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {activeSession && centerMode === 'session' && activeSession.phases && activeSession.phases.length > 0 && (
+            {supportsPhotopea && centerMode === 'session' && (() => {
+              const activeOp = photopeaActivity.find((a) => a.status === 'running');
+              const dotCls = activeOp
+                ? 'bg-cyan-400 animate-pulse'
+                : photopeaBridgeState === 'connected' && photopeaReady
+                  ? 'bg-emerald-400'
+                  : photopeaBridgeState === 'connecting' || photopeaBridgeState === 'connected'
+                    ? 'bg-amber-400 animate-pulse'
+                    : 'bg-zinc-500';
+              return (
+                <div
+                  className="inline-flex items-center rounded-md border p-0.5 gap-0.5"
+                  style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCenterTab('chat');
+                      setPpExpanded(false);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer ${
+                      centerTab === 'chat'
+                        ? 'bg-sky-500/20 text-sky-200 font-semibold'
+                        : 'opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    Chat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCenterTab('photopea');
+                      onEnsurePhotopeaMounted?.();
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer ${
+                      centerTab === 'photopea'
+                        ? 'bg-fuchsia-500/20 text-fuchsia-200 font-semibold'
+                        : 'opacity-70 hover:opacity-100'
+                    }`}
+                    title="Open embedded Photopea Live Canvas"
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${dotCls}`} />
+                    <span>Photopea</span>
+                    {activeOp && <span className="text-[8px] text-cyan-200">Live</span>}
+                  </button>
+                </div>
+              );
+            })()}
+            {activeSession && centerMode === 'session' && centerTab === 'chat' && activeSession.phases && activeSession.phases.length > 0 && (
               <button
                 type="button"
                 onClick={() => setPhasesCollapsed((c) => !c)}
@@ -815,7 +907,7 @@ export function StudioView({
           </div>
         </div>
 
-        {/* Center Body: History View OR Active Session View */}
+        {/* Center Body: History View OR Photopea Live Canvas OR Active Session Chat */}
         {centerMode === 'history' ? (
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5">
             {sessions.length === 0 ? (
@@ -912,6 +1004,141 @@ export function StudioView({
                 ))}
               </div>
             </div>
+          </div>
+        ) : showPhotopeaCanvas ? (
+          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+            {(() => {
+              const runningOp = [...photopeaActivity].reverse().find((a) => a.status === 'running');
+              const lastOp = [...photopeaActivity].reverse()[0];
+              const connLabel =
+                photopeaBridgeState === 'connected' && photopeaReady
+                  ? 'Connected'
+                  : photopeaBridgeState === 'replaced'
+                    ? 'Moved to Pop-Out'
+                    : photopeaBridgeState === 'connecting' || photopeaBridgeState === 'connected'
+                      ? 'Connecting…'
+                      : photopeaBridgeState === 'disconnected'
+                        ? 'Disconnected'
+                        : 'Unloaded';
+              const connCls =
+                photopeaBridgeState === 'connected' && photopeaReady
+                  ? 'text-emerald-300 border-emerald-400/40 bg-emerald-500/15'
+                  : photopeaBridgeState === 'connecting' || photopeaBridgeState === 'connected'
+                    ? 'text-amber-200 border-amber-400/40 bg-amber-500/15'
+                    : 'text-slate-300 border-white/15 bg-white/5';
+              return (
+                <div
+                  className="px-2.5 py-1 border-b flex items-center justify-between gap-2 text-[10px] shrink-0"
+                  style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-medium shrink-0 ${connCls}`}>
+                      {connLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onReconnectPhotopea?.()}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border hover:opacity-85 cursor-pointer shrink-0"
+                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                      title="Reconnect embedded Photopea bridge"
+                    >
+                      <RefreshCw size={9} />
+                      <span>Reconnect</span>
+                    </button>
+                    <span className="truncate font-mono text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                      {runningOp
+                        ? `Running: ${runningOp.op} · ${runningOp.detail}`
+                        : lastOp
+                          ? `Last: ${lastOp.op} · ${(lastOp.durationMs / 1000).toFixed(1)}s`
+                          : photopeaStatus?.running
+                            ? `Daemon 127.0.0.1:${photopeaStatus.port}`
+                            : 'Starting Photopea bridge…'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPpActivityOpen((o) => !o)}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border cursor-pointer ${
+                        ppActivityOpen ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200' : 'hover:opacity-85'
+                      }`}
+                      style={!ppActivityOpen ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
+                      title="Toggle live Photopea edit activity log"
+                    >
+                      <span>Activity ({photopeaActivity.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPpExpanded((e) => !e)}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border hover:opacity-85 cursor-pointer"
+                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                      title={ppExpanded ? 'Restore 3-pane layout' : 'Expand Photopea full width'}
+                    >
+                      {ppExpanded ? <Minimize2 size={9} /> : <Maximize2 size={9} />}
+                      <span>{ppExpanded ? '3-Pane' : 'Expand'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPopOutPhotopea?.()}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border hover:opacity-85 cursor-pointer"
+                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                      title="Open Photopea in external browser"
+                    >
+                      <ExternalLink size={9} />
+                      <span>Pop Out</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUnloadPhotopea?.();
+                        setPpExpanded(false);
+                        setCenterTab('chat');
+                      }}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-rose-300/85 hover:bg-rose-500/15 cursor-pointer"
+                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                      title="Unload Photopea iframe to free RAM"
+                    >
+                      <PowerOff size={9} />
+                      <span>Unload</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {ppActivityOpen && (
+              <div
+                className="max-h-32 overflow-y-auto border-b px-2.5 py-1.5 space-y-1 text-[10px] font-mono shrink-0"
+                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+              >
+                {photopeaActivity.length === 0 ? (
+                  <div style={{ color: 'var(--text-muted)' }}>No Photopea commands recorded yet.</div>
+                ) : (
+                  [...photopeaActivity].reverse().map((act) => (
+                    <div key={act.id} className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            act.status === 'running'
+                              ? 'bg-cyan-400 animate-pulse'
+                              : act.status === 'error'
+                                ? 'bg-rose-400'
+                                : 'bg-emerald-400'
+                          }`}
+                        />
+                        <span className="font-semibold text-sky-200 shrink-0">{act.op}</span>
+                        <span className="truncate opacity-80">{act.error || act.detail}</span>
+                      </div>
+                      <span className="opacity-60 shrink-0">
+                        {act.status === 'running' ? 'running…' : `${(act.durationMs / 1000).toFixed(2)}s`}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            <div ref={ppSlotRef} className="flex-1 min-h-0 w-full bg-[#1e1e1e]" />
           </div>
         ) : (
           <div className="flex-1 min-h-0 flex flex-col">
@@ -1396,16 +1623,21 @@ export function StudioView({
       </div>
 
       {/* Horizontal Splitter (Center <-> Right) */}
+      {!ppExpanded && (
       <div
         onMouseDown={startDragRight}
         className="w-1.5 shrink-0 cursor-col-resize border-x hover:bg-sky-500/30 transition-colors"
         style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
         title="Drag to resize Blueprint panel"
       />
+      )}
 
       {/* RIGHT COLUMN: Guardrailed Phase-Linked Blueprint & Outputs */}
+      {!ppExpanded && (
       <div className="shrink-0 overflow-hidden select-text" style={{ width: `${layout.rightWidth}px` }}>
         <StudioRightPane
+          sessionId={activeSession?.id || ''}
+          workflowId={activeSession?.workflowId || ''}
           phases={activeSession?.phases}
           activePhaseId={activeSession?.activePhaseId}
           thumbnailText={
@@ -1420,6 +1652,13 @@ export function StudioView({
           }
           onOpenPath={onOpenPath}
           onOpenExternalUrl={onOpenExternalUrl}
+          onOpenPhotopeaCanvas={() => {
+            if (supportsPhotopea) {
+              setCenterMode('session');
+              setCenterTab('photopea');
+              onEnsurePhotopeaMounted?.();
+            }
+          }}
           onQuickPrompt={(txt) => setMainWriteIn((prev) => (prev ? `${prev}\n${txt}` : txt))}
           onRestartPhase={async (pid) => {
             if (activeSession) await onRestartPhase(activeSession.id, pid);
@@ -1431,20 +1670,29 @@ export function StudioView({
           }
           onRemoveItem={async (kind, itemId, deleteLocalFile) => {
             if (activeSession) {
-              await onRemoveRightPaneItem(activeSession.id, kind, itemId, deleteLocalFile);
+              const updated = await onRemoveRightPaneItem(activeSession.id, kind, itemId, deleteLocalFile);
+              if (kind === 'blueprint') {
+                setBlueprintDraft(updated.blueprint ?? null);
+              }
             }
           }}
           onToggleLockItem={
             activeSession && onToggleRightPaneItemLock
               ? async (kind, itemId, locked) => {
-                  await onToggleRightPaneItemLock(activeSession.id, kind, itemId, locked);
+                  const updated = await onToggleRightPaneItemLock(activeSession.id, kind, itemId, locked);
+                  if (kind === 'blueprint') {
+                    setBlueprintDraft(updated.blueprint ?? null);
+                  }
                 }
               : undefined
           }
           blueprintInput={activeSession ? blueprintDraft : null}
           stagedAttachments={attachments}
+          hideEmptyAddFromAttached={addToBlueprint}
           onChangeBlueprintInput={
-            activeSession ? (next) => persistBlueprintAndBrief(next, briefDraft) : undefined
+            activeSession && activeSession.workflowId !== 'packaging-only'
+              ? (next) => persistBlueprintAndBrief(next, briefDraft)
+              : undefined
           }
           onRedoBlueprintItem={(it) => {
             setMainWriteIn(`Redo only '${it.sourceName}' (${it.id}): `);
@@ -1455,6 +1703,7 @@ export function StudioView({
           onResolveLocalURL={onResolveLocalURL}
         />
       </div>
+      )}
     </div>
   );
 }

@@ -85,13 +85,35 @@ func ListStudioBlueprints() []BlueprintArchetype {
 }
 
 var allowedBlueprintItemRoles = map[string]bool{
+	"auto":             true,
 	"hero":             true,
 	"background":       true,
+	"logo":             true,
+	"text_plate":       true,
 	"font_style":       true,
-	"layout_reference": true,
 	"badge":            true,
 	"signature":        true,
+	"scrim":            true,
+	"overlay":          true,
+	"layout_reference": true,
 	"mood_reference":   true,
+}
+
+func normalizeBlueprintRole(raw string) string {
+	r := strings.ToLower(strings.TrimSpace(raw))
+	if r == "other" {
+		return "overlay"
+	}
+	if strings.HasSuffix(r, "_reference") && r != "layout_reference" && r != "mood_reference" {
+		base := strings.TrimSuffix(r, "_reference")
+		if allowedBlueprintItemRoles[base] {
+			return base
+		}
+	}
+	if allowedBlueprintItemRoles[r] {
+		return r
+	}
+	return "auto"
 }
 
 var allowedBlueprintResultStatuses = map[string]bool{
@@ -187,7 +209,7 @@ func (b *BlueprintInput) UnmarshalJSON(data []byte) error {
 
 func defaultBlueprintItemMode(role string) string {
 	switch role {
-	case "badge", "signature":
+	case "badge", "signature", "logo", "text_plate", "scrim", "overlay":
 		return "exact"
 	case "font_style":
 		return "ai_render_style"
@@ -215,7 +237,7 @@ func normalizeBlueprintItemMode(role, mode string) string {
 		return "explore"
 	case "mood_reference":
 		return "inspo"
-	case "hero", "background", "badge", "signature":
+	case "auto", "hero", "background", "logo", "text_plate", "badge", "signature", "scrim", "overlay":
 		switch m {
 		case "adapt", "exact", "inspo":
 			return m
@@ -232,10 +254,7 @@ func normalizeBlueprintItem(it BlueprintItem, idx int) BlueprintItem {
 	if id == "" {
 		id = fmt.Sprintf("bp-%d", idx+1)
 	}
-	role := strings.ToLower(strings.TrimSpace(it.Role))
-	if !allowedBlueprintItemRoles[role] {
-		role = "background"
-	}
+	role := normalizeBlueprintRole(it.Role)
 	src := strings.TrimSpace(it.SourcePath)
 	if src != "" {
 		src = filepath.Clean(src)
@@ -267,12 +286,16 @@ func normalizeBlueprintItem(it BlueprintItem, idx int) BlueprintItem {
 		if placement != "left" && placement != "center" && placement != "right" {
 			placement = "auto"
 		}
-	case "badge":
+	case "badge", "logo":
 		if placement != "top_left" && placement != "top_right" {
 			placement = "auto"
 		}
 	default:
 		placement = ""
+	}
+	origin := strings.ToLower(strings.TrimSpace(it.Origin))
+	if origin != "ai" {
+		origin = ""
 	}
 	return BlueprintItem{
 		ID:               id,
@@ -285,6 +308,10 @@ func normalizeBlueprintItem(it BlueprintItem, idx int) BlueprintItem {
 		CustomText:       clampText(strings.TrimSpace(it.CustomText), 80),
 		Placement:        placement,
 		Note:             clampText(strings.TrimSpace(it.Note), 240),
+		Purpose:          clampText(strings.TrimSpace(it.Purpose), 240),
+		Origin:           origin,
+		CreatedByTurn:    it.CreatedByTurn,
+		ParentItemID:     strings.TrimSpace(it.ParentItemID),
 		Locked:           it.Locked,
 		Result:           res,
 	}
@@ -299,12 +326,31 @@ func normalizeBlueprintResult(r BlueprintItemResult) BlueprintItemResult {
 	if rp != "" {
 		rp = filepath.Clean(rp)
 	}
+	sp := strings.TrimSpace(r.SourcePath)
+	if sp != "" {
+		sp = filepath.Clean(sp)
+	}
+	origin := strings.ToLower(strings.TrimSpace(r.Origin))
+	if origin != "ai" {
+		origin = ""
+	}
+	role := ""
+	if strings.TrimSpace(r.Role) != "" {
+		role = normalizeBlueprintRole(r.Role)
+	}
 	return BlueprintItemResult{
 		ItemID:           strings.TrimSpace(r.ItemID),
 		Status:           status,
 		ResultPath:       rp,
 		ResultPreviewURL: strings.TrimSpace(r.ResultPreviewURL),
 		Summary:          clampText(strings.TrimSpace(r.Summary), 220),
+		Origin:           origin,
+		SourcePath:       sp,
+		SourceName:       clampText(strings.TrimSpace(r.SourceName), 120),
+		Role:             role,
+		Mode:             strings.ToLower(strings.TrimSpace(r.Mode)),
+		Purpose:          clampText(strings.TrimSpace(r.Purpose), 240),
+		ParentItemID:     strings.TrimSpace(r.ParentItemID),
 	}
 }
 
@@ -388,12 +434,278 @@ func mergeBlueprintUpdate(existing, incoming *BlueprintInput) *BlueprintInput {
 			nr := *prev.Result
 			cur.Result = &nr
 		}
+		if cur.Origin == "" && prev.Origin != "" {
+			cur.Origin = prev.Origin
+		}
+		if cur.CreatedByTurn == 0 && prev.CreatedByTurn != 0 {
+			cur.CreatedByTurn = prev.CreatedByTurn
+		}
+		if cur.ParentItemID == "" && prev.ParentItemID != "" {
+			cur.ParentItemID = prev.ParentItemID
+		}
+		if cur.Purpose == "" && prev.Purpose != "" {
+			cur.Purpose = prev.Purpose
+		}
 	}
 	return normIn
 }
 
-func applyBlueprintResults(bp *BlueprintInput, results []BlueprintItemResult, resolvePreview func(string) string) bool {
-	if bp == nil || len(bp.Items) == 0 || len(results) == 0 {
+func normalizeCleanPathKey(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := filepath.Clean(trimmed)
+	if !filepath.IsAbs(cleaned) {
+		if abs, err := filepath.Abs(cleaned); err == nil {
+			cleaned = abs
+		}
+	}
+	return strings.ToLower(cleaned)
+}
+
+func isCompositeOutputItem(o OutputItem) bool {
+	if !strings.EqualFold(strings.TrimSpace(o.Kind), "image") {
+		return false
+	}
+	id := strings.ToLower(strings.TrimSpace(o.ID))
+	if strings.HasPrefix(id, "p2-thumb-") || strings.Contains(id, "-thumb-") {
+		return true
+	}
+	return isCompositeOutputFilename(o.LocalPath)
+}
+
+func collectCompositeOutputPaths(lists ...[]OutputItem) map[string]struct{} {
+	out := make(map[string]struct{})
+	for _, list := range lists {
+		for _, o := range list {
+			if strings.TrimSpace(o.LocalPath) == "" {
+				continue
+			}
+			if isCompositeOutputItem(o) {
+				out[normalizeCleanPathKey(o.LocalPath)] = struct{}{}
+			}
+		}
+	}
+	return out
+}
+
+func isCompositeOutputFilename(p string) bool {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(p)))
+	if base == "" || base == "." {
+		return false
+	}
+	return strings.Contains(base, "_1920x1080.") ||
+		strings.Contains(base, "_1080x1920.") ||
+		strings.Contains(base, "_thumb_") ||
+		strings.Contains(base, "thumb_preview") ||
+		strings.Contains(base, "_qa_grid.")
+}
+
+func isExcludedAsset(excluded []string, values ...string) bool {
+	if len(excluded) == 0 {
+		return false
+	}
+	exSet := make(map[string]bool, len(excluded))
+	for _, e := range excluded {
+		low := strings.ToLower(strings.TrimSpace(e))
+		if low != "" {
+			exSet[low] = true
+			if key := normalizeCleanPathKey(e); key != "" {
+				exSet[key] = true
+			}
+		}
+	}
+	for _, v := range values {
+		low := strings.ToLower(strings.TrimSpace(v))
+		if low == "" {
+			continue
+		}
+		if exSet[low] {
+			return true
+		}
+		if key := normalizeCleanPathKey(v); key != "" && exSet[key] {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUniqueExcluded(existing []string, values ...string) []string {
+	out := append([]string(nil), existing...)
+	for _, v := range values {
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			continue
+		}
+		norm := trimmed
+		if strings.Contains(trimmed, `\`) || strings.Contains(trimmed, `/`) {
+			norm = normalizeCleanPathKey(trimmed)
+		} else {
+			norm = strings.ToLower(trimmed)
+		}
+		if norm == "" {
+			continue
+		}
+		exists := false
+		for _, e := range out {
+			if strings.EqualFold(e, norm) {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			out = append(out, norm)
+		}
+	}
+	if len(out) > 60 {
+		out = out[len(out)-60:]
+	}
+	return out
+}
+
+func filterOutExplicitlyReattachedExcluded(existing []string, explicitAtts []TurnAttachment) []string {
+	if len(existing) == 0 || len(explicitAtts) == 0 {
+		return existing
+	}
+	reattached := map[string]bool{}
+	for _, a := range explicitAtts {
+		if key := normalizeCleanPathKey(a.LocalPath); key != "" {
+			reattached[key] = true
+		}
+	}
+	out := make([]string, 0, len(existing))
+	for _, ex := range existing {
+		if reattached[normalizeCleanPathKey(ex)] {
+			continue
+		}
+		out = append(out, ex)
+	}
+	return out
+}
+
+// sanitizeBlueprintResultAgainstComposite enforces that blueprintResults[].resultPath
+// never points to a final composite thumbnail, QA grid, or duplicates sourcePath.
+func sanitizeBlueprintResultAgainstComposite(res BlueprintItemResult, sourcePath string, compositePaths map[string]struct{}) BlueprintItemResult {
+	nr := normalizeBlueprintResult(res)
+	rpKey := normalizeCleanPathKey(nr.ResultPath)
+	if rpKey == "" {
+		return nr
+	}
+	srcKey := normalizeCleanPathKey(sourcePath)
+	_, inComposites := compositePaths[rpKey]
+	if (srcKey != "" && rpKey == srcKey) || inComposites || isCompositeOutputFilename(nr.ResultPath) {
+		nr.ResultPath = ""
+		nr.ResultPreviewURL = ""
+		if nr.Status == "adapted" || nr.Status == "generated" {
+			if nr.Summary != "" {
+				nr.Status = "adapted"
+			} else {
+				nr.Status = "used_as_is"
+			}
+		}
+	}
+	return nr
+}
+
+func sanitizeBlueprintBoardResults(bp *BlueprintInput, compositePaths map[string]struct{}) bool {
+	if bp == nil || len(bp.Items) == 0 {
+		return false
+	}
+	changed := false
+	for i := range bp.Items {
+		it := &bp.Items[i]
+		if it.Locked || it.Result == nil {
+			continue
+		}
+		sanitized := sanitizeBlueprintResultAgainstComposite(*it.Result, it.SourcePath, compositePaths)
+		if sanitized != *it.Result {
+			it.Result = &sanitized
+			changed = true
+		}
+	}
+	return changed
+}
+
+// projectSelectedAssetsIntoBlueprint idempotently projects legacy rightPane.selectedAssets[]
+// into sess.Blueprint.Items with origin:"ai" without duplicating existing user items or results.
+func projectSelectedAssetsIntoBlueprint(sess *Session) bool {
+	if sess == nil || len(sess.RightPane.SelectedAssets) == 0 {
+		return false
+	}
+	// Do not auto-project legacy selectedAssets into non-thumbnail workflows without a Blueprint board
+	// when workflowId is packaging-only.
+	if strings.EqualFold(sess.WorkflowID, "packaging-only") {
+		return false
+	}
+	if sess.Blueprint == nil {
+		sess.Blueprint = &BlueprintInput{CompositionStyle: "auto"}
+	}
+
+	knownPaths := map[string]bool{}
+	knownIDs := map[string]bool{}
+	for _, it := range sess.Blueprint.Items {
+		knownIDs[strings.ToLower(strings.TrimSpace(it.ID))] = true
+		if k := normalizeCleanPathKey(it.SourcePath); k != "" {
+			knownPaths[k] = true
+		}
+		if it.Result != nil {
+			if k := normalizeCleanPathKey(it.Result.ResultPath); k != "" {
+				knownPaths[k] = true
+			}
+		}
+	}
+
+	changed := false
+	for _, a := range sess.RightPane.SelectedAssets {
+		lp := strings.TrimSpace(a.LocalPath)
+		if lp == "" {
+			continue
+		}
+		key := normalizeCleanPathKey(lp)
+		if key == "" || knownPaths[key] {
+			continue
+		}
+		if isExcludedAsset(sess.ExcludedAssets, a.ID, lp) {
+			continue
+		}
+		id := "ai-" + strings.ToLower(strings.TrimSpace(a.ID))
+		if id == "ai-" {
+			id = fmt.Sprintf("ai-%d", len(sess.Blueprint.Items)+1)
+		}
+		if knownIDs[id] {
+			continue
+		}
+		role := normalizeBlueprintRole(a.Role)
+		mode := defaultBlueprintItemMode(role)
+		if role != "font_style" && role != "layout_reference" && role != "mood_reference" {
+			mode = "exact"
+		}
+		name := nonEmptyOr(a.Name, filepath.Base(lp))
+		sess.Blueprint.Items = append(sess.Blueprint.Items, BlueprintItem{
+			ID:               id,
+			SourcePath:       filepath.Clean(lp),
+			SourceName:       clampText(name, 120),
+			SourcePreviewURL: strings.TrimSpace(a.PreviewURL),
+			Role:             role,
+			Mode:             mode,
+			Purpose:          clampText(strings.TrimSpace(a.Purpose), 240),
+			Origin:           "ai",
+			Result: &BlueprintItemResult{
+				ItemID:  id,
+				Status:  "used_as_is",
+				Summary: clampText(strings.TrimSpace(a.Purpose), 220),
+			},
+		})
+		knownIDs[id] = true
+		knownPaths[key] = true
+		changed = true
+	}
+	return changed
+}
+
+func applyBlueprintResults(bp *BlueprintInput, results []BlueprintItemResult, resolvePreview func(string) string, compositePaths map[string]struct{}, excluded []string, turnNumber int) bool {
+	if bp == nil || len(results) == 0 {
 		return false
 	}
 	changed := false
@@ -402,25 +714,130 @@ func applyBlueprintResults(bp *BlueprintInput, results []BlueprintItemResult, re
 		if nr.ItemID == "" {
 			continue
 		}
+		// Match existing item by ID first, or by normalized asset path for AI upserts.
+		idx := -1
 		for i := range bp.Items {
-			it := &bp.Items[i]
-			if it.ID != nr.ItemID {
-				continue
+			if bp.Items[i].ID == nr.ItemID {
+				idx = i
+				break
 			}
-			if it.Locked {
-				break // Never overwrite a locked item's result.
-			}
-			if nr.ResultPath != "" && resolvePreview != nil {
-				if u := resolvePreview(nr.ResultPath); u != "" {
-					nr.ResultPreviewURL = u
+		}
+		if idx < 0 && nr.Origin == "ai" {
+			candKey := normalizeCleanPathKey(nonEmptyOr(nr.SourcePath, nr.ResultPath))
+			if candKey != "" {
+				for i := range bp.Items {
+					it := bp.Items[i]
+					if normalizeCleanPathKey(it.SourcePath) == candKey || (it.Result != nil && normalizeCleanPathKey(it.Result.ResultPath) == candKey) {
+						idx = i
+						break
+					}
 				}
 			}
-			it.Result = &nr
+		}
+
+		if idx >= 0 {
+			it := &bp.Items[idx]
+			if it.Locked {
+				continue // Never overwrite a locked item.
+			}
+			sanitized := sanitizeBlueprintResultAgainstComposite(nr, it.SourcePath, compositePaths)
+			sanitized.ItemID = it.ID
+			if sanitized.ResultPath != "" && resolvePreview != nil {
+				if u := resolvePreview(sanitized.ResultPath); u != "" {
+					sanitized.ResultPreviewURL = u
+				}
+			}
+			// Preserve user-owned Role once changed away from "auto".
+			if it.Role == "auto" && nr.Role != "" && nr.Role != "auto" {
+				it.Role = nr.Role
+				it.Mode = normalizeBlueprintItemMode(it.Role, it.Mode)
+			}
+			if nr.Purpose != "" {
+				it.Purpose = nr.Purpose
+			}
+			// Guard reference-only items: mode=="inspo" or layout_reference/mood_reference
+			// cannot retain "adapted"/"generated" status or an isolated resultPath.
+			if it.Mode == "inspo" || it.Role == "layout_reference" || it.Role == "mood_reference" {
+				if sanitized.Status == "adapted" || sanitized.Status == "generated" {
+					sanitized.Status = "used_as_is"
+				}
+				sanitized.ResultPath = ""
+				sanitized.ResultPreviewURL = ""
+			}
+			// Clear AI-creation transport fields from stored Result.
+			cleanRes := BlueprintItemResult{
+				ItemID:           sanitized.ItemID,
+				Status:           sanitized.Status,
+				ResultPath:       sanitized.ResultPath,
+				ResultPreviewURL: sanitized.ResultPreviewURL,
+				Summary:          sanitized.Summary,
+			}
+			it.Result = &cleanRes
 			changed = true
-			break
+			continue
+		}
+
+		// Genuinely new AI-created asset (origin:"ai" with a backing file path).
+		if nr.Origin == "ai" {
+			assetPath := nonEmptyOr(nr.SourcePath, nr.ResultPath)
+			if assetPath == "" {
+				continue
+			}
+			if isExcludedAsset(excluded, nr.ItemID, assetPath, nr.SourcePath, nr.ResultPath) {
+				continue
+			}
+			if isCompositeOutputFilename(assetPath) {
+				continue
+			}
+			if _, inComps := compositePaths[normalizeCleanPathKey(assetPath)]; inComps {
+				continue
+			}
+			role := normalizeBlueprintRole(nr.Role)
+			mode := normalizeBlueprintItemMode(role, nonEmptyOr(nr.Mode, "exact"))
+			srcPreview := ""
+			if resolvePreview != nil {
+				srcPreview = resolvePreview(assetPath)
+			}
+			status := nr.Status
+			if status == "" || status == "pending" {
+				status = "generated"
+			}
+			newItem := BlueprintItem{
+				ID:               nr.ItemID,
+				SourcePath:       filepath.Clean(assetPath),
+				SourceName:       clampText(nonEmptyOr(nr.SourceName, filepath.Base(assetPath)), 120),
+				SourcePreviewURL: srcPreview,
+				Role:             role,
+				Mode:             mode,
+				Purpose:          clampText(nonEmptyOr(nr.Purpose, nr.Summary), 240),
+				Origin:           "ai",
+				CreatedByTurn:    turnNumber,
+				ParentItemID:     nr.ParentItemID,
+				Result: &BlueprintItemResult{
+					ItemID:  nr.ItemID,
+					Status:  status,
+					Summary: nr.Summary,
+				},
+			}
+			bp.Items = append(bp.Items, newItem)
+			changed = true
 		}
 	}
 	return changed
+}
+
+func compactBlueprintForInput(bp *BlueprintInput) *BlueprintInput {
+	if bp == nil {
+		return nil
+	}
+	cp := cloneBlueprintInput(bp)
+	for i := range cp.Items {
+		cp.Items[i].SourcePreviewURL = ""
+		if cp.Items[i].Result != nil {
+			cp.Items[i].Result.ResultPreviewURL = ""
+		}
+	}
+	return cp
 }
 
 func normalizeCreativeBrief(in *CreativeBrief) *CreativeBrief {

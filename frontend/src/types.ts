@@ -1079,6 +1079,13 @@ export interface StudioBlueprintItemResult {
   resultPath?: string;
   resultPreviewUrl?: string;
   summary?: string;
+  origin?: 'user' | 'ai' | string;
+  sourcePath?: string;
+  sourceName?: string;
+  role?: string;
+  mode?: string;
+  purpose?: string;
+  parentItemId?: string;
 }
 
 export interface StudioBlueprintItem {
@@ -1086,12 +1093,29 @@ export interface StudioBlueprintItem {
   sourcePath: string;
   sourceName: string;
   sourcePreviewUrl?: string;
-  role: 'hero' | 'background' | 'font_style' | 'layout_reference' | 'badge' | 'signature' | 'mood_reference' | string;
+  role:
+    | 'auto'
+    | 'hero'
+    | 'background'
+    | 'logo'
+    | 'text_plate'
+    | 'font_style'
+    | 'badge'
+    | 'signature'
+    | 'scrim'
+    | 'overlay'
+    | 'layout_reference'
+    | 'mood_reference'
+    | string;
   mode: string;
   tweaks?: string[];
   customText?: string;
   placement?: string;
   note?: string;
+  purpose?: string;
+  origin?: 'user' | 'ai' | string;
+  createdByTurn?: number;
+  parentItemId?: string;
   locked?: boolean;
   result?: StudioBlueprintItemResult;
 }
@@ -1151,11 +1175,40 @@ export interface StudioSession {
   blueprint?: StudioBlueprintInput | null;
   brief?: StudioCreativeBrief | null;
   context?: Record<string, unknown>;
+  excludedAssets?: string[];
   checkpoints?: StudioCheckpoint[];
   allowedPermissions?: string[];
   pendingPermissions?: StudioPermissionRequest[];
   lastError?: string;
 }
+
+export interface StudioPhotopeaStatus {
+  running: boolean;
+  canvasReady: boolean;
+  port?: number;
+  url?: string;
+  wsUrl?: string;
+  shimConfigured: boolean;
+  shimPath?: string;
+  error?: string;
+}
+
+export interface PhotopeaActivityEntry {
+  id: string;
+  op: string;
+  detail: string;
+  status: 'running' | 'done' | 'error' | string;
+  startedAt: string;
+  durationMs: number;
+  error?: string;
+}
+
+export type PhotopeaBridgeState =
+  | 'unloaded'
+  | 'connecting'
+  | 'connected'
+  | 'disconnected'
+  | 'replaced';
 
 export interface StudioLocalFileEntry {
   name: string;

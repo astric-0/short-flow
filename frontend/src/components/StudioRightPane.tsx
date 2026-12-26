@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -30,29 +29,34 @@ import type {
   StudioUIAction,
 } from '../types';
 import { StudioBlueprintBuilder } from './StudioBlueprintBuilder';
+import { getRoleMeta, isCompositeOutputItem } from './studioRoles';
 
 interface StudioRightPaneProps {
+  sessionId?: string;
+  workflowId?: string;
   phases?: StudioPhaseNode[];
   activePhaseId?: string;
   thumbnailText?: string;
   rightPane: StudioRightPaneState;
   onOpenPath: (target: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
+  onOpenPhotopeaCanvas?: () => void;
   onQuickPrompt: (text: string) => void;
   onRestartPhase: (phaseId: string) => Promise<void>;
   onSaveToNotes?: () => Promise<void>;
   onRemoveItem: (
-    kind: 'asset' | 'layer' | 'output',
+    kind: 'asset' | 'layer' | 'output' | 'blueprint',
     itemId: string,
     deleteLocalFile: boolean
   ) => Promise<void>;
   onToggleLockItem?: (
-    kind: 'asset' | 'layer' | 'output',
+    kind: 'asset' | 'layer' | 'output' | 'blueprint',
     itemId: string,
     locked: boolean
   ) => Promise<void>;
   blueprintInput?: StudioBlueprintInput | null;
   stagedAttachments?: StudioTurnAttachment[];
+  hideEmptyAddFromAttached?: boolean;
   onChangeBlueprintInput?: (next: StudioBlueprintInput | null) => void;
   onRedoBlueprintItem?: (item: StudioBlueprintItem) => void;
   openBlueprintTabSignal?: number;
@@ -150,12 +154,15 @@ function resolveLayerSentence(layer: StudioBlueprintLayer, fallbackThumbText?: s
 }
 
 export function StudioRightPane({
+  sessionId = '',
+  workflowId = '',
   phases = [],
   activePhaseId = '',
   thumbnailText = '',
   rightPane,
   onOpenPath,
   onOpenExternalUrl,
+  onOpenPhotopeaCanvas,
   onQuickPrompt,
   onRestartPhase,
   onSaveToNotes,
@@ -163,6 +170,7 @@ export function StudioRightPane({
   onToggleLockItem,
   blueprintInput = null,
   stagedAttachments = [],
+  hideEmptyAddFromAttached = false,
   onChangeBlueprintInput,
   onRedoBlueprintItem,
   openBlueprintTabSignal = 0,
@@ -173,20 +181,69 @@ export function StudioRightPane({
   const [savingNote, setSavingNote] = useState(false);
   const [savedNoteMsg, setSavedNoteMsg] = useState('');
   const [zoomImg, setZoomImg] = useState<{ title: string; url: string; path?: string } | null>(null);
-  const [selectedTab, setSelectedTab] = useState<string>('all');
+  const [selectedTab, setSelectedTab] = useState<string>('blueprint');
   const [tabsOpen, setTabsOpen] = useState<boolean>(true);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [deleteTarget, setDeleteTarget] = useState<{
-    kind: 'asset' | 'layer' | 'output';
+    kind: 'asset' | 'layer' | 'output' | 'blueprint';
     id: string;
     title: string;
     localPath?: string;
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const linkedIds = rightPane?.linkedPhaseIds ?? [];
-  const hasJoined = linkedIds.length > 1;
-  const joinedKey = hasJoined ? `joined:${linkedIds.join('+')}` : '';
+  const normWorkflow = (workflowId || '').toLowerCase().trim();
+  const allAssets = rightPane?.selectedAssets ?? [];
+  const allLayers = rightPane?.blueprintLayers ?? [];
+  const allOutputs = rightPane?.outputs ?? [];
+  const allActions = rightPane?.actions ?? [];
+  const hasBlueprintBoard = Boolean(onChangeBlueprintInput);
+  const compositeOutputPaths = useMemo(
+    () => allOutputs.filter((o) => isCompositeOutputItem(o) && o.localPath).map((o) => o.localPath!),
+    [allOutputs]
+  );
+
+  const effPhase = (pid?: string) => pid || activePhaseId || phases[0]?.id || '';
+
+  const availableTabs = useMemo(() => {
+    const bpCount = blueprintInput?.items?.length ?? 0;
+    if (normWorkflow === 'thumbnail-only') {
+      const tabs: { id: string; label: string; count?: number }[] = [];
+      if (onChangeBlueprintInput) {
+        tabs.push({ id: 'blueprint', label: 'Blueprint', count: bpCount });
+      }
+      tabs.push({ id: 'build', label: 'Build', count: allOutputs.length || allLayers.length });
+      return tabs;
+    }
+    if (normWorkflow === 'go-live-prep') {
+      const copyCount = allOutputs.filter((o) => {
+        const p = effPhase(o.phaseId);
+        return p === 'phase-1' || p === 'phase-3' || (p !== 'phase-2' && o.kind === 'copy');
+      }).length;
+      const buildCount = allOutputs.filter((o) => effPhase(o.phaseId) === 'phase-2').length || allLayers.length;
+      const tabs: { id: string; label: string; count?: number }[] = [];
+      if (onChangeBlueprintInput) {
+        tabs.push({ id: 'blueprint', label: 'Blueprint', count: bpCount });
+      }
+      tabs.push({ id: 'copy', label: 'Copy & Promo', count: copyCount });
+      tabs.push({ id: 'build', label: 'Build', count: buildCount });
+      return tabs;
+    }
+    if (normWorkflow === 'packaging-only') {
+      const copyCount = allOutputs.filter((o) => effPhase(o.phaseId) !== 'phase-3').length;
+      const promoCount = allOutputs.filter((o) => effPhase(o.phaseId) === 'phase-3').length;
+      return [
+        { id: 'copy', label: 'Copy', count: copyCount },
+        { id: 'promo', label: 'Promo', count: promoCount },
+      ];
+    }
+    const tabs: { id: string; label: string; count?: number }[] = [];
+    if (onChangeBlueprintInput) {
+      tabs.push({ id: 'blueprint', label: 'Blueprint', count: bpCount });
+    }
+    tabs.push({ id: 'output', label: 'Output', count: allOutputs.length || allLayers.length });
+    return tabs;
+  }, [normWorkflow, onChangeBlueprintInput, blueprintInput?.items?.length, allOutputs, allLayers, activePhaseId, phases]);
 
   useEffect(() => {
     if (!zoomImg && !deleteTarget) return;
@@ -208,28 +265,45 @@ export function StudioRightPane({
     }
   }, [openBlueprintTabSignal]);
 
+  // Set initial default tab on session/workflow change and keep selectedTab valid.
   useEffect(() => {
-    // Do NOT hijack the user out of the Blueprint tab while they are editing it.
-    if (selectedTab === 'blueprint') return;
-    if (joinedKey) {
-      setSelectedTab(joinedKey);
-      return;
-    }
-    if (activePhaseId) {
-      setSelectedTab(activePhaseId);
-      return;
-    }
-    if (phases.length > 0) {
-      setSelectedTab(phases[0].id);
-      return;
-    }
-    setSelectedTab('all');
-  }, [activePhaseId, joinedKey, phases.length]);
+    const defaultTab =
+      normWorkflow === 'go-live-prep' || normWorkflow === 'packaging-only'
+        ? 'copy'
+        : onChangeBlueprintInput
+          ? 'blueprint'
+          : availableTabs[0]?.id || 'output';
+    setSelectedTab(defaultTab);
+  }, [sessionId, normWorkflow]);
 
-  const allAssets = rightPane?.selectedAssets ?? [];
-  const allLayers = rightPane?.blueprintLayers ?? [];
-  const allOutputs = rightPane?.outputs ?? [];
-  const allActions = rightPane?.actions ?? [];
+  useEffect(() => {
+    if (!availableTabs.some((t) => t.id === selectedTab)) {
+      setSelectedTab(availableTabs[0]?.id || 'output');
+    }
+  }, [availableTabs, selectedTab]);
+
+  // Auto-switch on turn completion / new deliverables unless user is actively on Blueprint.
+  const prevDeliveryCountRef = useRef({ outputs: 0, layers: 0, sessionId: '' });
+  useEffect(() => {
+    const prev = prevDeliveryCountRef.current;
+    if (prev.sessionId !== sessionId) {
+      prevDeliveryCountRef.current = { outputs: allOutputs.length, layers: allLayers.length, sessionId };
+      return;
+    }
+    const grew = allOutputs.length > prev.outputs || allLayers.length > prev.layers;
+    prevDeliveryCountRef.current = { outputs: allOutputs.length, layers: allLayers.length, sessionId };
+    if (!grew || selectedTab === 'blueprint') return;
+
+    if (normWorkflow === 'thumbnail-only') {
+      setSelectedTab('build');
+    } else if (normWorkflow === 'go-live-prep') {
+      setSelectedTab(activePhaseId === 'phase-2' ? 'build' : 'copy');
+    } else if (normWorkflow === 'packaging-only') {
+      setSelectedTab(activePhaseId === 'phase-3' ? 'promo' : 'copy');
+    } else {
+      setSelectedTab('output');
+    }
+  }, [sessionId, normWorkflow, activePhaseId, allOutputs.length, allLayers.length, selectedTab]);
 
   useEffect(() => {
     for (const l of allLayers) {
@@ -239,29 +313,32 @@ export function StudioRightPane({
     }
   }, [allLayers]);
 
-  const matchesTab = (itemPhaseId?: string): boolean => {
-    if (selectedTab === 'all' || phases.length === 0) return true;
-    const effPhase = itemPhaseId || activePhaseId || phases[0]?.id || '';
-    if (hasJoined && selectedTab === joinedKey) {
-      return linkedIds.includes(effPhase);
+  const matchesTab = (itemPhaseId?: string, kind?: string): boolean => {
+    if (selectedTab === 'blueprint') return false;
+    const p = effPhase(itemPhaseId);
+    if (normWorkflow === 'thumbnail-only' || selectedTab === 'output' || selectedTab === 'build') {
+      if (normWorkflow === 'go-live-prep' && selectedTab === 'build') {
+        return p === 'phase-2';
+      }
+      return true;
     }
-    return effPhase === selectedTab;
+    if (normWorkflow === 'go-live-prep' && selectedTab === 'copy') {
+      return p === 'phase-1' || p === 'phase-3' || (p !== 'phase-2' && kind === 'copy');
+    }
+    if (normWorkflow === 'packaging-only') {
+      if (selectedTab === 'promo') return p === 'phase-3';
+      return p !== 'phase-3';
+    }
+    return true;
   };
 
-  const countForPhase = (pid: string): number => {
-    const fallback = activePhaseId || phases[0]?.id || '';
-    const m = (p?: string) => (p || fallback) === pid;
-    return (
-      allAssets.filter((x) => m(x.phaseId)).length +
-      allLayers.filter((x) => m(x.phaseId)).length +
-      allOutputs.filter((x) => m(x.phaseId)).length
-    );
-  };
-
-  const selectedAssets = useMemo(() => allAssets.filter((x) => matchesTab(x.phaseId)), [allAssets, selectedTab, activePhaseId, joinedKey]);
-  const layers = useMemo(() => allLayers.filter((x) => matchesTab(x.phaseId)), [allLayers, selectedTab, activePhaseId, joinedKey]);
-  const outputs = useMemo(() => allOutputs.filter((x) => matchesTab(x.phaseId)), [allOutputs, selectedTab, activePhaseId, joinedKey]);
-  const actions = useMemo(() => allActions.filter((x) => matchesTab(x.phaseId)), [allActions, selectedTab, activePhaseId, joinedKey]);
+  const selectedAssets = useMemo(() => allAssets.filter((x) => matchesTab(x.phaseId)), [allAssets, selectedTab, normWorkflow, activePhaseId, phases]);
+  const layers = useMemo(
+    () => (selectedTab === 'copy' || selectedTab === 'promo' ? [] : allLayers.filter((x) => matchesTab(x.phaseId))),
+    [allLayers, selectedTab, normWorkflow, activePhaseId, phases]
+  );
+  const outputs = useMemo(() => allOutputs.filter((x) => matchesTab(x.phaseId, x.kind)), [allOutputs, selectedTab, normWorkflow, activePhaseId, phases]);
+  const actions = useMemo(() => allActions.filter((x) => matchesTab(x.phaseId)), [allActions, selectedTab, normWorkflow, activePhaseId, phases]);
 
   const toggleSection = (key: string) =>
     setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -281,7 +358,17 @@ export function StudioRightPane({
       await onOpenPath(act.target);
       return;
     }
-    if ((act.kind === 'open_url' || act.kind === 'open_photopea') && act.target) {
+    if (act.kind === 'open_photopea') {
+      if (onOpenPhotopeaCanvas) {
+        onOpenPhotopeaCanvas();
+        return;
+      }
+      if (act.target) {
+        await onOpenExternalUrl(act.target);
+      }
+      return;
+    }
+    if (act.kind === 'open_url' && act.target) {
       await onOpenExternalUrl(act.target);
       return;
     }
@@ -304,48 +391,18 @@ export function StudioRightPane({
   };
 
   const isEmpty =
-    selectedAssets.length === 0 &&
+    (hasBlueprintBoard ? true : selectedAssets.length === 0) &&
     layers.length === 0 &&
     outputs.length === 0 &&
     actions.length === 0;
 
-  const availableTabs = useMemo(() => {
-    const tabs: { id: string; label: string; count?: number; isJoined?: boolean }[] = [];
-    if (onChangeBlueprintInput) {
-      tabs.push({
-        id: 'blueprint',
-        label: 'Blueprint',
-        count: blueprintInput?.items?.length ?? 0,
-      });
-    }
-    if (hasJoined) {
-      tabs.push({
-        id: joinedKey,
-        label: rightPane.joinedTabTitle || 'Linked Phases',
-        isJoined: true,
-      });
-    }
-    phases.forEach((ph, idx) => {
-      tabs.push({
-        id: ph.id,
-        label: `${idx + 1}. ${ph.title}`,
-        count: countForPhase(ph.id),
-      });
-    });
-    tabs.push({ id: 'all', label: 'All' });
-    return tabs;
-  }, [onChangeBlueprintInput, blueprintInput?.items?.length, hasJoined, joinedKey, rightPane.joinedTabTitle, phases, allAssets, allLayers, allOutputs]);
-
-  const activeTabInfo = availableTabs.find((t) => t.id === selectedTab) ?? availableTabs[availableTabs.length - 1];
-  const activeTabIndex = availableTabs.findIndex((t) => t.id === activeTabInfo?.id);
-  const nextTabInfo =
-    availableTabs.length > 1
-      ? availableTabs[(activeTabIndex + 1) % availableTabs.length]
-      : null;
+  const activeTabInfo = availableTabs.find((t) => t.id === selectedTab) ?? availableTabs[0];
+  const showCollapseToggle = availableTabs.length > 3;
+  const showTabsExpanded = !showCollapseToggle || tabsOpen;
 
   return (
     <div className="h-full flex flex-col min-h-0" style={{ background: 'var(--bg-sidebar)' }}>
-      {/* Single-Row Top Bar: [Tabs ▾] + Inline Scrollable Tabs (when open) or Active Tab + [Next →] [Save] */}
+      {/* Single-Row Top Bar: [Optional ▾ when >3 tabs] + Minimal Fixed Tabs + [Save] */}
       <div
         className="px-2 py-1.5 border-b shrink-0"
         style={{ borderColor: 'var(--border-main)' }}
@@ -354,17 +411,19 @@ export function StudioRightPane({
           <span title={rightPane?.title || 'Blueprint & Outputs'} className="shrink-0 flex items-center h-6">
             <Wand2 size={11} style={{ color: 'var(--accent)' }} />
           </span>
-          <button
-            type="button"
-            onClick={() => setTabsOpen((o) => !o)}
-            className="inline-flex items-center justify-center h-6 w-6 rounded border text-[10px] font-medium hover:opacity-85 cursor-pointer shrink-0"
-            style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-            title={tabsOpen ? 'Collapse tabs to active only' : 'Expand all tabs'}
-          >
-            {tabsOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-          </button>
+          {showCollapseToggle && (
+            <button
+              type="button"
+              onClick={() => setTabsOpen((o) => !o)}
+              className="inline-flex items-center justify-center h-6 w-6 rounded border text-[10px] font-medium hover:opacity-85 cursor-pointer shrink-0"
+              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+              title={tabsOpen ? 'Collapse tabs to active only' : 'Expand all tabs'}
+            >
+              {tabsOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+            </button>
+          )}
 
-          {tabsOpen ? (
+          {showTabsExpanded ? (
             <div
               onWheel={(e) => {
                 if (e.deltaY !== 0) {
@@ -421,20 +480,7 @@ export function StudioRightPane({
           )}
 
           <div className="flex items-center gap-1 shrink-0 h-6">
-            {nextTabInfo && (
-              <button
-                type="button"
-                onClick={() => setSelectedTab(nextTabInfo.id)}
-                className="h-6 inline-flex items-center gap-0.5 px-2 rounded border text-[10px] hover:border-sky-400/50 cursor-pointer shrink-0"
-                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                title={`Next: ${nextTabInfo.label}`}
-              >
-                <span>Next</span>
-                <ArrowRight size={9} />
-              </button>
-            )}
-
-            {onSaveToNotes && !isEmpty && (
+            {onSaveToNotes && allOutputs.length > 0 && (
               <button
                 type="button"
                 disabled={savingNote}
@@ -463,96 +509,24 @@ export function StudioRightPane({
 
       <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5 text-xs">
         {selectedTab === 'blueprint' && onChangeBlueprintInput ? (
-          <div className="space-y-3">
-            <StudioBlueprintBuilder
-              blueprint={blueprintInput}
-              stagedAttachments={stagedAttachments}
-              onChangeBlueprint={onChangeBlueprintInput}
-              onHydrateAsset={onHydrateAsset}
-              onResolveLocalURL={onResolveLocalURL}
-              onRedoItem={onRedoBlueprintItem}
-            />
-
-            {allAssets.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--border-main)' }}>
-                <div className="text-[9px] font-semibold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
-                  <ImageIcon size={10} /> AI Selected Assets ({allAssets.length})
-                </div>
-                <div className="space-y-1">
-                  {allAssets.map((a) => (
-                    <div
-                      key={`bp-view-${a.id}`}
-                      className="rounded-lg border p-1.5 flex items-center gap-2 text-[10px]"
-                      style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                    >
-                      {a.previewUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setZoomImg({ title: `${a.role}: ${a.name}`, url: a.previewUrl!, path: a.localPath })}
-                          className="w-8 h-8 rounded border overflow-hidden shrink-0 cursor-pointer"
-                          style={{ borderColor: 'var(--border-main)' }}
-                        >
-                          <img src={a.previewUrl} alt={a.name} className="w-full h-full object-cover" />
-                        </button>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-semibold truncate">{a.name}</span>
-                          <span className={`text-[8px] px-1 py-0 rounded-full uppercase ${ROLE_STYLES[a.role] ?? 'bg-white/10 text-white/80'}`}>
-                            {a.role.replace(/_/g, ' ')}
-                          </span>
-                        </div>
-                        {a.purpose && (
-                          <div className="text-[9px] truncate" style={{ color: 'var(--text-muted)' }} title={a.purpose}>
-                            {a.purpose}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {allLayers.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--border-main)' }}>
-                <div className="text-[9px] font-semibold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
-                  <Layers size={10} /> AI Layer Stack ({allLayers.length})
-                </div>
-                <div className="rounded-lg border divide-y overflow-hidden" style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}>
-                  {allLayers.map((l) => (
-                    <div key={`bp-layer-${l.order}-${l.name}`} className="px-2 py-1.5 flex items-center gap-2 text-[10px]">
-                      {l.previewUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setZoomImg({ title: `Layer ${l.order}: ${l.name}`, url: l.previewUrl!, path: l.sourcePath })}
-                          className="w-7 h-7 rounded border overflow-hidden shrink-0 cursor-pointer"
-                          style={{ borderColor: 'var(--border-main)' }}
-                        >
-                          <img src={l.previewUrl} alt={l.name} className="w-full h-full object-cover" />
-                        </button>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold truncate">{l.order}. {l.name}</span>
-                          {l.role && (
-                            <span className="text-[8px] px-1 py-0 rounded border shrink-0" style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}>
-                              {l.role}
-                            </span>
-                          )}
-                        </div>
-                        {l.treatment && (
-                          <div className="text-[9px] truncate" style={{ color: 'var(--text-muted)' }} title={l.treatment}>
-                            {l.treatment}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <StudioBlueprintBuilder
+            blueprint={blueprintInput}
+            stagedAttachments={stagedAttachments}
+            compositeOutputPaths={compositeOutputPaths}
+            hideEmptyAddFromAttached={hideEmptyAddFromAttached}
+            onChangeBlueprint={onChangeBlueprintInput}
+            onHydrateAsset={onHydrateAsset}
+            onResolveLocalURL={onResolveLocalURL}
+            onRedoItem={onRedoBlueprintItem}
+            onRequestDeleteItem={(it) =>
+              setDeleteTarget({
+                kind: 'blueprint',
+                id: it.id,
+                title: it.sourceName || it.id,
+                localPath: it.sourcePath || it.result?.resultPath,
+              })
+            }
+          />
         ) : (
           <>
         {isEmpty && (
@@ -561,11 +535,13 @@ export function StudioRightPane({
             style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)', color: 'var(--text-muted)' }}
           >
             <div className="font-medium text-white/80">
-              {selectedTab === 'all' ? 'Live Canvas Awaits' : 'No Items in This Phase Yet'}
+              {selectedTab === 'build' || selectedTab === 'output'
+                ? 'Build & Outputs Await'
+                : 'No Items in This Tab Yet'}
             </div>
             <p className="leading-relaxed">
-              As the agent works through this phase, selected assets (with reasons), layer
-              blueprints with thumbnails, image previews, and copy-ready deliverables appear here.
+              As the agent works through this turn, deliverables, image previews, copy blocks, and
+              layered composition specs appear here.
             </p>
             {onChangeBlueprintInput && (
               <button
@@ -605,8 +581,8 @@ export function StudioRightPane({
           </div>
         )}
 
-        {/* Selected Assets & Educational Purpose (Collapsible) */}
-        {selectedAssets.length > 0 && (
+        {/* Selected Assets & Educational Purpose (Legacy / non-Blueprint workflows only) */}
+        {!hasBlueprintBoard && selectedAssets.length > 0 && (
           <div className="space-y-1.5">
             <button
               type="button"
@@ -717,164 +693,7 @@ export function StudioRightPane({
           </div>
         )}
 
-        {/* Visual Blueprint Layer Stack (Collapsible + Thumbnails + Actual Font Text Specimen + Delete) */}
-        {layers.length > 0 && (
-          <div className="space-y-1.5">
-            <button
-              type="button"
-              onClick={() => toggleSection('layers')}
-              className="w-full flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider cursor-pointer hover:opacity-85 py-0.5"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <span className="flex items-center gap-1.5">
-                {collapsedSections.layers ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
-                <Layers size={11} /> Blueprint Layer Stack ({layers.length})
-              </span>
-            </button>
-            {!collapsedSections.layers && (
-              <div
-                className="rounded-xl border divide-y overflow-hidden"
-                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-              >
-                {layers.map((l) => {
-                  const layerKey = `${l.order}-${l.name}`;
-                  const sentence = l.fontSpec ? resolveLayerSentence(l, thumbnailText) : '';
-                  return (
-                    <div
-                      key={layerKey}
-                      className={`p-2.5 flex items-start gap-2.5 text-[11px] ${
-                        l.locked ? 'bg-amber-500/[0.06]' : ''
-                      }`}
-                    >
-                      {l.previewUrl ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setZoomImg({
-                              title: `Layer ${l.order}: ${l.name}`,
-                              url: l.previewUrl!,
-                              path: l.sourcePath,
-                            })
-                          }
-                          className="w-11 h-11 rounded-lg border overflow-hidden shrink-0 cursor-pointer hover:opacity-90"
-                          style={{ borderColor: 'var(--border-main)' }}
-                          title="Preview Layer Asset: Click to zoom"
-                        >
-                          <img src={l.previewUrl} alt={l.name} className="w-full h-full object-cover" />
-                        </button>
-                      ) : l.sourcePath ? (
-                        <div
-                          className="w-11 h-11 rounded-lg border flex items-center justify-center shrink-0 opacity-60"
-                          style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                        >
-                          <ImageIcon size={14} />
-                        </div>
-                      ) : null}
-
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold truncate">
-                            {l.order}. {l.name}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {l.role && (
-                              <span
-                                className="text-[9px] px-1.5 py-0.5 rounded border"
-                                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                              >
-                                {l.role}
-                              </span>
-                            )}
-                            {l.sourcePath && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenPath(l.sourcePath!)}
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] hover:opacity-85 cursor-pointer"
-                                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)', color: 'var(--accent)' }}
-                                title="Open Layer Source: Open existing asset used by this layer"
-                              >
-                                <FolderOpen size={9} /> Open
-                              </button>
-                            )}
-                            {onToggleLockItem && (
-                              <button
-                                type="button"
-                                onClick={() => onToggleLockItem('layer', layerKey, !l.locked)}
-                                className={`p-0.5 rounded cursor-pointer ${
-                                  l.locked
-                                    ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
-                                    : 'opacity-55 hover:opacity-100 hover:bg-white/10'
-                                }`}
-                                title={l.locked ? 'Unlock layer: Allow AI to tweak on future turns' : 'Lock layer: Keep verbatim on future turns'}
-                              >
-                                {l.locked ? <Lock size={10} /> : <Unlock size={10} />}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDeleteTarget({
-                                  kind: 'layer',
-                                  id: layerKey,
-                                  title: l.name,
-                                  localPath: l.sourcePath,
-                                })
-                              }
-                              className="p-0.5 rounded hover:bg-rose-500/20 text-rose-300/80 hover:text-rose-200 cursor-pointer"
-                              title="Remove or Delete: Remove layer from blueprint or delete source file"
-                            >
-                              <Trash2 size={10} />
-                            </button>
-                          </div>
-                        </div>
-
-                        {l.fontSpec && (
-                          <div
-                            className="rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2"
-                            style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="text-[14px] leading-tight text-amber-200 break-words" style={getSpecimenStyle(l.fontSpec)}>
-                                {sentence}
-                              </div>
-                              <div className="text-[9px] font-mono opacity-75 truncate">{l.fontSpec}</div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenExternalUrl(
-                                  `https://fonts.google.com/?query=${encodeURIComponent(cleanFontQuery(l.fontSpec!))}`
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9px] hover:opacity-85 cursor-pointer shrink-0"
-                              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
-                              title={`Preview ${l.fontSpec}: Open font specimen externally in browser`}
-                            >
-                              <ExternalLink size={9} /> Preview
-                            </button>
-                          </div>
-                        )}
-
-                        {l.treatment && (
-                          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                            {l.treatment}
-                          </div>
-                        )}
-                        {l.sourcePath && (
-                          <div className="text-[9px] font-mono truncate opacity-65" title={l.sourcePath}>
-                            {l.sourcePath}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Deliverables & Previews (Collapsible) */}
+        {/* Deliverables & Previews (Collapsible — shown before Layer Stack) */}
         {outputs.length > 0 && (
           <div className="space-y-1.5">
             <button
@@ -1003,6 +822,163 @@ export function StudioRightPane({
                     )}
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Visual Blueprint Layer Stack (Collapsible + Thumbnails + Actual Font Text Specimen + Delete) */}
+        {layers.length > 0 && (
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => toggleSection('layers')}
+              className="w-full flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider cursor-pointer hover:opacity-85 py-0.5"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <span className="flex items-center gap-1.5">
+                {collapsedSections.layers ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+                <Layers size={11} /> Blueprint Layer Stack ({layers.length})
+              </span>
+            </button>
+            {!collapsedSections.layers && (
+              <div
+                className="rounded-xl border divide-y overflow-hidden"
+                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+              >
+                {layers.map((l) => {
+                  const layerKey = `${l.order}-${l.name}`;
+                  const sentence = l.fontSpec ? resolveLayerSentence(l, thumbnailText) : '';
+                  return (
+                    <div
+                      key={layerKey}
+                      className={`p-2.5 flex items-start gap-2.5 text-[11px] ${
+                        l.locked ? 'bg-amber-500/[0.06]' : ''
+                      }`}
+                    >
+                      {l.previewUrl ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setZoomImg({
+                              title: `Layer ${l.order}: ${l.name}`,
+                              url: l.previewUrl!,
+                              path: l.sourcePath,
+                            })
+                          }
+                          className="w-11 h-11 rounded-lg border overflow-hidden shrink-0 cursor-pointer hover:opacity-90"
+                          style={{ borderColor: 'var(--border-main)' }}
+                          title="Preview Layer Asset: Click to zoom"
+                        >
+                          <img src={l.previewUrl} alt={l.name} className="w-full h-full object-cover" />
+                        </button>
+                      ) : l.sourcePath ? (
+                        <div
+                          className="w-11 h-11 rounded-lg border flex items-center justify-center shrink-0 opacity-60"
+                          style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                        >
+                          <ImageIcon size={14} />
+                        </div>
+                      ) : null}
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold truncate">
+                            {l.order}. {l.name}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {l.role && (() => {
+                              const rm = getRoleMeta(l.role);
+                              return (
+                                <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-medium ${rm.badgeCls}`}>
+                                  {rm.label}
+                                </span>
+                              );
+                            })()}
+                            {l.sourcePath && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenPath(l.sourcePath!)}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] hover:opacity-85 cursor-pointer"
+                                style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)', color: 'var(--accent)' }}
+                                title="Open Layer Source: Open existing asset used by this layer"
+                              >
+                                <FolderOpen size={9} /> Open
+                              </button>
+                            )}
+                            {onToggleLockItem && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleLockItem('layer', layerKey, !l.locked)}
+                                className={`p-0.5 rounded cursor-pointer ${
+                                  l.locked
+                                    ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                                    : 'opacity-55 hover:opacity-100 hover:bg-white/10'
+                                }`}
+                                title={l.locked ? 'Unlock layer: Allow AI to tweak on future turns' : 'Lock layer: Keep verbatim on future turns'}
+                              >
+                                {l.locked ? <Lock size={10} /> : <Unlock size={10} />}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  kind: 'layer',
+                                  id: layerKey,
+                                  title: l.name,
+                                  localPath: l.sourcePath,
+                                })
+                              }
+                              className="p-0.5 rounded hover:bg-rose-500/20 text-rose-300/80 hover:text-rose-200 cursor-pointer"
+                              title="Remove or Delete: Remove layer from blueprint or delete source file"
+                            >
+                              <Trash2 size={10} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {l.fontSpec && (
+                          <div
+                            className="rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2"
+                            style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="text-[14px] leading-tight text-amber-200 break-words" style={getSpecimenStyle(l.fontSpec)}>
+                                {sentence}
+                              </div>
+                              <div className="text-[9px] font-mono opacity-75 truncate">{l.fontSpec}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenExternalUrl(
+                                  `https://fonts.google.com/?query=${encodeURIComponent(cleanFontQuery(l.fontSpec!))}`
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9px] hover:opacity-85 cursor-pointer shrink-0"
+                              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+                              title={`Preview ${l.fontSpec}: Open font specimen externally in browser`}
+                            >
+                              <ExternalLink size={9} /> Preview
+                            </button>
+                          </div>
+                        )}
+
+                        {l.treatment && (
+                          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            {l.treatment}
+                          </div>
+                        )}
+                        {l.sourcePath && (
+                          <div className="text-[9px] font-mono truncate opacity-65" title={l.sourcePath}>
+                            {l.sourcePath}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

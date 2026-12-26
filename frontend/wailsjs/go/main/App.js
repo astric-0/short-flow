@@ -314,6 +314,10 @@ export function EnqueueStandaloneClipDownloads(arg1, arg2, arg3) {
   return window['go']['main']['App']['EnqueueStandaloneClipDownloads'](arg1, arg2, arg3);
 }
 
+export function EnsureStudioPhotopeaMCPConfig() {
+  return window['go']['main']['App']['EnsureStudioPhotopeaMCPConfig']();
+}
+
 export function EnsureVideoPlayable(arg1, arg2, arg3) {
   return window['go']['main']['App']['EnsureVideoPlayable'](arg1, arg2, arg3);
 }
@@ -388,6 +392,10 @@ export function GetSkillStudioState() {
 
 export function GetSkillsScanState() {
   return window['go']['main']['App']['GetSkillsScanState']();
+}
+
+export function GetStudioPhotopeaStatus() {
+  return window['go']['main']['App']['GetStudioPhotopeaStatus']();
 }
 
 export function GetStudioSession(arg1) {
@@ -908,6 +916,14 @@ export function SplitVideoToNewShort(arg1, arg2, arg3) {
 
 export function StartClipDownloadNow(arg1) {
   return window['go']['main']['App']['StartClipDownloadNow'](arg1);
+}
+
+export function StartStudioPhotopea() {
+  return window['go']['main']['App']['StartStudioPhotopea']();
+}
+
+export function StopStudioPhotopea() {
+  return window['go']['main']['App']['StopStudioPhotopea']();
 }
 
 export function StopStudioRun(arg1) {

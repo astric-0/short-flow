@@ -1,4 +1,4 @@
-<!-- short-flow-skill-version: 4 -->
+<!-- short-flow-skill-version: 7 -->
 ---
 name: shortflow-go-live-prep
 description: >-
@@ -26,21 +26,38 @@ Follow **`shortflow-studio`** for all UI formatting, `live.jsonl` streaming, and
 
 ---
 
-## Visual Craft & Active 1-Pass Visual Grid QA
+## Visual Craft & Common-Sense Composition (Active 1-Pass Grid QA)
 
 - **Asset Pre-Flight Audit (before Blueprint Approval):** Inspect attached/Blueprint assets and proactively ask before compositing if any asset has **watermarks, baked-in text, game HUD clutter, messy/unremoved backgrounds** (on hero/badge/signature), or **aspect-ratio mismatch / low resolution** (never stretch `4:3` or `9:16` into `16:9` — crop, outpaint, or blur-fill instead).
+- **Genuine Isolated Asset Extraction (Before Photopea Compositing):**
+  - `hero` (`mode: "adapt"` with background removal/cutout/recolor): save the isolated transparent PNG cutout (e.g., `<Draft>/hero_cutout.png`) and report that file as `blueprintResults[].resultPath`.
+  - `background` (`mode: "adapt"` with text/HUD removal, flip, or outpaint): save the cleaned standalone background plate (e.g., `<Draft>/bg_clean.jpg`) and report that file as `resultPath`.
+  - `font_style` (`mode: "ai_render_style"`): generate/extract the styled typography on a clean transparent PNG (e.g., `<Draft>/text_styled.png`) and report that file as `resultPath`.
+  - **NEVER** pass the final composite thumbnail (`*_1920x1080.png`/`.jpg`, `*_1080x1920.png`/`.jpg`, or `*_qa_grid.png`) as `resultPath`. If placed/adjusted directly inside Photopea with no standalone file written, leave `resultPath: ""` and summarize the Photopea edit in `summary`.
+- **Strict Visual Hierarchy & Anti-Crowding Rules:**
+  - **One Dominant Primary Hero:** Establish a single focal hero occupying ~`50%–65%` of canvas height, anchored on a rule-of-thirds line (left third OR right third — avoid dumping every character into the dead center).
+  - **Secondary / Companion Scale Discipline:** If a hero image or scene includes secondary characters/companions (e.g., pets, wolves, snowmen, teammates), separate and scale them down (`~20%–35%` height, tucked cleanly into lower midground/corner) or frame the primary character decisively larger — never crowd multiple subjects at equal scale in the center fighting each other and the background focal point.
+  - **True Depth Separation:** Keep major background focal subjects (dragons, bosses, landmarks) clearly visible in the opposing third with atmospheric haze, subtle darkening vignette, or light depth blur so foreground and background silhouettes read cleanly at mobile size (`168px` wide).
 - **Pre-Compose Full-Silhouette Spatial Audit & Anti-Double-Stacking:** Before placing layers in Photopea, inspect Hero & Background images and note the **full silhouette bounds** — explicitly including protruding weapons, staffs, wings, wide arms, and flowing hair (NOT just the face!) vs. background focal subjects (e.g., dragon head, boss, landmark). Plan X/Y coordinates and scale so protruding props do NOT stab into or cover background focal subjects.
   - **Never Double-Stack Layers:** On tweak turns or when modifying an open/reopened `.psd`, call `photopea_get_layers` and **delete or replace** any existing layer of the same role/name (`photopea_delete_layer`) BEFORE calling `photopea_place_image` — never place a new hero, text, or badge layer on top of an older one.
   - **Never Reuse Uncleaned Cutout Sources Behind the Cutout:** If you cut a hero out of image X into a `Hero` layer, do NOT also place uncleaned image X behind it as a midground/ground layer (or clean the hero out of image X first), otherwise two heroes overlap/ghost.
+- **Typography Legibility & Anti-Hard-Frame Photopea Rule (CRITICAL):**
+  - **Unobstructed Text:** Place headline typography in an open spatial zone (e.g., opposite third from the hero) so every word is 100% readable at a glance. Never let characters, companions, or weapons slice multiple letters in half unless the user explicitly requested a "text behind subject" magazine effect — and even then, keep at least 85% of every letterform clearly readable.
+  - **Zero Rectangular Box / Hard-Frame Artifacts:** NEVER apply `dropShadow`, `outerGlow`, or `stroke` layer styles to an opaque/rectangular JPG or solid-black plate (even if using `Screen` / `Lighten` blend mode!) — Photopea draws the drop shadow along the invisible rectangular image border, creating an ugly rectangular box frame across the thumbnail. Always extract true alpha transparency (or knock out the solid black background cleanly into real transparency before applying any layer style), and feather any manual layer masks smoothly so zero straight edges ever show inside the canvas.
 - **Honor Blueprint Modes & `font_style`:**
   - `hero`/`background`/`badge`/`signature`: honor `adapt`, `exact`, or `inspo` + `tweaks[]` + `placement` + `note`.
-  - `font_style` + `mode == "ai_render_style"`: **NEVER** fall back silently to a stock Photopea font; generate styled typography matching the exact material/texture/bevel/glow of the reference image with `customText` (or chosen hook). Report in `blueprintResults[]`.
+  - `font_style` + `mode == "ai_render_style"`: **NEVER** fall back silently to a stock Photopea font; generate styled typography matching the exact material/texture/bevel/glow of the reference image with `customText` (or chosen hook) as an isolated transparent PNG (`text_styled.png`). Report in `blueprintResults[]`.
   - `font_style` + `mode == "photopea_editable"`: match closest PostScript font + Photopea layer effects.
-  - Emit `blueprint_result` / `rightPane.blueprintResults[]` (`adapted` | `generated` | `used_as_is` | `flagged`, `resultPath`, 1-line `summary`) for every non-locked Blueprint item.
-- **Mandatory 10% Coordinate Grid QA + Active Auto-Fix (1 Pass):**
+  - Emit `blueprint_result` / `rightPane.blueprintResults[]` (`adapted` | `generated` | `used_as_is` | `flagged`, `resultPath` for isolated assets ONLY or `""` for in-canvas Photopea edits, 1-line `summary`) for every non-locked Blueprint item.
+- **Upgraded 10% Coordinate Grid QA & Mandatory Auto-Fix Pass:**
   1. After exporting the draft `.png`, call `GET <input.json -> qaGridEndpoint>?path=<url-encoded-png-path>` to generate `<stem>_qa_grid.png`.
-  2. Visually inspect `<stem>_qa_grid.png` for: silhouette vs. background focal collisions, text vs. faces/focal, red bottom-right YouTube box (`x>83%, y>86%`) + `5%` margins, and watermarks/cutout halos.
-  3. If ANY collision/defect is found, apply the concrete `%` nudge/scale fix immediately in Photopea, re-export `.png` (+ Q90 `.jpg` if >2 MB) + `.psd`, log flaw + fix in `p2-self-critique`, and remove temporary `*_qa_grid.png` before the Preview Gate.
+  2. Visually inspect `<stem>_qa_grid.png` across ALL FIVE failure modes before pausing at the Preview Gate:
+     - **Rectangular Box / Hard-Edge Artifacts:** Any visible straight border, drop-shadow frame, or unfeathered cutout seam inside the canvas?
+     - **Scale Hierarchy & Center Crowding:** Is one hero clearly dominant on a thirds line, or are subjects/companions cramped together in the center?
+     - **Silhouette vs. Background Focal:** Does any weapon, prop, companion, or hair cover the main background subject (e.g., dragon head)?
+     - **Text Readability:** Are any letters blocked, sliced in half, or low-contrast?
+     - **Safe Zones:** Is the red bottom-right YouTube box (`x>83%, y>86%`) clear and are key elements inside the `5%` inner margin?
+  3. If ANY of these fail, fix the offending Photopea layer(s) immediately, re-export `.png` (+ Q90 `.jpg` if >2 MB) + `.psd`, remove temporary `*_qa_grid.png`, and log both the detected defect and exact fix in `p2-self-critique` before pausing.
 - **Photopea Live Pulse Cadence:** Emit a compact `pulse` event at each major Photopea step (*Canvas setup → Background & grade → Hero & silhouette framing → Typography/badges → 10% Grid QA & auto-fix → Export*).
 - **Opt-Out Compliance:** Never ask for thumbnail text if `creativeBrief.thumbText == "none"` or if `font_style.customText` is set. Always include *"No text"* / *"No badges"* options on optional layers and honor `__none__` strictly.
 - **Format & Export Guard:** Default `1920×1080` (`16:9`) for videos/livestreams and `1080×1920` (`9:16`) for Shorts; export Q90 `.jpg` alongside `.png` when `.png` > 2 MB.
@@ -61,9 +78,9 @@ Follow **`shortflow-studio`** for all UI formatting, `live.jsonl` streaming, and
 ## Phase 2: Thumbnail Studio (Visual Blueprint + Photopea / AI) (`phase-2`)
 
 1. **Once-Per-Session Draft Check:** Check `<assetsRootDir>\Draft` once (`draftChecked`).
-2. **Direction Questions + Missing Elements Check:** Skip Production Mode or slots already specified in `input.json -> answers[]` / `blueprintInput`. Even when the user attaches Blueprint items, check what standard thumbnail elements are missing (**top-left `LIVE` pill**, **top-right game badge**, **`AYSELSTREAMS` bottom signature bar**, and **hook text** if `thumbText != "none"` and no hook is set). Unless opted out (`__none__`), **proactively ask** which missing branding/text elements to include before building in Photopea. Only set `blueprintResults[].resultPath` when a newly adapted/generated file exists (or `status == "used_as_is"`).
-3. **Blueprint Teaching Gate:** Populate `rightPane.selectedAssets[]` (preserving `*_reference` and `layout_reference`) and `rightPane.blueprintLayers[]` (setting `text` on typography layers and `sourcePath` on asset layers). Run the Asset Pre-Flight Audit and stop for approval before calling `image-generator` or `photopea_*`.
-4. **Build & Live Export:** When Photopea Layered Mix is chosen, attempt `photopea_create_document` / `photopea_*` directly (do not halt just because `photopea_get_document_info` has no open doc yet). Export editable `.psd` and `1920×1080` `.png` to `Draft`, **never call `photopea_close_document`** before final approval (so tweaks reuse the open canvas / `.psd` via `photopea_open_file` if reconnected), reuse stable output IDs (`p2-thumb-png`, `p2-thumb-psd`) when regenerating unlocked previews, run the Post-Export Visual Self-Critique, emit `open_path` / `open_photopea` actions, and stop at **Thumbnail Decision Gate**. On Turn 2+ tweak turns, preserve every item with `locked: true` (`userLockedItems[]`) verbatim.
+2. **Direction Questions + Missing Elements Check:** Skip Production Mode or slots already specified in `input.json -> answers[]` / `blueprintInput`. Even when the user attaches Blueprint items, check what standard thumbnail elements are missing (**top-left `LIVE` pill**, **top-right game badge**, **`AYSELSTREAMS` bottom signature bar**, and **hook text** if `thumbText != "none"` and no hook is set). Unless opted out (`__none__`), **proactively ask** which missing branding/text elements to include before building in Photopea. Only set `blueprintResults[].resultPath` when a newly isolated adapted/generated file exists (`hero_cutout.png`, `bg_clean.jpg`, `text_styled.png`).
+3. **Blueprint Teaching Gate:** Report all chosen/adapted/AI-created assets through unified `rightPane.blueprintResults[]` (updating existing `itemId`s with isolated `resultPath` + canonical `role`, or adding brand-new AI assets with `origin: "ai"`, `sourcePath`, canonical `role`, and `purpose`) — do **NOT** duplicate entries into `rightPane.selectedAssets[]`. Populate `rightPane.blueprintLayers[]` (setting `text` on typography layers and `sourcePath` on asset layers). Run the Asset Pre-Flight Audit and stop for approval before calling `image-generator` or `photopea_*`.
+4. **Build & Live Export:** When Photopea Layered Mix is chosen, always call `photopea_get_document_info` first (ShortFlow keeps one embedded Photopea canvas connected across turns): if this session's `lockedContext.psdPath` is already open, **edit the live canvas in-place** without calling `photopea_open_file` or re-importing assets; if no doc is open and `psdPath` exists on disk, call `photopea_open_file(psdPath)` in **1 step**; if a different session's doc is open, close it without overwriting before opening/creating this session's doc. Export editable `.psd` and `1920×1080` `.png` to `Draft`, **never call `photopea_close_document`** before final approval, reuse stable output IDs (`p2-thumb-png`, `p2-thumb-psd`) when regenerating unlocked previews, run the 5-gate 10% Grid QA self-fix pass, emit `open_path` / `open_photopea` actions (which focus ShortFlow's embedded `Photopea` tab), and stop at **Thumbnail Decision Gate**. On Turn 2+ tweak turns, preserve every item with `locked: true` (`userLockedItems[]`) verbatim.
 
 ---
 

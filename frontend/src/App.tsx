@@ -13,6 +13,7 @@ import { SkillsSyncView } from './components/SkillsSyncView';
 import { SkillStudioView } from './components/SkillStudioView';
 import { StagePreviewView } from './components/StagePreviewView';
 import { StudioView } from './components/StudioView';
+import { StudioPhotopeaHost, type PhotopeaSlotRect } from './components/StudioPhotopeaHost';
 import { TitleBar } from './components/TitleBar';
 import { ToBeUploadedView } from './components/ToBeUploadedView';
 import { UpdateModal } from './components/UpdateModal';
@@ -34,11 +35,14 @@ import type {
   OBSFolderPin,
   OBSScanState,
   OBSTrashTarget,
+  PhotopeaActivityEntry,
+  PhotopeaBridgeState,
   PipelineSnapshot,
   Settings,
   SkillsScanState,
   SkillStatus,
   SkillStudioState,
+  StudioPhotopeaStatus,
   StudioSession,
   StudioWorkflowPreset,
   TaskItem,
@@ -74,6 +78,14 @@ export function App() {
   const [section, setSection] = useState<NavSection>('setup');
   const [selectedShortId, setSelectedShortId] = useState('');
   const [activeStudioSessionId, setActiveStudioSessionId] = useState('');
+  const [ppMounted, setPpMounted] = useState(false);
+  const [ppStatus, setPpStatus] = useState<StudioPhotopeaStatus | null>(null);
+  const [ppBridgeState, setPpBridgeState] = useState<PhotopeaBridgeState>('unloaded');
+  const [ppReady, setPpReady] = useState(false);
+  const [ppActivity, setPpActivity] = useState<PhotopeaActivityEntry[]>([]);
+  const [ppSlotRect, setPpSlotRect] = useState<PhotopeaSlotRect | null>(null);
+  const [ppVisible, setPpVisible] = useState(false);
+  const [ppReconnectSeq, setPpReconnectSeq] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
@@ -246,6 +258,15 @@ export function App() {
         setBoot((prev) => (prev ? { ...prev, studioWorkflows } : prev));
       }
     );
+    const unsubPhotopeaWake = onWailsEvent<{ wake?: boolean }>(
+      'shortflow:studio-photopea-wake',
+      () => {
+        void api.startStudioPhotopea().then((st) => {
+          setPpStatus(st);
+          setPpMounted(true);
+        });
+      }
+    );
     return () => {
       if (typeof unsubTasks === 'function') unsubTasks();
       if (typeof unsubPipe === 'function') unsubPipe();
@@ -263,6 +284,7 @@ export function App() {
       if (typeof unsubStudio === 'function') unsubStudio();
       if (typeof unsubSkillStudio === 'function') unsubSkillStudio();
       if (typeof unsubStudioWorkflows === 'function') unsubStudioWorkflows();
+      if (typeof unsubPhotopeaWake === 'function') unsubPhotopeaWake();
     };
   }, [refreshBootstrap]);
 
@@ -1225,6 +1247,35 @@ export function App() {
               }}
               onOpenPath={(p) => api.openPath(p)}
               onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+              photopeaStatus={ppStatus}
+              photopeaBridgeState={ppBridgeState}
+              photopeaReady={ppReady}
+              photopeaActivity={ppActivity}
+              onEnsurePhotopeaMounted={() => {
+                setPpMounted(true);
+                void api.startStudioPhotopea().then((st) => setPpStatus(st));
+              }}
+              onUnloadPhotopea={() => {
+                setPpMounted(false);
+                setPpVisible(false);
+              }}
+              onReconnectPhotopea={() => {
+                setPpMounted(true);
+                void api.startStudioPhotopea().then((st) => {
+                  setPpStatus(st);
+                  setPpReconnectSeq((n) => n + 1);
+                });
+              }}
+              onPopOutPhotopea={() => {
+                void api.startStudioPhotopea().then((st) => {
+                  setPpStatus(st);
+                  if (st.url) void api.openExternalUrl(st.url);
+                });
+              }}
+              onPhotopeaSlotChange={(vis, rect) => {
+                setPpVisible(vis);
+                setPpSlotRect(rect);
+              }}
             />
           )}
 
@@ -1429,6 +1480,27 @@ export function App() {
         onApplyUpdate={handleApplySelfUpdate}
         onCancelTask={(id) => api.cancelTask(id)}
         onOpenExternalUrl={(u) => api.openExternalUrl(u)}
+      />
+
+      <StudioPhotopeaHost
+        mounted={ppMounted}
+        visible={section === 'studio' && ppVisible}
+        wsUrl={ppStatus?.wsUrl || ''}
+        slotRect={ppSlotRect}
+        reconnectSeq={ppReconnectSeq}
+        onStateChange={(st, ready) => {
+          setPpBridgeState(st);
+          setPpReady(ready);
+        }}
+        onActivity={(entry) => {
+          setPpActivity((prev) => {
+            const idx = prev.findIndex((a) => a.id === entry.id);
+            if (idx >= 0) {
+              return prev.map((a, i) => (i === idx ? entry : a));
+            }
+            return [...prev, entry].slice(-40);
+          });
+        }}
       />
     </div>
   );
