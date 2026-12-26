@@ -26,13 +26,20 @@ var allowedPhaseStatuses = map[string]bool{
 }
 
 var allowedAssetRoles = map[string]bool{
-	"background": true,
-	"hero":       true,
-	"font_style": true,
-	"badge":      true,
-	"signature":  true,
-	"reference":  true,
-	"other":      true,
+	"background":           true,
+	"hero":                 true,
+	"font_style":           true,
+	"badge":                true,
+	"signature":            true,
+	"reference":            true,
+	"background_reference": true,
+	"hero_reference":       true,
+	"font_style_reference": true,
+	"badge_reference":      true,
+	"signature_reference":  true,
+	"layout_reference":     true,
+	"mood_reference":       true,
+	"other":                true,
 }
 
 var allowedActionKinds = map[string]bool{
@@ -269,6 +276,12 @@ func normalizeRightPanePatch(p *RightPanePatch) *RightPanePatch {
 	for i, l := range p.BlueprintLayers {
 		out.BlueprintLayers = append(out.BlueprintLayers, normalizeBlueprintLayer(l, i))
 	}
+	for _, r := range p.BlueprintResults {
+		nr := normalizeBlueprintResult(r)
+		if nr.ItemID != "" {
+			out.BlueprintResults = append(out.BlueprintResults, nr)
+		}
+	}
 	for i, o := range p.Outputs {
 		norm := normalizeOutputItem(o, i)
 		if norm.Title != "" || norm.Content != "" || norm.LocalPath != "" {
@@ -416,7 +429,7 @@ func ApplyRightPanePatch(rp *RightPaneState, patch *RightPanePatch, activePhaseI
 	}
 
 	if patch.ReplaceAssets {
-		rp.SelectedAssets = nil
+		rp.SelectedAssets = filterLockedAssets(rp.SelectedAssets)
 	}
 	if len(patch.SelectedAssets) > 0 {
 		for _, incoming := range patch.SelectedAssets {
@@ -433,7 +446,7 @@ func ApplyRightPanePatch(rp *RightPaneState, patch *RightPanePatch, activePhaseI
 	}
 
 	if patch.ReplaceLayers {
-		rp.BlueprintLayers = nil
+		rp.BlueprintLayers = filterLockedLayers(rp.BlueprintLayers)
 	}
 	if len(patch.BlueprintLayers) > 0 {
 		for _, incoming := range patch.BlueprintLayers {
@@ -453,7 +466,7 @@ func ApplyRightPanePatch(rp *RightPaneState, patch *RightPanePatch, activePhaseI
 	}
 
 	if patch.ReplaceOutputs {
-		rp.Outputs = nil
+		rp.Outputs = filterLockedOutputs(rp.Outputs)
 	}
 	if len(patch.Outputs) > 0 {
 		for _, incoming := range patch.Outputs {
@@ -469,7 +482,7 @@ func ApplyRightPanePatch(rp *RightPaneState, patch *RightPanePatch, activePhaseI
 		}
 	}
 
-	if patch.ReplaceActions || len(patch.Actions) > 0 {
+	if patch.ReplaceActions {
 		actions := make([]UIAction, 0, len(patch.Actions))
 		for _, a := range patch.Actions {
 			if a.PhaseID == "" {
@@ -478,6 +491,13 @@ func ApplyRightPanePatch(rp *RightPaneState, patch *RightPanePatch, activePhaseI
 			actions = append(actions, a)
 		}
 		rp.Actions = actions
+	} else if len(patch.Actions) > 0 {
+		for _, a := range patch.Actions {
+			if a.PhaseID == "" {
+				a.PhaseID = activePhaseID
+			}
+			upsertUIAction(&rp.Actions, a)
+		}
 	}
 }
 
@@ -561,6 +581,18 @@ func ApplyLiveEvent(sess *Session, ev LivePatchEvent, resolvePreview func(localP
 			changed = true
 		}
 
+	case "blueprint_result":
+		if ev.BlueprintResult != nil && sess.Blueprint != nil {
+			if applyBlueprintResults(sess.Blueprint, []BlueprintItemResult{*ev.BlueprintResult}, resolvePreview) {
+				appendPulseEvent(&sess.Pulse, PulseEvent{
+					Kind:      "update",
+					Detail:    fmt.Sprintf("Blueprint result %s: %s", ev.BlueprintResult.ItemID, ev.BlueprintResult.Status),
+					Timestamp: ts,
+				})
+				changed = true
+			}
+		}
+
 	case "output":
 		if ev.Output != nil {
 			o := normalizeOutputItem(*ev.Output, len(sess.RightPane.Outputs))
@@ -605,10 +637,43 @@ func appendPulseEvent(p *PulseState, ev PulseEvent) {
 	}
 }
 
+func filterLockedAssets(in []SelectedAssetItem) []SelectedAssetItem {
+	var out []SelectedAssetItem
+	for _, a := range in {
+		if a.Locked {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func filterLockedLayers(in []BlueprintLayer) []BlueprintLayer {
+	var out []BlueprintLayer
+	for _, l := range in {
+		if l.Locked {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func filterLockedOutputs(in []OutputItem) []OutputItem {
+	var out []OutputItem
+	for _, o := range in {
+		if o.Locked {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 func upsertSelectedAsset(list *[]SelectedAssetItem, item SelectedAssetItem) {
 	for i := range *list {
 		cur := &(*list)[i]
 		if cur.ID == item.ID || (item.LocalPath != "" && strings.EqualFold(cur.LocalPath, item.LocalPath)) {
+			if cur.Locked {
+				return
+			}
 			if item.PreviewURL == "" {
 				item.PreviewURL = cur.PreviewURL
 			}
@@ -622,9 +687,30 @@ func upsertSelectedAsset(list *[]SelectedAssetItem, item SelectedAssetItem) {
 func upsertBlueprintLayer(list *[]BlueprintLayer, item BlueprintLayer) {
 	for i := range *list {
 		cur := &(*list)[i]
-		if strings.EqualFold(cur.Name, item.Name) || cur.Order == item.Order {
+		if strings.EqualFold(cur.Name, item.Name) {
+			if cur.Locked {
+				return
+			}
+			if item.PreviewURL == "" {
+				item.PreviewURL = cur.PreviewURL
+			}
 			*cur = item
 			return
+		}
+	}
+	// Avoid silently overwriting an unrelated layer when order collides: shift colliding orders up by 1.
+	collides := false
+	for i := range *list {
+		if (*list)[i].Order == item.Order {
+			collides = true
+			break
+		}
+	}
+	if collides {
+		for i := range *list {
+			if (*list)[i].Order >= item.Order {
+				(*list)[i].Order++
+			}
 		}
 	}
 	*list = append(*list, item)
@@ -635,9 +721,23 @@ func upsertOutputItem(list *[]OutputItem, item OutputItem) {
 		cur := &(*list)[i]
 		samePath := item.LocalPath != "" && cur.LocalPath != "" && strings.EqualFold(filepath.Clean(cur.LocalPath), filepath.Clean(item.LocalPath))
 		if cur.ID == item.ID || samePath || strings.EqualFold(cur.Title, item.Title) {
+			if cur.Locked {
+				return
+			}
 			if item.PreviewURL == "" {
 				item.PreviewURL = cur.PreviewURL
 			}
+			*cur = item
+			return
+		}
+	}
+	*list = append(*list, item)
+}
+
+func upsertUIAction(list *[]UIAction, item UIAction) {
+	for i := range *list {
+		cur := &(*list)[i]
+		if cur.ID == item.ID || strings.EqualFold(cur.Label, item.Label) {
 			*cur = item
 			return
 		}
@@ -651,13 +751,17 @@ func isRedundantOtherOption(label string) bool {
 }
 
 func clampText(s string, maxLen int) string {
-	if maxLen <= 0 || len(s) <= maxLen {
+	if maxLen <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
 	if maxLen <= 3 {
-		return s[:maxLen]
+		return string(runes[:maxLen])
 	}
-	return strings.TrimSpace(s[:maxLen-3]) + "..."
+	return strings.TrimSpace(string(runes[:maxLen-3])) + "..."
 }
 
 func nonEmptyOr(a, b string) string {

@@ -373,6 +373,24 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		return nil, err
 	}
 	a.studio = studioMgr
+	mediaSrv.SetQAGridHandler(func(rawPath string) (string, error) {
+		clean := filepath.Clean(rawPath)
+		cfg := a.settings.Get()
+		allowedRoots := []string{d.baseDir, cfg.AssetsLocalDir, cfg.NotesLocalDir, cfg.CacheDir}
+		allowedRoots = append(allowedRoots, cfg.ExtraContextDirs...)
+		if !isPathWithinAnyRoot(clean, allowedRoots) {
+			return "", fmt.Errorf("path %q is outside allowed ShortFlow directories", clean)
+		}
+		ext := strings.ToLower(filepath.Ext(clean))
+		if ext != ".png" && ext != ".jpg" && ext != ".jpeg" {
+			return "", fmt.Errorf("unsupported image type %q (expected .png, .jpg, or .jpeg)", ext)
+		}
+		dst := studio.QAGridOutputPath(clean)
+		if err := studio.RenderQAGrid(clean, dst); err != nil {
+			return "", err
+		}
+		return dst, nil
+	})
 
 	skillStudioMgr, err := skillstudio.NewManager(d.baseDir, skillStore, a.agentRunner, logger)
 	if err != nil {

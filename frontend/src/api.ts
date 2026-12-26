@@ -77,6 +77,9 @@ import type {
   SkillSourceConfig,
   SkillsScanState,
   SkillStatus,
+  StudioBlueprintArchetype,
+  StudioBlueprintInput,
+  StudioCreativeBrief,
   StudioLocalBrowseResult,
   StudioSession,
   StudioSubmitTurnRequest,
@@ -409,6 +412,21 @@ export const api = {
     deleteLocalFile: boolean
   ): Promise<StudioSession> =>
     getApp().RemoveStudioRightPaneItem(sessionId, kind, itemId, deleteLocalFile),
+  toggleStudioRightPaneItemLock: (
+    sessionId: string,
+    kind: 'asset' | 'layer' | 'output',
+    itemId: string,
+    locked: boolean
+  ): Promise<StudioSession> =>
+    getApp().ToggleStudioRightPaneItemLock(sessionId, kind, itemId, locked),
+  listStudioBlueprints: (): Promise<StudioBlueprintArchetype[]> =>
+    getApp().ListStudioBlueprints(),
+  updateStudioBlueprint: (
+    sessionId: string,
+    bp: StudioBlueprintInput | null,
+    brief: StudioCreativeBrief | null
+  ): Promise<StudioSession> =>
+    getApp().UpdateStudioBlueprint(sessionId, bp, brief),
   getNotesScanState: (): Promise<NotesScanState> => getApp().GetNotesScanState(),
   scanNotesWithDrive: (): Promise<NotesScanState> => getApp().ScanNotesWithDrive(),
   pickNotesLocalDir: (): Promise<NotesScanState> => getApp().PickNotesLocalDir(),

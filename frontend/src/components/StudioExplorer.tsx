@@ -42,6 +42,8 @@ interface StudioExplorerProps {
   onAttachToTurn: (att: StudioTurnAttachment) => void;
   onOpenPath: (target: string) => Promise<void>;
   attachedKeysOrPaths: Set<string>;
+  addToBlueprint?: boolean;
+  onToggleAddToBlueprint?: (next: boolean) => void;
 }
 
 const VIEW_MODE_KEY = 'shortflow.studio.explorer.viewMode.v1';
@@ -62,21 +64,25 @@ const SOURCE_BADGE: Record<string, { label: string; cls: string }> = {
   conflict: { label: 'Conflict', cls: 'bg-rose-500/15 text-rose-300' },
 };
 
-const ROLE_PRESETS: { role: string; label: string }[] = [
-  { role: 'hero', label: 'Hero Character' },
-  { role: 'background', label: 'Background' },
-  { role: 'font_style', label: 'Font Style' },
-  { role: 'badge', label: 'Badge / Logo' },
-  { role: 'signature', label: 'Signature' },
-  { role: 'other', label: 'Other' },
-];
-
 function resolveFinalRole(presetRole: string, asReference: boolean): string {
+  if (presetRole === 'layout_reference') {
+    return 'layout_reference';
+  }
   if (presetRole === 'other') {
     return asReference ? 'reference' : 'other';
   }
   return asReference ? `${presetRole}_reference` : presetRole;
 }
+
+const ROLE_PRESETS: { role: string; label: string; alwaysRef?: boolean }[] = [
+  { role: 'hero', label: 'Hero Character' },
+  { role: 'background', label: 'Background' },
+  { role: 'font_style', label: 'Font Style' },
+  { role: 'badge', label: 'Badge / Logo' },
+  { role: 'signature', label: 'Signature' },
+  { role: 'layout_reference', label: 'Layout / Sketch', alwaysRef: true },
+  { role: 'other', label: 'Other' },
+];
 
 function inferFolderHighlight(
   relDir: string,
@@ -117,6 +123,8 @@ export function StudioExplorer({
   onAttachToTurn,
   onOpenPath,
   attachedKeysOrPaths,
+  addToBlueprint = true,
+  onToggleAddToBlueprint,
 }: StudioExplorerProps) {
   const [mode, setMode] = useState<'merged' | 'local'>('merged');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>(loadViewMode);
@@ -212,10 +220,12 @@ export function StudioExplorer({
     };
   }, [mode, localView, onResolveBatchURLs]);
 
-  const toggleRoleMenu = (id: string) => {
+  const toggleRoleMenu = (id: string, relDir = '', isDrafts = false) => {
     setRoleMenuId((cur) => {
       if (cur === id) return '';
-      setAsReference(true);
+      const { highlightedRole } = inferFolderHighlight(relDir, isDrafts);
+      // Direct asset folders (Mascot, Background, Font, Logo, Signature) default to direct use; others default to reference.
+      setAsReference(!highlightedRole);
       return id;
     });
   };
@@ -458,8 +468,8 @@ export function StudioExplorer({
         <div className="grid grid-cols-2 gap-1">
           {ordered.map((p) => {
             const isMatch = highlightedRole === p.role;
-            const roleStr = resolveFinalRole(p.role, asReference);
-            const displayLabel = asReference ? `${p.label} (Ref)` : p.label;
+            const roleStr = resolveFinalRole(p.role, p.alwaysRef ? true : asReference);
+            const displayLabel = p.alwaysRef ? `${p.label} (Ref)` : asReference ? `${p.label} (Ref)` : p.label;
             return (
               <button
                 key={p.role}
@@ -570,7 +580,16 @@ export function StudioExplorer({
                         onDragStart={(e) => {
                           e.dataTransfer.setData(
                             'application/x-shortflow-asset',
-                            JSON.stringify({ kind: 'merged', key: it.key })
+                            JSON.stringify({
+                              kind: 'merged',
+                              key: it.key,
+                              name: it.fileName,
+                              localPath: it.localPath || '',
+                              relPath: it.relDir || grp.relPath || '',
+                              source: it.status || 'synced',
+                              category: grp.displayName || it.relDir || '',
+                              previewUrl: thumbUrl || it.thumbnailUrl || '',
+                            })
                           );
                         }}
                         className="flex items-center justify-between gap-1.5"
@@ -626,7 +645,7 @@ export function StudioExplorer({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => toggleRoleMenu(it.key)}
+                            onClick={() => toggleRoleMenu(it.key, it.relDir || grp.relPath, grp.isDrafts)}
                             className={`p-1 rounded border cursor-pointer transition-opacity ${
                               roleMenuId === it.key
                                 ? 'border-sky-400 bg-sky-500/15 text-sky-200'
@@ -694,7 +713,16 @@ export function StudioExplorer({
                       onDragStart={(e) => {
                         e.dataTransfer.setData(
                           'application/x-shortflow-asset',
-                          JSON.stringify({ kind: 'merged', key: it.key })
+                          JSON.stringify({
+                            kind: 'merged',
+                            key: it.key,
+                            name: it.fileName,
+                            localPath: it.localPath || '',
+                            relPath: it.relDir || grp.relPath || '',
+                            source: it.status || 'synced',
+                            category: grp.displayName || it.relDir || '',
+                            previewUrl: thumbUrl || it.thumbnailUrl || '',
+                          })
                         );
                       }}
                       className={`rounded-lg border p-1 flex flex-col gap-1 group transition-colors ${
@@ -739,7 +767,7 @@ export function StudioExplorer({
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => toggleRoleMenu(it.key)}
+                          onClick={() => toggleRoleMenu(it.key, it.relDir || grp.relPath, grp.isDrafts)}
                           className={`flex-1 py-0.5 px-1 rounded border cursor-pointer flex items-center justify-center gap-0.5 text-[8px] font-medium ${
                             roleOpen
                               ? 'border-sky-400 bg-sky-500/15 text-sky-200'
@@ -790,25 +818,44 @@ export function StudioExplorer({
     <div className="h-full flex flex-col min-h-0 relative" style={{ background: 'var(--bg-sidebar)' }}>
       {/* Explorer Header + Mode Switch */}
       <div
-        className="px-2.5 py-2 border-b space-y-2 shrink-0"
+        className="px-2 py-1.5 border-b space-y-1.5 shrink-0"
         style={{ borderColor: 'var(--border-main)' }}
       >
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
             <Layers size={13} style={{ color: 'var(--accent)' }} className="shrink-0" />
             <span className="text-[11px] font-semibold truncate">
-              {mode === 'merged' ? 'Merged Assets' : 'Local PC Folder'}
+              {mode === 'merged' ? 'Assets' : 'Local PC'}
             </span>
-            {mode === 'merged' && (
-              <span
-                className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 shrink-0"
-                title="Merged View: Combines Local PC & Google Drive assets in one tree"
-              >
-                Local+Drive
-              </span>
-            )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {/* Compact Merged / Local Icon Switch (mirrors List / Grid toggle) */}
+            <div
+              className="flex items-center rounded-md border overflow-hidden"
+              style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setMode('merged')}
+                className={`p-1 cursor-pointer transition-colors ${
+                  mode === 'merged' ? 'bg-emerald-500/20 text-emerald-300' : 'opacity-65 hover:opacity-100'
+                }`}
+                title="Merged View: Local PC + Google Drive organised assets"
+              >
+                <Cloud size={11} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('local')}
+                className={`p-1 cursor-pointer transition-colors ${
+                  mode === 'local' ? 'bg-amber-500/20 text-amber-300' : 'opacity-65 hover:opacity-100'
+                }`}
+                title="Local Folder: Browse any folder directly on your PC"
+              >
+                <HardDrive size={11} />
+              </button>
+            </div>
+
             <div
               className="flex items-center rounded-md border overflow-hidden"
               style={{ borderColor: 'var(--border-main)', background: 'var(--bg-app)' }}
@@ -864,40 +911,14 @@ export function StudioExplorer({
                     setLocalBusy(false);
                   }
                 }}
-                className="px-1.5 py-0.5 rounded-md border text-[10px] hover:opacity-85 cursor-pointer flex items-center gap-1"
+                className="p-1 rounded-md border hover:opacity-85 cursor-pointer"
                 style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
                 title="Pick Local Folder: Switch to another directory on this PC"
               >
-                <FolderOpen size={10} /> Browse
+                <FolderOpen size={11} />
               </button>
             )}
           </div>
-        </div>
-
-        {/* Mode Pill + Search */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setMode('merged')}
-            className={`flex-1 py-1 px-2 rounded-lg text-[10px] font-medium border transition-colors cursor-pointer flex items-center justify-center gap-1 ${
-              mode === 'merged' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'opacity-70 hover:opacity-100'
-            }`}
-            style={mode !== 'merged' ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
-            title="Merged View: Default Local + Google Drive view of organised assets"
-          >
-            <Cloud size={10} /> Merged
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('local')}
-            className={`flex-1 py-1 px-2 rounded-lg text-[10px] font-medium border transition-colors cursor-pointer flex items-center justify-center gap-1 ${
-              mode === 'local' ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'opacity-70 hover:opacity-100'
-            }`}
-            style={mode !== 'local' ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
-            title="Local Folder: Browse any folder directly on your PC"
-          >
-            <HardDrive size={10} /> Local PC
-          </button>
         </div>
 
         <div className="relative">
@@ -915,6 +936,31 @@ export function StudioExplorer({
             style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
           />
         </div>
+
+        {onToggleAddToBlueprint && (
+          <label
+            className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[10px] cursor-pointer transition-colors ${
+              addToBlueprint
+                ? 'border-fuchsia-400/45 bg-fuchsia-500/10 text-fuchsia-200'
+                : 'opacity-80 hover:opacity-100'
+            }`}
+            style={!addToBlueprint ? { borderColor: 'var(--border-main)', background: 'var(--bg-app)' } : undefined}
+            title="When checked, attaching an image sends it straight to the Blueprint Board (non-images still attach to Center)"
+          >
+            <span className="flex items-center gap-1.5 font-medium">
+              <input
+                type="checkbox"
+                checked={addToBlueprint}
+                onChange={(e) => onToggleAddToBlueprint(e.target.checked)}
+                className="accent-fuchsia-400 cursor-pointer"
+              />
+              <span>Add images to Blueprint</span>
+            </span>
+            <span className="text-[8px] opacity-80 shrink-0">
+              {addToBlueprint ? 'Direct' : 'Center'}
+            </span>
+          </label>
+        )}
 
         {mode === 'local' && localView && (
           <div className="flex items-center gap-1 text-[10px]">
@@ -960,7 +1006,7 @@ export function StudioExplorer({
       )}
 
       {/* Tree / Grid Area */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5 text-[11px]">
+      <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1 text-[11px]">
         {mode === 'merged' ? (
           mergedTree.length === 0 ? (
             <div className="text-[11px] p-3 text-center opacity-70">
@@ -993,7 +1039,16 @@ export function StudioExplorer({
                       if (!ent.isDir) {
                         e.dataTransfer.setData(
                           'application/x-shortflow-asset',
-                          JSON.stringify({ kind: 'local', entry: ent })
+                          JSON.stringify({
+                            kind: 'local',
+                            entry: ent,
+                            name: ent.name,
+                            localPath: ent.path,
+                            relPath: '',
+                            source: 'local',
+                            category: '',
+                            previewUrl: thumbUrl,
+                          })
                         );
                       }
                     }}
@@ -1099,7 +1154,16 @@ export function StudioExplorer({
                   onDragStart={(e) => {
                     e.dataTransfer.setData(
                       'application/x-shortflow-asset',
-                      JSON.stringify({ kind: 'local', entry: ent })
+                      JSON.stringify({
+                        kind: 'local',
+                        entry: ent,
+                        name: ent.name,
+                        localPath: ent.path,
+                        relPath: '',
+                        source: 'local',
+                        category: '',
+                        previewUrl: thumbUrl,
+                      })
                     );
                   }}
                   className={`rounded-lg border p-1 flex flex-col gap-1 transition-colors ${

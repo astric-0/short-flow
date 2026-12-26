@@ -3,6 +3,10 @@ package studio
 import (
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"os"
 	"path/filepath"
 	"short-flow/internal/ai"
@@ -672,5 +676,412 @@ func TestStudioCustomWorkflowAndOverrideResolution(t *testing.T) {
 	}
 	if len(capturedExtraDirs) < 2 {
 		t.Fatalf("expected custom skill dirs in ExtraDirs, got %+v", capturedExtraDirs)
+	}
+}
+
+func TestStudioPhase2ARolesUTF8LocksAndPatches(t *testing.T) {
+	// 1. Verify *_reference and layout_reference roles are preserved instead of downgraded to "other".
+	rawRoles := []byte(`{
+		"turnSummary": "Preserving reference roles",
+		"rightPane": {
+			"selectedAssets": [
+				{"id": "a1", "name": "bg_ref.png", "role": "background_reference", "purpose": "Lighting vibe"},
+				{"id": "a2", "name": "hero_ref.png", "role": "hero_reference", "purpose": "Pose ref"},
+				{"id": "a3", "name": "sketch.png", "role": "layout_reference", "purpose": "Composition grid"},
+				{"id": "a4", "name": "font_ref.png", "role": "font_style_reference", "purpose": "Type feel"}
+			]
+		}
+	}`)
+	env, err := ValidateAndNormalizeTurn(rawRoles)
+	if err != nil {
+		t.Fatalf("ValidateAndNormalizeTurn roles error: %v", err)
+	}
+	wantRoles := []string{"background_reference", "hero_reference", "layout_reference", "font_style_reference"}
+	for i, want := range wantRoles {
+		if got := env.RightPane.SelectedAssets[i].Role; got != want {
+			t.Fatalf("asset %d role = %q, want %q", i, got, want)
+		}
+	}
+
+	// 2. Verify UTF-8 rune-safe clampText never splits multi-byte emojis.
+	emojiStr := "🔴🔥🚀✨🎯" // 5 runes, 20 bytes
+	clamped := clampText(emojiStr, 5)
+	if clamped != emojiStr {
+		t.Fatalf("expected 5-rune string untouched, got %q", clamped)
+	}
+	clampedShort := clampText("🔴LIVE STREAM TONIGHT🔥", 10)
+	if !strings.HasSuffix(clampedShort, "...") {
+		t.Fatalf("expected ellipsis suffix, got %q", clampedShort)
+	}
+	for _, r := range clampedShort {
+		if r == '\uFFFD' {
+			t.Fatalf("found replacement char in clamped UTF-8 text: %q", clampedShort)
+		}
+	}
+
+	// 3. Verify upsertBlueprintLayer shifts colliding order instead of overwriting, and replaceActions:false preserves prior actions.
+	rp := RightPaneState{
+		BlueprintLayers: []BlueprintLayer{
+			{Order: 1, Name: "Background", Role: "background"},
+			{Order: 2, Name: "Hero", Role: "hero", Locked: true},
+		},
+		Actions: []UIAction{
+			{ID: "open-png", Label: "Open PNG", Kind: "open_path", Target: `C:\tmp\a.png`},
+		},
+	}
+	ApplyRightPanePatch(&rp, &RightPanePatch{
+		BlueprintLayers: []BlueprintLayer{
+			{Order: 2, Name: "Glow Rim", Role: "effect"},
+			{Order: 2, Name: "Hero", Role: "hero", Treatment: "SHOULD NOT OVERWRITE"},
+		},
+		Actions: []UIAction{
+			{ID: "open-photopea", Label: "Open Photopea", Kind: "open_photopea", Target: "http://127.0.0.1:4117"},
+		},
+		ReplaceActions: false,
+	}, "phase-2", nil)
+
+	if len(rp.BlueprintLayers) != 3 {
+		t.Fatalf("expected 3 layers (order collision shifted, not overwritten), got %+v", rp.BlueprintLayers)
+	}
+	foundLockedHero := false
+	for _, l := range rp.BlueprintLayers {
+		if l.Name == "Hero" {
+			foundLockedHero = true
+			if l.Treatment == "SHOULD NOT OVERWRITE" || !l.Locked {
+				t.Fatalf("locked Hero layer was mutated: %+v", l)
+			}
+		}
+	}
+	if !foundLockedHero {
+		t.Fatalf("locked Hero layer disappeared: %+v", rp.BlueprintLayers)
+	}
+	if len(rp.Actions) != 2 {
+		t.Fatalf("expected both actions preserved when replaceActions=false, got %+v", rp.Actions)
+	}
+
+	// 4. Verify replace* flags keep locked items and classifyPreviewKind does not treat .psd as text.
+	rp.SelectedAssets = []SelectedAssetItem{
+		{ID: "keep-a", Name: "hero.png", Role: "hero", Locked: true},
+		{ID: "drop-a", Name: "old.png", Role: "background"},
+	}
+	rp.Outputs = []OutputItem{
+		{ID: "keep-o", Title: "Final Title", Kind: "copy", Content: "KEEP ME", Locked: true},
+		{ID: "drop-o", Title: "Old Draft", Kind: "copy", Content: "OLD"},
+	}
+	ApplyRightPanePatch(&rp, &RightPanePatch{
+		ReplaceAssets:  true,
+		ReplaceLayers:  true,
+		ReplaceOutputs: true,
+	}, "phase-2", nil)
+	if len(rp.SelectedAssets) != 1 || rp.SelectedAssets[0].ID != "keep-a" {
+		t.Fatalf("expected locked asset retained on ReplaceAssets, got %+v", rp.SelectedAssets)
+	}
+	if len(rp.BlueprintLayers) != 1 || rp.BlueprintLayers[0].Name != "Hero" {
+		t.Fatalf("expected locked layer retained on ReplaceLayers, got %+v", rp.BlueprintLayers)
+	}
+	if len(rp.Outputs) != 1 || rp.Outputs[0].ID != "keep-o" {
+		t.Fatalf("expected locked output retained on ReplaceOutputs, got %+v", rp.Outputs)
+	}
+	if got := classifyPreviewKind("thumb.psd", false); got == "text" {
+		t.Fatalf("expected .psd not classified as text, got %q", got)
+	}
+
+	// 5. Verify ToggleRightPaneItemLock persists and surfaces UserLockedItems in TurnInputEnvelope & prompt.
+	baseDir := t.TempDir()
+	skillsDir := filepath.Join(t.TempDir(), "agent-skills", "short-flow")
+	skillStore := store.NewSkillStore(baseDir, skillsDir)
+	if _, err := skillStore.EnsureFiles(); err != nil {
+		t.Fatal(err)
+	}
+	var capturedPrompt string
+	var capturedInput TurnInputEnvelope
+	runner := &stubRunner{
+		handler: func(_ int, req ai.RunRequest) (ai.RawRunResult, error) {
+			capturedPrompt = req.Prompt
+			if rawIn, rErr := os.ReadFile(req.ContextPath); rErr == nil {
+				_ = json.Unmarshal(rawIn, &capturedInput)
+			}
+			return ai.RawRunResult{
+				JSON:           []byte(`{"turnSummary":"Tweaked unlocked items","rightPane":{"outputs":[{"id":"keep-o","title":"Final Title","kind":"copy","content":"MUTATED"}]}}`),
+				ConversationID: "conv-lock",
+			}, nil
+		},
+	}
+	mgr, err := NewManager(baseDir, runner, skillStore, nil, logs.New(filepath.Join(baseDir, "logs")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := mgr.CreateSession("thumbnail-only", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.RightPane.Outputs = []OutputItem{{ID: "keep-o", Title: "Final Title", Kind: "copy", Content: "ORIGINAL TITLE"}}
+	mgr.mu.Lock()
+	err = mgr.saveSessionLocked(&sess)
+	mgr.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockedSess, err := mgr.ToggleRightPaneItemLock(sess.ID, "output", "keep-o", true)
+	if err != nil || !lockedSess.RightPane.Outputs[0].Locked {
+		t.Fatalf("ToggleRightPaneItemLock failed: %+v err=%v", lockedSess.RightPane.Outputs, err)
+	}
+	afterTurn, err := mgr.SubmitTurn(context.Background(), SubmitTurnRequest{
+		SessionID: sess.ID,
+		WriteIn:   "Redo thumbnail only",
+	}, AgentRunParams{Agent: store.AgentConfig{ID: "agy", Name: "Antigravity"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(capturedInput.UserLockedItems) != 1 || !strings.Contains(capturedInput.UserLockedItems[0], "Final Title") {
+		t.Fatalf("expected UserLockedItems populated, got %+v", capturedInput.UserLockedItems)
+	}
+	if !strings.Contains(capturedPrompt, "HARD CONSTRAINT") || !strings.Contains(capturedPrompt, "LOCKED") {
+		t.Fatalf("expected locked constraint injected into prompt, got %q", capturedPrompt)
+	}
+	if afterTurn.RightPane.Outputs[0].Content != "ORIGINAL TITLE" {
+		t.Fatalf("expected locked output preserved verbatim, got %q", afterTurn.RightPane.Outputs[0].Content)
+	}
+}
+
+func TestStudioPhase2CBlueprintBoardGridQAAndCompaction(t *testing.T) {
+	// 1. Starter archetypes registry
+	archs := ListStudioBlueprints()
+	if len(archs) != 5 {
+		t.Fatalf("expected 5 starter blueprint archetypes, got %d", len(archs))
+	}
+
+	// 2. RenderQAGrid creates a valid non-empty annotated PNG
+	tmpDir := t.TempDir()
+	srcPNG := filepath.Join(tmpDir, "draft.png")
+	dstPNG := QAGridOutputPath(srcPNG)
+	img := image.NewRGBA(image.Rect(0, 0, 320, 180))
+	draw.Draw(img, img.Bounds(), &image.Uniform{color.RGBA{R: 20, G: 40, B: 80, A: 255}}, image.Point{}, draw.Src)
+	sf, err := os.Create(srcPNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(sf, img); err != nil {
+		_ = sf.Close()
+		t.Fatal(err)
+	}
+	_ = sf.Close()
+
+	if err := RenderQAGrid(srcPNG, dstPNG); err != nil {
+		t.Fatalf("RenderQAGrid failed: %v", err)
+	}
+	st, err := os.Stat(dstPNG)
+	if err != nil || st.Size() == 0 {
+		t.Fatalf("expected non-empty grid PNG at %s, err=%v", dstPNG, err)
+	}
+
+	// 3. Legacy Phase 2B Blueprint JSON migrates gracefully into Items[]
+	legacyJSON := []byte(`{
+		"archetypeId": "big-face-hook",
+		"mode": "strict",
+		"layoutRefPath": "C:\\assets\\sketch.png",
+		"layoutRefName": "sketch.png",
+		"slots": [
+			{"key": "subject", "label": "Subject", "assetPath": "C:\\assets\\hero.png", "assetName": "hero.png", "assetRole": "hero", "text": "Hyped"}
+		],
+		"notes": "Keep right clear"
+	}`)
+	var migrated BlueprintInput
+	if err := json.Unmarshal(legacyJSON, &migrated); err != nil {
+		t.Fatalf("unmarshal legacy BlueprintInput failed: %v", err)
+	}
+	if migrated.CompositionStyle != "big-face-hook" || len(migrated.Items) != 2 {
+		t.Fatalf("expected migrated style + 2 items, got %+v", migrated)
+	}
+	if migrated.Items[0].Role != "layout_reference" || migrated.Items[0].Mode != "strict" {
+		t.Fatalf("expected migrated layout_reference strict item, got %+v", migrated.Items[0])
+	}
+
+	// 4. Full session turn test: new roles, auto-promotion, blueprintResults, lock protection, __none__, and compaction
+	baseDir := t.TempDir()
+	skillsDir := filepath.Join(t.TempDir(), "agent-skills", "short-flow")
+	skillStore := store.NewSkillStore(baseDir, skillsDir)
+	if _, err := skillStore.EnsureFiles(); err != nil {
+		t.Fatal(err)
+	}
+	mediaSrv, err := media.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mediaSrv.Close()
+	mediaSrv.SetQAGridHandler(func(p string) (string, error) {
+		out := QAGridOutputPath(p)
+		return out, RenderQAGrid(p, out)
+	})
+
+	heroImg := filepath.Join(tmpDir, "hero.png")
+	fontImg := filepath.Join(tmpDir, "font_ref.png")
+	moodImg := filepath.Join(tmpDir, "mood.png")
+	adaptedImg := filepath.Join(tmpDir, "hero_adapted.png")
+	for _, p := range []string{heroImg, fontImg, moodImg, adaptedImg} {
+		_ = os.WriteFile(p, []byte("img"), 0o644)
+	}
+
+	var lastPrompt string
+	var lastInput TurnInputEnvelope
+	turnIdx := 0
+	runner := &stubRunner{
+		handler: func(_ int, req ai.RunRequest) (ai.RawRunResult, error) {
+			turnIdx++
+			lastPrompt = req.Prompt
+			if raw, rErr := os.ReadFile(req.ContextPath); rErr == nil {
+				_ = json.Unmarshal(raw, &lastInput)
+			}
+			out := map[string]any{
+				"turnSummary": "Processed board",
+				"rightPane": map[string]any{
+					"blueprintResults": []map[string]any{
+						{"itemId": "bp-hero", "status": "adapted", "resultPath": adaptedImg, "summary": "Flipped and rim-lit"},
+						{"itemId": "bp-font", "status": "generated", "resultPath": adaptedImg, "summary": "Rendered 3D neon title"},
+					},
+				},
+			}
+			if turnIdx == 2 {
+				// Attempt to overwrite locked bp-hero result on turn 2.
+				out["rightPane"] = map[string]any{
+					"blueprintResults": []map[string]any{
+						{"itemId": "bp-hero", "status": "flagged", "summary": "SHOULD NOT OVERWRITE"},
+					},
+				}
+			}
+			raw, _ := json.Marshal(out)
+			return ai.RawRunResult{JSON: raw, ConversationID: "conv-2c"}, nil
+		},
+	}
+
+	mgr, err := NewManager(baseDir, runner, skillStore, mediaSrv, logs.New(filepath.Join(baseDir, "logs")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := mgr.CreateSession("thumbnail-only", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed completed-phase prose output (should compact), active-phase prose, copy, and locked markdown (must NOT compact).
+	longText := strings.Repeat("A", 500)
+	sess.Phases = []PhaseNode{
+		{ID: "phase-1", Title: "Discovery", Status: "completed"},
+		{ID: "phase-2", Title: "Build", Status: "active"},
+	}
+	sess.ActivePhaseID = "phase-2"
+	sess.RightPane.Outputs = []OutputItem{
+		{ID: "old-md", PhaseID: "phase-1", Kind: "markdown", Title: "Old Scan", Content: longText},
+		{ID: "old-copy", PhaseID: "phase-1", Kind: "copy", Title: "Title", Content: longText},
+		{ID: "old-locked", PhaseID: "phase-1", Kind: "markdown", Title: "Locked Note", Content: longText, Locked: true},
+		{ID: "active-md", PhaseID: "phase-2", Kind: "markdown", Title: "Active Note", Content: longText},
+	}
+	mgr.mu.Lock()
+	err = mgr.saveSessionLocked(&sess)
+	mgr.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bp := &BlueprintInput{
+		CompositionStyle: "big-face-hook",
+		Items: []BlueprintItem{
+			{ID: "bp-hero", SourcePath: heroImg, SourceName: "hero.png", Role: "hero", Mode: "adapt", Tweaks: []string{"flip"}, Placement: "right"},
+			{ID: "bp-font", SourcePath: fontImg, SourceName: "font_ref.png", Role: "font_style", Mode: "ai_render_style", CustomText: "RANK PUSH"},
+			{ID: "bp-mood", SourcePath: moodImg, SourceName: "mood.png", Role: "mood_reference", Mode: "inspo"},
+		},
+	}
+	updated, err := mgr.UpdateBlueprint(sess.ID, bp, &CreativeBrief{Energy: "bold", ThumbText: "short"})
+	if err != nil {
+		t.Fatalf("UpdateBlueprint failed: %v", err)
+	}
+	if updated.Blueprint.Items[0].SourcePreviewURL == "" {
+		t.Fatalf("expected sourcePreviewUrl resolved on UpdateBlueprint")
+	}
+
+	s1, err := mgr.SubmitTurn(context.Background(), SubmitTurnRequest{
+		SessionID: sess.ID,
+		WriteIn:   "Build this",
+		Answers: []AnswerSubmission{
+			{QuestionID: "q-badges", Prompt: "Add corner badges?", OptionIDs: []string{"__none__"}, OptionTexts: []string{"None — do not include this"}},
+		},
+	}, AgentRunParams{Agent: store.AgentConfig{ID: "agy", Name: "Antigravity"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify auto-promoted roles & qaGridEndpoint
+	var sawHero, sawFontRef, sawMood bool
+	for _, a := range lastInput.Attachments {
+		if a.Role == "hero" {
+			sawHero = true
+		}
+		if a.Role == "font_style_reference" {
+			sawFontRef = true
+		}
+		if a.Role == "mood_reference" {
+			sawMood = true
+		}
+	}
+	if !sawHero || !sawFontRef || !sawMood {
+		t.Fatalf("expected hero, font_style_reference, mood_reference auto-promoted, got %+v", lastInput.Attachments)
+	}
+	if lastInput.QAGridEndpoint == "" || !strings.Contains(lastPrompt, "/studio/qa-grid") {
+		t.Fatalf("expected qaGridEndpoint in input & prompt, got %q", lastInput.QAGridEndpoint)
+	}
+	if !strings.Contains(lastPrompt, "HARD USER OPT-OUTS") || !strings.Contains(lastPrompt, "Add corner badges?") {
+		t.Fatalf("expected __none__ opt-out injected into prompt, got %q", lastPrompt)
+	}
+	if !strings.Contains(lastPrompt, "Do NOT substitute a stock Photopea font") {
+		t.Fatalf("expected font_style ai_render_style rule in prompt, got %q", lastPrompt)
+	}
+
+	// Verify output compaction rules
+	for _, o := range lastInput.CurrentRightPane.Outputs {
+		switch o.ID {
+		case "old-md":
+			if !strings.Contains(o.Content, "[compacted]") {
+				t.Fatalf("expected completed-phase markdown compacted, got len=%d", len(o.Content))
+			}
+		case "old-copy", "old-locked", "active-md":
+			if len(o.Content) != len(longText) {
+				t.Fatalf("expected %s uncompacted (len=%d), got len=%d", o.ID, len(longText), len(o.Content))
+			}
+		}
+	}
+
+	// Verify blueprintResults applied & lock protection on Turn 2
+	if s1.Blueprint.Items[0].Result == nil || s1.Blueprint.Items[0].Result.Status != "adapted" {
+		t.Fatalf("expected bp-hero result adapted, got %+v", s1.Blueprint.Items[0].Result)
+	}
+	bp.Items[0].Locked = true
+	bp.Items[0].Result = s1.Blueprint.Items[0].Result
+	s2, err := mgr.SubmitTurn(context.Background(), SubmitTurnRequest{
+		SessionID: sess.ID,
+		WriteIn:   "Tweak font only",
+		Blueprint: bp,
+	}, AgentRunParams{Agent: store.AgentConfig{ID: "agy", Name: "Antigravity"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s2.Blueprint.Items[0].Result.Status != "adapted" || s2.Blueprint.Items[0].Result.Summary == "SHOULD NOT OVERWRITE" {
+		t.Fatalf("locked bp-hero result was overwritten: %+v", s2.Blueprint.Items[0].Result)
+	}
+
+	// 5. Verify bumped embedded skill versions on disk.
+	checks := map[string]string{
+		filepath.Join("..", "..", "skills", "shortflow-studio", "SKILL.md"):         "short-flow-skill-version: 3",
+		filepath.Join("..", "..", "skills", "shortflow-thumbnail-only", "SKILL.md"): "short-flow-skill-version: 4",
+		filepath.Join("..", "..", "skills", "shortflow-go-live-prep", "SKILL.md"):   "short-flow-skill-version: 4",
+		filepath.Join("..", "..", "skills", "shortflow-packaging-only", "SKILL.md"): "short-flow-skill-version: 5",
+	}
+	for p, wantMarker := range checks {
+		raw, rErr := os.ReadFile(p)
+		if rErr != nil {
+			t.Fatalf("read skill %s: %v", p, rErr)
+		}
+		if !strings.Contains(string(raw), wantMarker) {
+			t.Fatalf("expected %q in %s", wantMarker, p)
+		}
 	}
 }

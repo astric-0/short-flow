@@ -1,4 +1,4 @@
-<!-- short-flow-skill-version: 3 -->
+<!-- short-flow-skill-version: 5 -->
 ---
 name: shortflow-packaging-only
 description: >-
@@ -16,8 +16,8 @@ Follow **`shortflow-studio`** for all UI formatting, `live.jsonl` streaming, and
 
 ## Core Continuity Rules
 
-1. **Respect `input.json -> contextPatch` & `recentNotes`:** Check `recentNotes[]` (in `streams/` and `clip-caption/`) so you avoid repeating hooks and can reference existing notes. Persist `format`, `targetNoteSection`, `game`, `streamDate`, `titleStyle`, `dayNumber`, `finalTitle`, `thumbnailText`, `thumbnailConcept`, `description`, `tags`, `pinnedComment`, `promoPosts`, and `savedNoteDir` in `contextPatch`.
-2. **Never Self-Approve Gates:** Stop with `status: "waiting_input"` before writing the final Note folder, and generate **only** the promo formats the user actually selects.
+1. **Respect `input.json -> contextPatch`, `creativeBrief`, `blueprintInput`, `userLockedItems[]` & `recentNotes`:** Check `recentNotes[]` (in `streams/` and `clip-caption/`) so you avoid repeating hooks and can reference existing notes. Honor `creativeBrief` (`energy`, `thumbText`) and `blueprintInput` (if provided) when proposing titles and thumbnail/on-screen text concepts. Persist `format`, `targetNoteSection` (`"streams"` for livestreams/videos, `"clip-caption"` for YouTube Shorts — ShortFlow's **Save Note** button reads this directly), `game`, `streamDate`, `titleStyle`, `dayNumber`, `finalTitle`, `thumbnailText`, `thumbnailConcept`, `description`, `tags`, `pinnedComment`, `promoPosts`, and `savedNoteDir` in `contextPatch`. Never alter or overwrite Right Pane outputs with `locked: true` (`userLockedItems[]`).
+2. **Never Self-Approve Gates & Honor Opt-Outs:** Stop with `status: "waiting_input"` before writing the final Note folder, and generate **only** the promo formats the user actually selects. Always provide natural skip/none options on optional questions (e.g., *"Skip Promo"*, *"No thumbnail text"*), treat any `optionIds: ["__none__"]` answer as a hard opt-out (omit completely, never re-ask), and never propose thumbnail text when `creativeBrief.thumbText == "none"`.
 
 ---
 

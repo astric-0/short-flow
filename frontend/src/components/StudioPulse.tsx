@@ -82,7 +82,7 @@ export function StudioPulse({
     <div className="h-full flex flex-col min-h-0" style={{ background: 'var(--bg-sidebar)' }}>
       {/* Header + Pulse / Steps Tabs */}
       <div
-        className="px-2.5 py-1.5 border-b flex items-center justify-between gap-1.5 shrink-0"
+        className="px-2 py-1 border-b flex items-center justify-between gap-1 shrink-0"
         style={{ borderColor: 'var(--border-main)' }}
       >
         <div className="flex items-center gap-1">
@@ -165,7 +165,7 @@ export function StudioPulse({
       </div>
 
       {/* Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5 text-[10px]">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2 py-1.5 space-y-1 text-[10px]">
         {tab === 'pulse' ? (
           <>
             {/* Pending Permission Cards */}
@@ -263,30 +263,30 @@ export function StudioPulse({
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <div>
-                <div className="text-[9px] uppercase tracking-wider font-semibold opacity-65">
-                  Understands
-                </div>
-                <div className="leading-snug">{pulse?.understanding || 'Ready.'}</div>
+            <div className="space-y-0.5 leading-snug">
+              <div className="truncate" title={pulse?.understanding || 'Ready.'}>
+                <span className="text-[8px] uppercase tracking-wider font-semibold opacity-55 mr-1">
+                  Understands:
+                </span>
+                <span>{pulse?.understanding || 'Ready.'}</span>
               </div>
-              <div>
-                <div className="text-[9px] uppercase tracking-wider font-semibold opacity-65">
-                  Doing
-                </div>
-                <div
-                  className="leading-snug font-medium"
+              <div className="truncate" title={pulse?.doing || 'Idle'}>
+                <span className="text-[8px] uppercase tracking-wider font-semibold opacity-55 mr-1">
+                  Doing:
+                </span>
+                <span
+                  className="font-medium"
                   style={{ color: isRunning ? 'var(--accent)' : 'var(--text-main)' }}
                 >
                   {pulse?.doing || 'Idle'}
-                </div>
+                </span>
               </div>
               {pulse?.next && (
-                <div>
-                  <div className="text-[9px] uppercase tracking-wider font-semibold opacity-65">
-                    Next
-                  </div>
-                  <div className="leading-snug opacity-85">{pulse.next}</div>
+                <div className="truncate" title={pulse.next}>
+                  <span className="text-[8px] uppercase tracking-wider font-semibold opacity-55 mr-1">
+                    Next:
+                  </span>
+                  <span className="opacity-85">{pulse.next}</span>
                 </div>
               )}
             </div>
