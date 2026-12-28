@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"short-flow/internal/store"
+	studioserver "short-flow/studio-server"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,7 @@ type photopeaDaemonInfo struct {
 // PhotopeaManager supervises the persistent studio-server/photopea.mjs daemon across AI Studio turns.
 type PhotopeaManager struct {
 	mu             sync.Mutex
+	baseDir        string
 	serverScript   string
 	daemonInfoPath string
 	cmd            *exec.Cmd
@@ -56,10 +58,12 @@ type PhotopeaManager struct {
 // NewPhotopeaManager creates a PhotopeaManager writing discovery metadata into baseDir.
 func NewPhotopeaManager(baseDir, serverScript string, onWake func()) *PhotopeaManager {
 	infoPath := ""
-	if strings.TrimSpace(baseDir) != "" {
-		infoPath = filepath.Join(baseDir, "photopea-daemon.json")
+	cleanBase := strings.TrimSpace(baseDir)
+	if cleanBase != "" {
+		infoPath = filepath.Join(cleanBase, "photopea-daemon.json")
 	}
 	return &PhotopeaManager{
+		baseDir:        cleanBase,
 		serverScript:   serverScript,
 		daemonInfoPath: infoPath,
 		onWake:         onWake,
@@ -86,6 +90,14 @@ func (m *PhotopeaManager) findScript(name string) string {
 		if abs, err := filepath.Abs(c); err == nil {
 			if _, stErr := os.Stat(abs); stErr == nil {
 				return abs
+			}
+		}
+	}
+	if m.baseDir != "" {
+		if dir, err := studioserver.EnsureExtracted(m.baseDir); err == nil {
+			p := filepath.Join(dir, name)
+			if _, stErr := os.Stat(p); stErr == nil {
+				return p
 			}
 		}
 	}

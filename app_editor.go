@@ -81,6 +81,9 @@ func (a *App) ensureHFStudio() *editor.StudioManager {
 	if a.hfStudio == nil {
 		a.hfStudio = editor.NewStudioManager("")
 	}
+	if strings.TrimSpace(a.baseDir) != "" {
+		a.hfStudio.SetBaseDir(a.baseDir)
+	}
 	return a.hfStudio
 }
 

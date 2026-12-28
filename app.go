@@ -26,6 +26,7 @@ import (
 	"short-flow/internal/tasks"
 	"short-flow/internal/updater"
 	"short-flow/internal/window"
+	studioserver "short-flow/studio-server"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +34,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-var AppVersion = "0.12.0"
+var AppVersion = "0.12.1"
 
 // BrandBrainState packages structured Brand Profile, format presets, raw markdown, and recent learnings.
 type BrandBrainState struct {
@@ -399,6 +400,8 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	studioMgr.SetPhotopeaManager(ppMgr)
 	a.studio = studioMgr
 	a.photopea = ppMgr
+	a.ensureHFStudio()
+	_, _ = studioserver.EnsureExtracted(d.baseDir)
 	mediaSrv.SetQAGridHandler(func(rawPath string) (string, error) {
 		clean := filepath.Clean(rawPath)
 		cfg := a.settings.Get()

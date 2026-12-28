@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"short-flow/internal/clips"
+	studioserver "short-flow/studio-server"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +44,7 @@ func HyperFramesDir(projectDir string) string {
 type StudioManager struct {
 	mu           sync.Mutex
 	serverScript string
+	baseDir      string
 	cmd          *exec.Cmd
 	waitDone     chan struct{}
 	activeDir    string
@@ -68,6 +70,13 @@ func NewStudioManager(serverScript string) *StudioManager {
 	return &StudioManager{serverScript: serverScript}
 }
 
+// SetBaseDir configures ShortFlow's local app-data directory so standalone builds extract studio-server automatically.
+func (m *StudioManager) SetBaseDir(baseDir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.baseDir = strings.TrimSpace(baseDir)
+}
+
 func (m *StudioManager) findServerScript() string {
 	if m.serverScript != "" {
 		if _, err := os.Stat(m.serverScript); err == nil {
@@ -88,6 +97,14 @@ func (m *StudioManager) findServerScript() string {
 		if abs, err := filepath.Abs(c); err == nil {
 			if _, stErr := os.Stat(abs); stErr == nil {
 				return abs
+			}
+		}
+	}
+	if m.baseDir != "" {
+		if dir, err := studioserver.EnsureExtracted(m.baseDir); err == nil {
+			p := filepath.Join(dir, "server.mjs")
+			if _, stErr := os.Stat(p); stErr == nil {
+				return p
 			}
 		}
 	}
@@ -162,15 +179,19 @@ func (m *StudioManager) Start(ctx context.Context, projectID, projectDir string)
 
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
-		return HyperFramesStatus{WorkspaceDir: wsDir, Detail: "Node.js not found on PATH"}, err
+		return HyperFramesStatus{WorkspaceDir: wsDir, Detail: "Node.js not found on PATH. Install Node.js LTS from https://nodejs.org."}, err
 	}
 	script := m.findServerScript()
 	if script == "" {
 		return HyperFramesStatus{WorkspaceDir: wsDir, Detail: "studio-server/server.mjs not found"}, fmt.Errorf("studio-server/server.mjs not found")
 	}
+	scriptDir := filepath.Dir(script)
+	if err := studioserver.EnsureInstalled(ctx, scriptDir, applyHideWindow); err != nil {
+		return HyperFramesStatus{WorkspaceDir: wsDir, Command: nodeBin, Detail: err.Error()}, err
+	}
 
 	cmd := exec.Command(nodeBin, script)
-	cmd.Dir = filepath.Dir(script)
+	cmd.Dir = scriptDir
 	cmd.Env = append(os.Environ(),
 		"HF_PROJECT_DIR="+wsDir,
 		"HF_PROJECT_ID="+strings.TrimSpace(projectID),
@@ -182,7 +203,8 @@ func (m *StudioManager) Start(ctx context.Context, projectID, projectDir string)
 	if err != nil {
 		return HyperFramesStatus{WorkspaceDir: wsDir, Detail: err.Error()}, err
 	}
-	cmd.Stderr = os.Stderr
+	stderrTail := studioserver.NewTailWriter(4096, os.Stderr)
+	cmd.Stderr = stderrTail
 
 	if err := cmd.Start(); err != nil {
 		return HyperFramesStatus{WorkspaceDir: wsDir, Detail: err.Error()}, err
@@ -233,11 +255,19 @@ func (m *StudioManager) Start(ctx context.Context, projectID, projectDir string)
 		if !ok || p <= 0 {
 			_ = cmd.Process.Kill()
 			<-waitDone
-			return HyperFramesStatus{WorkspaceDir: wsDir, Detail: "studio-server exited before reporting a port"}, fmt.Errorf("studio-server exited before reporting a port")
+			msg := "studio-server exited before reporting a port"
+			if detail := stderrTail.String(); detail != "" {
+				msg += ": " + detail
+			}
+			return HyperFramesStatus{WorkspaceDir: wsDir, Detail: msg}, fmt.Errorf("%s", msg)
 		}
 		port = p
 	case <-waitDone:
-		return HyperFramesStatus{WorkspaceDir: wsDir, Detail: "studio-server exited unexpectedly"}, fmt.Errorf("studio-server exited unexpectedly")
+		msg := "studio-server exited unexpectedly"
+		if detail := stderrTail.String(); detail != "" {
+			msg += ": " + detail
+		}
+		return HyperFramesStatus{WorkspaceDir: wsDir, Detail: msg}, fmt.Errorf("%s", msg)
 	case <-deadline.C:
 		_ = cmd.Process.Kill()
 		<-waitDone
