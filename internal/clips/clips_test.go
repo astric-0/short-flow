@@ -189,8 +189,8 @@ func TestCaptionEmojiIsolationAndRoundTrip(t *testing.T) {
 	if strings.Contains(clean[0].Text, "🔥") || strings.Contains(clean[0].Text, "😱") {
 		t.Fatalf("expected emojis stripped from dialogue, got %q", clean[0].Text)
 	}
-	if clean[1].Text != "[inaudible]" {
-		t.Fatalf("expected unclear empty text to become [inaudible], got %q", clean[1].Text)
+	if len(clean) != 2 {
+		t.Fatalf("expected unclear empty text line to be dropped (len=2), got len=%d (%+v)", len(clean), clean)
 	}
 
 	pure := FormatPureDialogue(clean, false, false)
@@ -216,14 +216,14 @@ func TestCaptionEmojiIsolationAndRoundTrip(t *testing.T) {
 	}
 	md := FormatClipMarkdown(proj, clip)
 	parsed := ParseClipMarkdownTable(md)
-	if len(parsed) != 3 {
-		t.Fatalf("expected 3 parsed lines, got %d\nMD:\n%s", len(parsed), md)
+	if len(parsed) != 2 {
+		t.Fatalf("expected 2 parsed lines, got %d\nMD:\n%s", len(parsed), md)
 	}
 	if parsed[0].Speaker != "You" || len(parsed[0].Emojis) != 2 || parsed[0].Emojis[0] != "👀" {
 		t.Fatalf("unexpected parsed line 0: %+v", parsed[0])
 	}
-	if !parsed[1].Unclear || parsed[1].Text != "[inaudible]" {
-		t.Fatalf("expected unclear [inaudible] preserved on line 1, got %+v", parsed[1])
+	if parsed[1].Text != "OH MY GOD one HP!" {
+		t.Fatalf("expected line 1 dialogue preserved, got %+v", parsed[1])
 	}
 }
 

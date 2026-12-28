@@ -26,6 +26,7 @@ import type {
   BrandProfile,
   ClipsScanState,
   FeedbackNote,
+  LocalFileInfo,
   MetaData,
   NavSection,
   NoteCard,
@@ -88,6 +89,8 @@ export function App() {
   const [ppReconnectSeq, setPpReconnectSeq] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadInitFiles, setUploadInitFiles] = useState<LocalFileInfo[] | undefined>(undefined);
+  const [uploadInitTarget, setUploadInitTarget] = useState<'dump' | 'to_be_uploaded' | undefined>(undefined);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
@@ -840,7 +843,11 @@ export function App() {
         onReconnectDrive={() => {
           handleConnectDrive().catch(() => {});
         }}
-        onOpenUpload={() => setUploadOpen(true)}
+        onOpenUpload={() => {
+          setUploadInitFiles(undefined);
+          setUploadInitTarget(undefined);
+          setUploadOpen(true);
+        }}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenUpdate={() => setUpdateOpen(true)}
@@ -1111,7 +1118,11 @@ export function App() {
               onResolveLocalURL={(p) => api.resolveStudioLocalFileUrl(p)}
               onResolveBatchURLs={(paths) => api.resolveStudioAssetThumbnails(paths)}
               onOpenPath={(p) => api.openPath(p)}
-              onOpenExport={() => setUploadOpen(true)}
+              onOpenExport={(files) => {
+                setUploadInitFiles(files);
+                setUploadInitTarget('to_be_uploaded');
+                setUploadOpen(true);
+              }}
             />
           )}
 
@@ -1416,7 +1427,13 @@ export function App() {
         open={uploadOpen}
         pipeline={boot.pipeline}
         defaultEditor={boot.settings.initialEditor}
-        onClose={() => setUploadOpen(false)}
+        initialFiles={uploadInitFiles}
+        initialTarget={uploadInitTarget}
+        onClose={() => {
+          setUploadOpen(false);
+          setUploadInitFiles(undefined);
+          setUploadInitTarget(undefined);
+        }}
         onPickFiles={() => api.pickLocalFilesForUpload()}
         onBrowseFolders={(parentId) => api.browseDriveFolders(parentId)}
         onCreateFolder={(parentId, name) => api.createDriveFolder(parentId, name)}

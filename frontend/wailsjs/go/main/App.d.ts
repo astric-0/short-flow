@@ -93,19 +93,39 @@ export function DraftSkillWithAI(arg1:skillstudio.AuthorRequest):Promise<skillst
 
 export function EditorAddNote(arg1:string,arg2:editor.Note):Promise<Array<editor.Note>>;
 
+export function EditorAnalyzeProjectIntel(arg1:string,arg2:boolean):Promise<void>;
+
+export function EditorCancelClipCaptions(arg1:string,arg2:string):Promise<void>;
+
+export function EditorCancelExport(arg1:string):Promise<void>;
+
 export function EditorClearChat(arg1:string):Promise<Array<main.EditorChatMessage>>;
 
 export function EditorCreateProject(arg1:string,arg2:editor.FormatMode,arg3:string):Promise<editor.Project>;
 
 export function EditorCreateProjectAt(arg1:string,arg2:editor.FormatMode,arg3:string,arg4:string):Promise<editor.Project>;
 
-export function EditorDeleteNote(arg1:string,arg2:string):Promise<Array<editor.Note>>;
+export function EditorDeleteNote(arg1:string,arg2:string,arg3:boolean):Promise<Array<editor.Note>>;
 
-export function EditorGetBGM(arg1:string):Promise<main.EditorBGMConfig>;
+export function EditorDownloadFreeBGM(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:number):Promise<string>;
+
+export function EditorExportVideo(arg1:string,arg2:editor.ExportOptions):Promise<editor.ExportResult>;
+
+export function EditorGenerateClipCaptions(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean):Promise<Array<clips.CaptionLine>>;
+
+export function EditorGetAssetVault(arg1:boolean):Promise<Array<editor.VaultAsset>>;
+
+export function EditorGetBGM(arg1:string):Promise<editor.BGMConfig>;
+
+export function EditorGetClipIntel(arg1:string,arg2:string):Promise<editor.ClipIntel>;
 
 export function EditorGetDefaultProjectsDir():Promise<string>;
 
 export function EditorGetDraftPreviewURL(arg1:string,arg2:number):Promise<string>;
+
+export function EditorGetDraftStatus(arg1:string,arg2:number):Promise<editor.DraftStatus>;
+
+export function EditorGetExportDefaults(arg1:string,arg2:number):Promise<editor.ExportDefaults>;
 
 export function EditorGetHyperFramesStatus(arg1:string):Promise<editor.HyperFramesStatus>;
 
@@ -115,9 +135,13 @@ export function EditorGetProjectDir(arg1:string):Promise<string>;
 
 export function EditorInspectClipsProject(arg1:string):Promise<Array<main.EditorImportableClip>>;
 
+export function EditorLabelAssetVault():Promise<number>;
+
 export function EditorListProjects():Promise<Array<editor.Project>>;
 
 export function EditorListStyles():Promise<Array<editor.StyleProfile>>;
+
+export function EditorLoadBGMHistory(arg1:string):Promise<Array<editor.BGMHistoryItem>>;
 
 export function EditorLoadChat(arg1:string):Promise<Array<main.EditorChatMessage>>;
 
@@ -131,6 +155,8 @@ export function EditorLoadProject(arg1:string):Promise<editor.Project>;
 
 export function EditorPickBGM():Promise<string>;
 
+export function EditorPickExportPath(arg1:string,arg2:string):Promise<string>;
+
 export function EditorPickLocalClips():Promise<Array<editor.ClipItem>>;
 
 export function EditorPickNoteAttachment():Promise<string>;
@@ -139,9 +165,13 @@ export function EditorPickProjectDir(arg1:string):Promise<string>;
 
 export function EditorPullHyperFrames(arg1:string):Promise<number>;
 
+export function EditorRealignClipCaptions(arg1:string,arg2:string,arg3:string):Promise<Array<clips.CaptionLine>>;
+
 export function EditorRecordLearning(arg1:editor.LearningEntry):Promise<void>;
 
 export function EditorRegisterLocalMedia(arg1:string):Promise<string>;
+
+export function EditorRemoveBGMHistoryItem(arg1:string,arg2:string):Promise<Array<editor.BGMHistoryItem>>;
 
 export function EditorRemoveClip(arg1:string,arg2:string,arg3:string):Promise<editor.Project>;
 
@@ -155,7 +185,7 @@ export function EditorResolveBrief(arg1:string):Promise<string>;
 
 export function EditorResolveDirectorContext(arg1:string):Promise<string>;
 
-export function EditorSaveBGM(arg1:string,arg2:main.EditorBGMConfig):Promise<void>;
+export function EditorSaveBGM(arg1:string,arg2:editor.BGMConfig):Promise<void>;
 
 export function EditorSaveClipCaptions(arg1:string,arg2:string,arg3:Array<clips.CaptionLine>):Promise<void>;
 
@@ -163,11 +193,21 @@ export function EditorSaveProject(arg1:editor.Project):Promise<void>;
 
 export function EditorSaveStyle(arg1:editor.StyleProfile):Promise<void>;
 
+export function EditorSearchFreeBGM(arg1:string,arg2:string):Promise<Array<editor.FreeArchiveTrack>>;
+
 export function EditorSendBriefTurn(arg1:string,arg2:string,arg3:string,arg4:string,arg5:main.EditorLiveContext):Promise<main.EditorBriefTurnResult>;
+
+export function EditorSetHumorLevel(arg1:number):Promise<editor.StyleProfile>;
 
 export function EditorStartHyperFramesPreview(arg1:string):Promise<editor.HyperFramesStatus>;
 
 export function EditorSyncHyperFrames(arg1:string):Promise<number>;
+
+export function EditorToggleNoteLock(arg1:string,arg2:string,arg3:boolean):Promise<Array<editor.Note>>;
+
+export function EditorTriageClipCaptions(arg1:string,arg2:string,arg3:string,arg4:string):Promise<Array<clips.CaptionLine>>;
+
+export function EditorUpdateNote(arg1:string,arg2:editor.Note):Promise<Array<editor.Note>>;
 
 export function EnqueueProjectClipDownloads(arg1:string,arg2:Array<string>,arg3:number):Promise<clips.DownloadState>;
 
@@ -390,6 +430,8 @@ export function RetryClipDownload(arg1:string):Promise<clips.DownloadState>;
 export function RetryFailedClipDownloads():Promise<clips.DownloadState>;
 
 export function ReturnToDrafts(arg1:string,arg2:string):Promise<pipeline.Snapshot>;
+
+export function RevealInExplorer(arg1:string):Promise<void>;
 
 export function RevokeStudioGlobalPermission(arg1:string):Promise<Array<string>>;
 

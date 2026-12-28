@@ -13,6 +13,8 @@ interface UploadModalProps {
   open: boolean;
   pipeline: PipelineSnapshot;
   defaultEditor: string;
+  initialFiles?: LocalFileInfo[];
+  initialTarget?: PipelineTarget;
   onClose: () => void;
   onPickFiles: () => Promise<LocalFileInfo[]>;
   onBrowseFolders: (parentId: string) => Promise<DriveItem[]>;
@@ -39,6 +41,8 @@ export function UploadModal({
   open,
   pipeline,
   defaultEditor,
+  initialFiles,
+  initialTarget,
   onClose,
   onPickFiles,
   onBrowseFolders,
@@ -70,13 +74,15 @@ export function UploadModal({
     if (!open) return;
     setError('');
     setNotice('');
+    setFiles(initialFiles && initialFiles.length > 0 ? initialFiles : []);
+    setPipeTarget(initialTarget || 'dump');
     if (!selectedShortId && drafts.length > 0) {
       setSelectedShortId(drafts[0].shortId);
     }
     if (!selectedEditor && editorOptions.length > 0) {
       setSelectedEditor(editorOptions[0]);
     }
-  }, [open]);
+  }, [open, initialFiles, initialTarget]);
 
   if (!open) return null;
 

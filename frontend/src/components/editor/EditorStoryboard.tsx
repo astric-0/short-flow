@@ -131,6 +131,18 @@ export function EditorStoryboard({
                         <span className="text-[11px] font-medium truncate">{clip.label}</span>
                       </span>
                       <span className="flex items-center gap-1 shrink-0">
+                        {clip.intelStatus && (
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              clip.intelStatus === 'ready'
+                                ? 'bg-emerald-400'
+                                : clip.intelStatus === 'pending'
+                                  ? 'bg-amber-400 animate-pulse'
+                                  : 'bg-rose-400'
+                            }`}
+                            title={`Video Intel: ${clip.intelStatus}`}
+                          />
+                        )}
                         <span className="text-[9px] font-mono" style={{ color: 'var(--accent)' }}>
                           {clip.durationSec > 0 ? `${clip.durationSec.toFixed(1)}s` : '—'}
                         </span>

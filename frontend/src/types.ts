@@ -1517,6 +1517,13 @@ export interface ClipVideoSource {
   analyzedAt?: string;
 }
 
+export interface ClipWordTiming {
+  word: string;
+  startSec: number;
+  endSec: number;
+  confidence?: number;
+}
+
 export interface ClipCaptionLine {
   id: string;
   startSec: number;
@@ -1526,6 +1533,9 @@ export interface ClipCaptionLine {
   unclear?: boolean;
   emojis?: string[];
   confidence?: number;
+  words?: ClipWordTiming[];
+  effect?: string;
+  placement?: string;
 }
 
 export interface ClipItem {
@@ -1773,6 +1783,71 @@ export interface EditorClipItem {
   durationSec: number;
   transcript: string;
   framingPreset: string;
+  width?: number;
+  height?: number;
+  fps?: number;
+  hasAudio?: boolean;
+  intelStatus?: '' | 'pending' | 'ready' | 'error';
+}
+
+export interface EditorIntelProgressEvent {
+  projectId: string;
+  clipId: string;
+  stage: string;
+  status: 'pending' | 'ready' | 'error';
+  error?: string;
+}
+
+export type EditorExportPreset = '1080p30' | '1080p60' | '1440p60' | 'source';
+export type EditorExportQuality = 'fast' | 'balanced' | 'high';
+export type EditorExportEngine = 'hyperframes' | 'draft_copy';
+
+export interface EditorExportOptions {
+  engine: EditorExportEngine;
+  version: number;
+  outputPath: string;
+  preset: EditorExportPreset;
+  quality: EditorExportQuality;
+  exportSrt: boolean;
+}
+
+export interface EditorExportDefaults {
+  defaultOutputPath: string;
+  hasDraft: boolean;
+  draftPath?: string;
+  draftSizeBytes?: number;
+  hasWorkflowSpec: boolean;
+  hasHfWorkspace: boolean;
+  hasCaptions: boolean;
+  canExport: boolean;
+  disabledReason?: string;
+  aspect: string;
+  clipCount: number;
+}
+
+export interface EditorExportResult {
+  outputPath: string;
+  fileSizeBytes: number;
+  width: number;
+  height: number;
+  fps: number;
+  preset: EditorExportPreset;
+  quality: EditorExportQuality;
+  srtPath?: string;
+  srtLineCount?: number;
+  engine: EditorExportEngine;
+}
+
+export interface EditorExportProgressEvent {
+  projectId: string;
+  stage: string;
+  percent: number;
+  line?: string;
+  status: 'running' | 'done' | 'error' | 'canceled';
+  outputPath?: string;
+  srtPath?: string;
+  fileSize?: number;
+  error?: string;
 }
 
 export interface EditorScene {
@@ -1784,10 +1859,23 @@ export interface EditorScene {
 export interface EditorNote {
   id: string;
   timestampSec: number;
+  durationSec?: number;
   author: string;
   kind: string;
+  label?: string;
   text: string;
   assetPath?: string;
+  placement?: string;
+  scalePct?: number;
+  effect?: string;
+  removeBg?: boolean;
+  origin?: string;
+  locked?: boolean;
+  zoomScale?: number;
+  volume?: number;
+  muted?: boolean;
+  reason?: string;
+  suggestedQuery?: string;
   resolved: boolean;
   createdAt: string;
 }
@@ -1841,6 +1929,7 @@ export interface EditorStylePacing {
   preserveAwkwardSilence: boolean;
   hookPattern: string;
   endingStyle?: string;
+  humorLevel?: number;
 }
 
 export interface EditorVibePreset {
@@ -1874,6 +1963,16 @@ export interface EditorStyleMix {
   imports?: EditorStyleImport[];
 }
 
+export interface EditorEditScope {
+  cuts: boolean;
+  captions: boolean;
+  comments: boolean;
+  memes: boolean;
+  zooms: boolean;
+  sfx: boolean;
+  bgm: boolean;
+}
+
 export interface EditorProject {
   id: string;
   title: string;
@@ -1881,6 +1980,7 @@ export interface EditorProject {
   format: EditorFormatMode;
   brief: string;
   vibe: string;
+  scope?: EditorEditScope;
   scenes: EditorScene[];
   styleMix: EditorStyleMix;
   activeVersion: number;
@@ -1943,13 +2043,93 @@ export interface EditorChatOption {
   recommended?: boolean;
 }
 
+export interface EditorBGMSuggestion {
+  id: string;
+  title: string;
+  artist?: string;
+  source: 'local' | 'incompetech' | 'youtube_audio_library' | string;
+  assetPath?: string;
+  previewUrl?: string;
+  downloadUrl?: string;
+  license?: string;
+  attributionText?: string;
+  durationSec?: number;
+  mood?: string;
+  reason?: string;
+  startOffsetSec?: number;
+  volumeDb?: number;
+  searchQuery?: string;
+}
+
+export interface EditorFreeArchiveTrack {
+  id: string;
+  title: string;
+  artist: string;
+  length?: string;
+  durationSec: number;
+  genre?: string;
+  instruments?: string;
+  bpm?: number;
+  feel?: string;
+  description?: string;
+  mp3Url: string;
+  license: string;
+  attributionText: string;
+}
+
+export interface EditorCueSuggestion {
+  id: string;
+  kind: 'gif' | 'meme' | 'cutaway' | 'sfx' | string;
+  title: string;
+  assetPath?: string;
+  timestampSec: number;
+  durationSec?: number;
+  placement?: string;
+  reason?: string;
+  suggestedQuery?: string;
+}
+
 export interface EditorChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system' | string;
   text: string;
   options?: EditorChatOption[];
+  bgmSuggestions?: EditorBGMSuggestion[];
+  cueSuggestions?: EditorCueSuggestion[];
   timestamp: string;
   tag?: string;
+}
+
+export interface EditorBGMHistoryItem {
+  id: string;
+  title: string;
+  artist?: string;
+  source: 'local' | 'incompetech' | 'youtube_audio_library' | string;
+  assetPath?: string;
+  previewUrl?: string;
+  downloadUrl?: string;
+  license?: string;
+  attributionText?: string;
+  durationSec?: number;
+  bpm?: number;
+  mood?: string;
+  reason?: string;
+  volumeDb?: number;
+  searchQuery?: string;
+  addedAt?: string;
+}
+
+export interface EditorBGMSegment {
+  startSec: number;
+  endSec: number;
+  path: string;
+  name?: string;
+  volumeDb: number;
+  startOffsetSec?: number;
+  license?: string;
+  attributionText?: string;
+  artist?: string;
+  source?: string;
 }
 
 export interface EditorBGMConfig {
@@ -1958,6 +2138,16 @@ export interface EditorBGMConfig {
   volumeDb: number;
   enabled: boolean;
   notes?: string;
+  license?: string;
+  attributionText?: string;
+  artist?: string;
+  source?: string;
+  autoDuck?: boolean;
+  duckDepthDb?: number;
+  cutOnPunchline?: boolean;
+  startOffsetSec?: number;
+  integratedLufs?: number;
+  segments?: EditorBGMSegment[];
 }
 
 export interface EditorDirectorState {
@@ -1965,6 +2155,33 @@ export interface EditorDirectorState {
   doing?: string;
   next?: string;
   bgmRecommendation?: string;
+}
+
+export interface EditorDraftStatus {
+  rawPath?: string;
+  rawModTime?: string;
+  hfDraftPath?: string;
+  hfDraftModTime?: string;
+  hfStale: boolean;
+  isRawFallback: boolean;
+  reason?: string;
+}
+
+export interface EditorCaptionProgressEvent {
+  projectId: string;
+  clipId: string;
+  action: 'generate' | 'sync' | 'polish_text' | 'fix_unclear' | string;
+  phase: 'analyzing' | 'planning' | 'done' | 'error' | 'canceled' | string;
+  stage?: string;
+  percent?: number;
+  startedAt?: string;
+  detail: string;
+  stepIndex?: number;
+  totalSteps?: number;
+  lineCount?: number;
+  lines?: ClipCaptionLine[];
+  error?: string;
+  timestamp: string;
 }
 
 export interface EditorProgressEvent {
@@ -1976,6 +2193,9 @@ export interface EditorProgressEvent {
   understanding?: string;
   doing?: string;
   next?: string;
+  stepIndex?: number;
+  totalSteps?: number;
+  phase?: string;
   timestamp: string;
 }
 

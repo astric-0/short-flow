@@ -466,6 +466,74 @@ func (m *Manager) DownloadClip(
 	return saved, updated, err
 }
 
+// WhisperVocalFilter isolates speech frequencies and levels quiet/screamed vocal dynamics for Whisper+Silero VAD.
+const WhisperVocalFilter = "highpass=f=120,lowpass=f=7500,dynaudnorm=f=150:g=15:p=0.9"
+
+func extractMono16kWAV(ctx context.Context, ffmpegBin, srcMediaPath, afFilter string, hasSlice bool, startSec, durSec float64, outWAVPath string) error {
+	if strings.TrimSpace(ffmpegBin) == "" {
+		return errors.New("ffmpeg not found on PATH")
+	}
+	if hasSlice && durSec <= 0 {
+		return fmt.Errorf("invalid chunk duration %.2fs", durSec)
+	}
+	if err := os.MkdirAll(filepath.Dir(outWAVPath), 0o755); err != nil {
+		return err
+	}
+	tmpPath := outWAVPath + ".part.wav"
+	args := []string{"-y"}
+	if hasSlice {
+		if startSec < 0 {
+			startSec = 0
+		}
+		args = append(args, "-ss", fmt.Sprintf("%.3f", startSec))
+	}
+	args = append(args, "-i", filepath.Clean(srcMediaPath))
+	if hasSlice {
+		args = append(args, "-t", fmt.Sprintf("%.3f", durSec))
+	}
+	args = append(args, "-vn")
+	if strings.TrimSpace(afFilter) != "" {
+		args = append(args, "-af", afFilter)
+	}
+	args = append(args, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", tmpPath)
+	cmd := exec.CommandContext(ctx, ffmpegBin, args...)
+	configureCancelTreeKill(cmd)
+	var errBuf bytes.Buffer
+	cmd.Stderr = &errBuf
+	if err := cmd.Run(); err != nil {
+		_ = os.Remove(tmpPath)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("ffmpeg audio extract: %s", strings.TrimSpace(errBuf.String()))
+	}
+	if err := os.Rename(tmpPath, outWAVPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+// ExtractAudioFile16kMonoWAV atomically extracts a 16 kHz mono PCM WAV file directly from a local media file.
+func ExtractAudioFile16kMonoWAV(ctx context.Context, ffmpegBin, srcMediaPath, outWAVPath string) error {
+	return extractMono16kWAV(ctx, ffmpegBin, srcMediaPath, "", false, 0, 0, outWAVPath)
+}
+
+// ExtractAudioChunk16kMonoWAV atomically extracts a [startSec, startSec+durSec] slice as a 16 kHz mono PCM WAV.
+func ExtractAudioChunk16kMonoWAV(ctx context.Context, ffmpegBin, srcMediaPath string, startSec, durSec float64, outWAVPath string) error {
+	return extractMono16kWAV(ctx, ffmpegBin, srcMediaPath, "", true, startSec, durSec, outWAVPath)
+}
+
+// ExtractVocalFile16kMonoWAV extracts a bandpass-filtered, dynamically leveled 16 kHz mono WAV strictly for Whisper+VAD input.
+func ExtractVocalFile16kMonoWAV(ctx context.Context, ffmpegBin, srcMediaPath, outWAVPath string) error {
+	return extractMono16kWAV(ctx, ffmpegBin, srcMediaPath, WhisperVocalFilter, false, 0, 0, outWAVPath)
+}
+
+// ExtractVocalChunk16kMonoWAV extracts a vocal-isolated [startSec, startSec+durSec] WAV slice strictly for Whisper+VAD input.
+func ExtractVocalChunk16kMonoWAV(ctx context.Context, ffmpegBin, srcMediaPath string, startSec, durSec float64, outWAVPath string) error {
+	return extractMono16kWAV(ctx, ffmpegBin, srcMediaPath, WhisperVocalFilter, true, startSec, durSec, outWAVPath)
+}
+
 // ExtractClipAudioWAV extracts a 16 kHz mono WAV slice for Whisper/audio checks (from local MP4 if available, else yt-dlp).
 func ExtractClipAudioWAV(
 	ctx context.Context,
@@ -485,18 +553,7 @@ func ExtractClipAudioWAV(
 	if clip.VideoFileName != "" {
 		localMP4 := filepath.Join(proj.LocalDir, videosDirName, clip.VideoFileName)
 		if st, err := os.Stat(localMP4); err == nil && !st.IsDir() {
-			cmd := exec.CommandContext(ctx, tools.FFmpeg,
-				"-y", "-i", localMP4,
-				"-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
-				outWAVPath,
-			)
-			hideCommandWindow(cmd)
-			var errBuf bytes.Buffer
-			cmd.Stderr = &errBuf
-			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("ffmpeg audio extract: %s", strings.TrimSpace(errBuf.String()))
-			}
-			return nil
+			return ExtractAudioFile16kMonoWAV(ctx, tools.FFmpeg, localMP4, outWAVPath)
 		}
 	}
 	if tools.YtDlp == "" {
@@ -555,10 +612,13 @@ func DetectSilenceWindows(ctx context.Context, audioPath string, noiseDB string,
 	}
 	filter := fmt.Sprintf("silencedetect=noise=%s:d=%.2f", noiseDB, minDurSec)
 	cmd := exec.CommandContext(ctx, tools.FFmpeg, "-i", audioPath, "-af", filter, "-f", "null", "-")
-	hideCommandWindow(cmd)
+	configureCancelTreeKill(cmd)
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
 	_ = cmd.Run() // ffmpeg exits 0 on valid input; parse stderr below.
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 
 	var peaks []AudioPeak
 	var curStart float64

@@ -20,11 +20,17 @@ import type {
   ClipToolPaths,
   DriveItem,
   EditorBGMConfig,
+  EditorBGMHistoryItem,
   EditorBriefTurnResult,
   EditorChatMessage,
   EditorClipItem,
   EditorDirectorState,
+  EditorDraftStatus,
+  EditorExportDefaults,
+  EditorExportOptions,
+  EditorExportResult,
   EditorFormatMode,
+  EditorFreeArchiveTrack,
   EditorImportableClip,
   EditorHyperFramesStatus,
   EditorKinocutStatus,
@@ -215,6 +221,7 @@ export const api = {
   openLogsDir: (): Promise<void> => getApp().OpenLogsDir(),
   openCacheDir: (): Promise<void> => getApp().OpenCacheDir(),
   openPath: (target: string): Promise<void> => getApp().OpenPath(target),
+  revealInExplorer: (target: string): Promise<void> => getApp().RevealInExplorer(target),
   scanOBSWithDrive: (): Promise<OBSScanState> => getApp().ScanOBSWithDrive(),
   pickOBSLocalDir: (): Promise<OBSScanState> => getApp().PickOBSLocalDir(),
   getOBSMigrationInfo: (oldDriveFolderId: string): Promise<OBSMigrationInfo> =>
@@ -659,12 +666,16 @@ export const api = {
   editorListStyles: (): Promise<EditorStyleProfile[]> => getApp().EditorListStyles(),
   editorSaveStyle: (profile: EditorStyleProfile): Promise<void> =>
     getApp().EditorSaveStyle(profile),
+  editorSetHumorLevel: (level: number): Promise<EditorStyleProfile> =>
+    getApp().EditorSetHumorLevel(level),
   editorResolveBrief: (projectId: string): Promise<string> =>
     getApp().EditorResolveBrief(projectId),
   editorResolveDirectorContext: (projectId: string): Promise<string> =>
     getApp().EditorResolveDirectorContext(projectId),
   editorRecordLearning: (entry: EditorLearningEntry): Promise<void> =>
     getApp().EditorRecordLearning(entry),
+  editorGetDraftStatus: (projectId: string, version: number): Promise<EditorDraftStatus> =>
+    getApp().EditorGetDraftStatus(projectId, version),
   editorGetDraftPreviewURL: (projectId: string, version: number): Promise<string> =>
     getApp().EditorGetDraftPreviewURL(projectId, version),
   editorRenderVersion: (
@@ -673,6 +684,18 @@ export const api = {
     resume: boolean
   ): Promise<string> => getApp().EditorRenderVersion(projectId, version, resume),
   editorPickLocalClips: (): Promise<EditorClipItem[]> => getApp().EditorPickLocalClips(),
+  editorAnalyzeProjectIntel: (projectId: string, force = false): Promise<void> =>
+    getApp().EditorAnalyzeProjectIntel(projectId, force),
+  editorGetClipIntel: (projectId: string, clipId: string): Promise<any> =>
+    getApp().EditorGetClipIntel(projectId, clipId),
+  editorGetExportDefaults: (projectId: string, version: number): Promise<EditorExportDefaults> =>
+    getApp().EditorGetExportDefaults(projectId, version),
+  editorPickExportPath: (projectId: string, currentPath: string): Promise<string> =>
+    getApp().EditorPickExportPath(projectId, currentPath),
+  editorExportVideo: (projectId: string, opts: EditorExportOptions): Promise<EditorExportResult> =>
+    getApp().EditorExportVideo(projectId, opts as any),
+  editorCancelExport: (projectId: string): Promise<void> =>
+    getApp().EditorCancelExport(projectId),
   editorGetProjectDir: (projectId: string): Promise<string> =>
     getApp().EditorGetProjectDir(projectId),
   editorRegisterLocalMedia: (localPath: string): Promise<string> =>
@@ -691,6 +714,28 @@ export const api = {
   ): Promise<void> => getApp().EditorSaveClipCaptions(projectId, clipId, lines),
   editorLoadClipCaptions: (projectId: string, clipId: string): Promise<ClipCaptionLine[]> =>
     getApp().EditorLoadClipCaptions(projectId, clipId),
+  editorRealignClipCaptions: (
+    projectId: string,
+    clipId: string,
+    language = 'hinglish'
+  ): Promise<ClipCaptionLine[]> => getApp().EditorRealignClipCaptions(projectId, clipId, language),
+  editorGenerateClipCaptions: (
+    projectId: string,
+    clipId: string,
+    mode: string,
+    language: string,
+    resume = false
+  ): Promise<ClipCaptionLine[]> =>
+    getApp().EditorGenerateClipCaptions(projectId, clipId, mode, language, resume),
+  editorCancelClipCaptions: (projectId: string, clipId: string): Promise<void> =>
+    getApp().EditorCancelClipCaptions(projectId, clipId),
+  editorTriageClipCaptions: (
+    projectId: string,
+    clipId: string,
+    mode: string,
+    language: string
+  ): Promise<ClipCaptionLine[]> =>
+    getApp().EditorTriageClipCaptions(projectId, clipId, mode, language),
   editorLoadChat: (projectId: string): Promise<EditorChatMessage[]> =>
     getApp().EditorLoadChat(projectId),
   editorSendBriefTurn: (
@@ -705,14 +750,37 @@ export const api = {
     getApp().EditorClearChat(projectId),
   editorLoadDirectorState: (projectId: string): Promise<EditorDirectorState> =>
     getApp().EditorLoadDirectorState(projectId),
-  editorDeleteNote: (projectId: string, noteId: string): Promise<EditorNote[]> =>
-    getApp().EditorDeleteNote(projectId, noteId),
+  editorDeleteNote: (projectId: string, noteId: string, tombstone = true): Promise<EditorNote[]> =>
+    getApp().EditorDeleteNote(projectId, noteId, tombstone),
+  editorUpdateNote: (projectId: string, note: EditorNote): Promise<EditorNote[]> =>
+    getApp().EditorUpdateNote(projectId, note as any),
+  editorToggleNoteLock: (projectId: string, noteId: string, locked: boolean): Promise<EditorNote[]> =>
+    getApp().EditorToggleNoteLock(projectId, noteId, locked),
+  editorGetAssetVault: (force = false): Promise<any[]> =>
+    getApp().EditorGetAssetVault(force),
+  editorLabelAssetVault: (): Promise<number> =>
+    getApp().EditorLabelAssetVault(),
   editorPickNoteAttachment: (): Promise<string> => getApp().EditorPickNoteAttachment(),
   editorGetBGM: (projectId: string): Promise<EditorBGMConfig> =>
     getApp().EditorGetBGM(projectId),
   editorSaveBGM: (projectId: string, cfg: EditorBGMConfig): Promise<void> =>
     getApp().EditorSaveBGM(projectId, cfg),
   editorPickBGM: (): Promise<string> => getApp().EditorPickBGM(),
+  editorSearchFreeBGM: (query: string, mood = ''): Promise<EditorFreeArchiveTrack[]> =>
+    getApp().EditorSearchFreeBGM(query, mood),
+  editorDownloadFreeBGM: (
+    projectId: string,
+    trackUrl: string,
+    title: string,
+    artist: string,
+    attributionText: string,
+    volumeDb = -18,
+  ): Promise<string> =>
+    getApp().EditorDownloadFreeBGM(projectId, trackUrl, title, artist, attributionText, volumeDb),
+  editorLoadBGMHistory: (projectId: string): Promise<EditorBGMHistoryItem[]> =>
+    getApp().EditorLoadBGMHistory(projectId),
+  editorRemoveBGMHistoryItem: (projectId: string, id: string): Promise<EditorBGMHistoryItem[]> =>
+    getApp().EditorRemoveBGMHistoryItem(projectId, id),
   cancelTask: (id: string): Promise<boolean> => getApp().CancelTask(id),
   checkForUpdates: (): Promise<UpdateInfo> => getApp().CheckForUpdates(),
   applySelfUpdate: (): Promise<UpdateInfo> => getApp().ApplySelfUpdate(),

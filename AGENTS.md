@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Authoritative engineering guide for AI coding agents and developers working on **ShortFlow (`SHOW`)**.  
-Reflects the architecture, conventions, boundaries, UI design language, and hard-won lessons through **`v0.10.0`**.
+Reflects the architecture, conventions, boundaries, UI design language, and hard-won lessons through **`v0.12.0` (`SHOW-13`)**.
 
 ---
 
@@ -14,11 +14,12 @@ Reflects the architecture, conventions, boundaries, UI design language, and hard
 3. **Assets Library 2-Way Sync:** Recursive nested category sync with quiet `drafts/` gateway, cascading modes + explicit `2-Way` child overrides, batch categorization, and Universal Preview.
 4. **Clips Studio:** `yt-dlp` / `ffmpeg` / `ffprobe` / `whisper.cpp` local clip extraction, emoji-free spoken dialogue captions (`CaptionLine.Emojis` separated), downloads tab, and AI scout turns.
 5. **AI Studio (3-Pane):** Runtime protocol (`shortflow-studio`) with live AI Pulse (`understands` / `doing` / `next`), asset explorer, blueprint canvas, and dedicated workflow skills (`go-live-prep`, `packaging-only`, `thumbnail-only`).
-6. **AI Editor v1 (Kinocut 2.4.0 + HyperFrames Studio):**
-   - Modular 3-pane + collapsible bottom Storyboard editor with resizable handles, aspect ratio presets (`16:9`, `9:16`, `4:3`, `3:4`, `1:1`, Custom), and per-project location picker.
-   - Declarative **Kinocut 2.4.0** rendering (`versions/v<N>.workflow.json` → `cache/v<N>_draft.mp4`).
-   - Dedicated full-viewport **HyperFrames Studio** workspace tab powered by native embedded `@hyperframes/studio` + `@hyperframes/studio-server` Node sidecar proxied via Wails' `AssetServer.Handler`.
-   - Zero-token **hybrid two-way sync** between Kinocut and HyperFrames in pure Go.
+6. **AI Editor v1 → v2 (Kinocut 2.4.0 + HyperFrames Studio + Video Understanding & Blueprint):**
+   - Modular 3-pane + collapsible bottom Storyboard editor with dual-profile (`landscape`/`portrait`) resizable handles, aspect ratio presets (`16:9`, `9:16`, `4:3`, `3:4`, `1:1`, Custom), **Edit Scope** category toggles (`Cuts`, `Captions`, `Comments`, `Memes`, `Zooms`, `SFX`, `BGM`), and 4-level Humor Dial (`4=Roast`).
+   - Video understanding & **Blueprint Board** (`EditorBlueprintBoard.tsx`, `blueprint.go`): automated FFmpeg audio peaks/silence + contact sheets (`intel.go`), `Vault` meme/GIF matching + transparent cutout caching (`vault.go`, `gif_cutout.go`), non-overlapping comment lanes (`comment_layout.go`), Incompetech BGM catalog + envelope mixing (`bgm_*.go`), and disabled-by-scope Blueprint state.
+   - Speech-synced captions (`internal/clips/`): `ai_only` (`AI Audio (Hinglish)`) default with runtime CPU/RAM capacity scaling (`hwcap*.go`), vocal-conditioned Whisper + Silero VAD (`-vt 0.30`, `-mc 64`, `-pp`, `#4046` token-rebase guard), adaptive silence alignment (`align.go`), surgical unclear repair (`captions_triage.go`), 1-click line audition, `Continue from MM:SS` resume, and collapsible CC Search & Replace.
+   - Declarative **Kinocut 2.4.0** rendering (`versions/v<N>.workflow.json`) and **HyperFrames Studio** (`@hyperframes/studio` + `@hyperframes/studio-server` proxy + `export.go` presets).
+   - Zero-token **hybrid two-way sync** between JSON project state (`project.json`, `captions/*.json`, `notes.json`, `bgm.json`) and HyperFrames (`cache/hf/index.html`).
 7. **Notes, Skills Sync & Skill Studio:** Local/Drive creator notes, cross-agent skill pack maintenance, and in-app skill authoring.
 8. **GitHub Releases Self-Updater:** Verified PE `MZ` + `SHA-256` binary updates respecting Windows `SingleInstanceLock`.
 
@@ -30,7 +31,7 @@ Reflects the architecture, conventions, boundaries, UI design language, and hard
 | File | Purpose |
 |---|---|
 | `main.go` | Wails v2 frameless window (`1180x760`, min `900x600`), `SingleInstanceLock` (`short-flow-astric-0-single-instance`), `//go:embed all:frontend/dist` (`var assets embed.FS`), `AssetServer.Handler: app.studioProxyHandler()` |
-| `app.go` | `var AppVersion = "0.10.0"`, core `App` struct, lifecycle (`startup`/`shutdown`), bootstrap, Shorts pipeline, OBS, Assets (`assetsync` alias), updater, window controls |
+| `app.go` | `var AppVersion = "0.12.0"` (bumped per release), core `App` struct, lifecycle (`startup`/`shutdown`), bootstrap, Shorts pipeline, OBS, Assets (`assetsync` alias), updater, window controls |
 | `app_clips.go` | Clips Studio bindings (scout, download, transcribe, Whisper install, local clips) |
 | `app_editor.go` | AI Editor bindings (`Editor*Project*`, `EditorRenderVersion`, `EditorSendBriefTurn`, `Editor*HyperFrames*`, `EditorSyncHyperFrames`, `EditorPullHyperFrames`, BGM, notes, styles, Kinocut status) |
 | `app_notes.go` | Notes bindings |
@@ -45,9 +46,9 @@ Reflects the architecture, conventions, boundaries, UI design language, and hard
 | `internal/ai/` | Agent-agnostic CLI/ACP runner (`stdin` prompt, `CREATE_NO_WINDOW`, process-tree kill, live NDJSON step events, passive watcher) |
 | `internal/assets/` | Recursive Assets scan, `drafts/` inbox, cascading pins + `PinTwoWay` (`"2way"`), `MoveItemsToCategory`, `PreparePreview` |
 | `internal/cache/` | Bounded LRU cache (`cache/<short-slug>/` & `cache/assets_preview/`) keyed on `(fileId, modTime, sizeBytes)` |
-| `internal/clips/` | `yt-dlp` auth/downloads, `ffmpeg`/`ffprobe`, `whisper.cpp` installer (`ggml-org/whisper.cpp`), pure-dialogue caption sanitization |
+| `internal/clips/` | `yt-dlp` auth/downloads, `ffmpeg`/`ffprobe`, `whisper.cpp` + Silero VAD installer & vocal prep, pure-dialogue captions (`captions_gen.go`, `captions_triage.go`, `align.go`), runtime CPU/RAM capacity scaling (`hwcap*.go`), downloads tab, and AI scout turns |
 | `internal/drive/` | `Client` interface, Google Drive v3 client, loopback PKCE OAuth (`client_secret.json`) |
-| `internal/editor/` | Modular AI Editor backend: `types.go`, `service.go`, `drafts.go`, `index.go`, `state_files.go`, `styles.go`, `kinocut.go`, `hyperframes.go`, `hidecmd_windows.go`, `hidecmd_other.go`, `editor_test.go` |
+| `internal/editor/` | Modular AI Editor backend: `types.go`, `service.go`, `drafts.go`, `index.go`, `state_files.go`, `styles.go`, `kinocut.go`, `hyperframes.go`, `intel.go`, `blueprint.go`, `vault.go`, `gif_cutout.go`, `comment_layout.go`, `bgm_catalog.go`, `bgm_envelope.go`, `bgm_history.go`, `export.go`, `hidecmd_*.go` |
 | `internal/logs/` | Daily file logger |
 | `internal/media/` | Loopback `127.0.0.1:0` HTTP `206` Range server (`http.ServeContent`), per-launch token, MIME fallbacks (`RegisterSafe("editor", key, outPath)`) |
 | `internal/notes/` | Local/Drive creator notes cards, sections, copy blocks, images |
@@ -68,7 +69,7 @@ Reflects the architecture, conventions, boundaries, UI design language, and hard
 | `studio-server/server.mjs` | Local Node.js (`@hono/node-server` + `hono` + `@hyperframes/studio-server` + `@hyperframes/core/compiler`) sidecar serving embedded `<StudioApp />` API routes, `/api/runtime.js`, bare `GET /api/projects/:id/files`, and `studio-http.log` diagnostics. **Loaded from disk at runtime** (JS-only changes require restarting the app, not recompiling Go). |
 | `studio-server/photopea.mjs`, `photopea-shim.mjs` | Persistent Photopea HTTP/WebSocket + StreamableHTTP `/mcp` daemon (`photopea.mjs`) and `agy` stdio-to-HTTP shim (`photopea-shim.mjs`). **Loaded from disk at runtime.** |
 | `skills/` | `embed.go` (`//go:embed`) bundles updater-managed `SKILL.md` files for `short-flow`, `short-flow-channel-audit`, `short-flow-skill-maintainer`, `short-flow-asset-organizer`, `shortflow-studio`, `shortflow-go-live-prep`, `shortflow-packaging-only`, `shortflow-thumbnail-only`, and `shortflow-ai-editor`, plus seed-once `short-flow/channel-profile.md`. |
-| `frontend/src/` | React 19 + TypeScript + Tailwind v4 UI: `api.ts`, `types.ts`, `style.css`, `hooks/useVideoScrubKeys.ts`, `wailsjs/` (generated by `wails generate module`), and modular `components/` (including `StudioPhotopeaHost.tsx`, `studioRoles.ts`, and `components/editor/{EditorMediaBin,EditorModals,EditorPreviewPane,EditorRightPane,EditorStoryboard,EditorTopBar,helpers,useEditorLayout}`). |
+| `frontend/src/` | React 19 + TypeScript + Tailwind v4 UI: `api.ts`, `types.ts`, `style.css`, `hooks/useVideoScrubKeys.ts`, `wailsjs/` (generated by `wails generate module`), and modular `components/` (including `StudioPhotopeaHost.tsx`, `studioRoles.ts`, and `components/editor/{EditorAssetSwapModal,EditorBlueprintBoard,EditorExportModal,EditorMediaBin,EditorModals,EditorPreviewPane,EditorPulse,EditorRightPane,EditorStoryboard,EditorTopBar,helpers,useAudioAudition,useEditorLayout}`) |
 | `SPEC.md` | Authoritative technical architecture & persistence specification |
 
 ---
@@ -91,7 +92,7 @@ Always use **Windows PowerShell 5.1 syntax**: use **`npm.cmd`** (not `npm`) and 
   ```
 - **Build production Windows executable** (bump `AppVersion` in `app.go` and match `-ldflags`):
   ```powershell
-  Set-Location C:\Code\short-flow; wails build -s -trimpath -ldflags "-X main.AppVersion=0.10.0"
+  Set-Location C:\Code\short-flow; wails build -s -trimpath -ldflags "-X main.AppVersion=0.12.0"
   ```
 - **Install/update `studio-server` dependencies** (if `studio-server/package.json` changes):
   ```powershell

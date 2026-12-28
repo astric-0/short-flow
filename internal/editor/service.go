@@ -165,6 +165,10 @@ func (s *Service) SaveStyleProfile(sp StyleProfile) error {
 func (s *Service) LoadStyleProfile(id string) (StyleProfile, error) {
 	var sp StyleProfile
 	err := readJSON(filepath.Join(s.skillDir, "styles", id+".json"), &sp)
+	if err == nil && sp.ID == "channel-dna" && sp.Constants.Captions.YPositionPct == 62 {
+		sp.Constants.Captions.YPositionPct = 76
+		_ = s.SaveStyleProfile(sp)
+	}
 	return sp, err
 }
 

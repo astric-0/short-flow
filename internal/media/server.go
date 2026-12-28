@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -29,10 +30,11 @@ type QAGridFunc func(srcPath string) (string, error)
 type Server struct {
 	mu            sync.RWMutex
 	token         string
-	baseURL       string
-	thumbBaseURL  string
-	qaGridURL     string
-	files         map[string]string
+	baseURL        string
+	thumbBaseURL   string
+	qaGridURL      string
+	proxyAudioBase string
+	files          map[string]string
 	driveHints    map[string]string
 	thumbFailAt   map[string]time.Time
 	thumbInflight map[string]*thumbFlight
@@ -65,10 +67,11 @@ func Start() (*Server, error) {
 	addr := ln.Addr().String()
 	s := &Server{
 		token:         token,
-		baseURL:       fmt.Sprintf("http://%s/media/%s", addr, token),
-		thumbBaseURL:  fmt.Sprintf("http://%s/thumb/%s", addr, token),
-		qaGridURL:     fmt.Sprintf("http://%s/studio/qa-grid", addr),
-		files:         make(map[string]string),
+		baseURL:        fmt.Sprintf("http://%s/media/%s", addr, token),
+		thumbBaseURL:   fmt.Sprintf("http://%s/thumb/%s", addr, token),
+		qaGridURL:      fmt.Sprintf("http://%s/studio/qa-grid", addr),
+		proxyAudioBase: fmt.Sprintf("http://%s/proxy-audio/%s", addr, token),
+		files:          make(map[string]string),
 		driveHints:    make(map[string]string),
 		thumbFailAt:   make(map[string]time.Time),
 		thumbInflight: make(map[string]*thumbFlight),
@@ -79,6 +82,7 @@ func Start() (*Server, error) {
 	mux.HandleFunc("/media/", s.handleMedia)
 	mux.HandleFunc("/thumb/", s.handleDriveThumb)
 	mux.HandleFunc("/studio/qa-grid", s.handleQAGrid)
+	mux.HandleFunc("/proxy-audio/", s.handleProxyAudio)
 	s.srv = &http.Server{Handler: mux}
 
 	go func() {
@@ -278,6 +282,78 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, filepath.Base(path), info.ModTime(), f)
+}
+
+// ProxyAudioURL returns the loopback streaming proxy URL for an allowlisted Incompetech MP3.
+func (s *Server) ProxyAudioURL(mp3URL string) string {
+	if s == nil || !isAllowlistedProxyAudioURL(mp3URL) {
+		return ""
+	}
+	return s.proxyAudioBase + "?url=" + url.QueryEscape(strings.TrimSpace(mp3URL))
+}
+
+func isAllowlistedProxyAudioURL(raw string) bool {
+	const prefix = "https://incompetech.com/music/royalty-free/mp3-royaltyfree/"
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, prefix) || strings.Contains(trimmed, "..") {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "incompetech.com") {
+		return false
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	rest := strings.TrimPrefix(trimmed, prefix)
+	return rest != "" && !strings.ContainsAny(rest, `/\`)
+}
+
+func (s *Server) handleProxyAudio(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	expectedPrefix := "/proxy-audio/" + s.token
+	if r.URL.Path != expectedPrefix && r.URL.Path != expectedPrefix+"/" {
+		http.NotFound(w, r)
+		return
+	}
+	target := strings.TrimSpace(r.URL.Query().Get("url"))
+	if !isAllowlistedProxyAudioURL(target) {
+		http.Error(w, "forbidden audio source", http.StatusForbidden)
+		return
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if rng := r.Header.Get("Range"); rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	client := &http.Client{Timeout: 45 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Accept-Ranges", "bytes")
+	if cl := resp.Header.Get("Content-Length"); cl != "" {
+		w.Header().Set("Content-Length", cl)
+	}
+	if cr := resp.Header.Get("Content-Range"); cr != "" {
+		w.Header().Set("Content-Range", cr)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
 }
 
 func (s *Server) handleDriveThumb(w http.ResponseWriter, r *http.Request) {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"short-flow/internal/ai"
 	assetsync "short-flow/internal/assets"
 	"short-flow/internal/cache"
@@ -26,6 +27,7 @@ import (
 	"short-flow/internal/updater"
 	"short-flow/internal/window"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -113,14 +115,29 @@ type App struct {
 	tasks       *tasks.Tracker
 	logs        *logs.Logger
 	lookPath    func(string) (string, error)
-	pickDir     func(title, defaultDir string) (string, error)
-	pickFile    func(title string) (string, error)
-	pickFiles   func(title string) ([]string, error)
-	openPath    func(path string) error
-	openBrowser func(url string) error
-	driveClient func(ctx context.Context) (drive.Client, error)
-	agentRunner ai.Runner
-	emitEvents  func(event string, payload any)
+	pickDir       func(title, defaultDir string) (string, error)
+	pickFile      func(title string) (string, error)
+	pickFiles     func(title string) ([]string, error)
+	saveFile      func(title, defaultDir, defaultFilename string, filters []runtime.FileFilter) (string, error)
+	openPath      func(path string) error
+	openBrowser   func(url string) error
+	driveClient   func(ctx context.Context) (drive.Client, error)
+	agentRunner   ai.Runner
+	emitEvents    func(event string, payload any)
+	exportMu       sync.Mutex
+	exportCancels  map[string]context.CancelFunc
+	clipWorkMu     sync.Mutex
+	wavLocks       map[string]*sync.Mutex
+	captionLocks   map[string]*sync.Mutex
+	projectSaveMu  sync.Mutex
+	captionMu      sync.Mutex
+	captionRunSeq  int64
+	captionCancels map[string]captionCancelEntry
+}
+
+type captionCancelEntry struct {
+	runID  int64
+	cancel context.CancelFunc
 }
 
 type appDeps struct {
@@ -130,6 +147,7 @@ type appDeps struct {
 	pickDir       func(title, defaultDir string) (string, error)
 	pickFile      func(title string) (string, error)
 	pickFiles     func(title string) ([]string, error)
+	saveFile      func(title, defaultDir, defaultFilename string, filters []runtime.FileFilter) (string, error)
 	openPath      func(path string) error
 	openBrowser   func(url string) error
 	driveClient   func(ctx context.Context) (drive.Client, error)
@@ -199,14 +217,16 @@ func newAppWithDeps(d appDeps) (*App, error) {
 		media:       mediaSrv,
 		logs:        logger,
 		lookPath:    d.lookPath,
-		pickDir:     d.pickDir,
-		pickFile:    d.pickFile,
-		pickFiles:   d.pickFiles,
-		openPath:    d.openPath,
-		openBrowser: d.openBrowser,
-		driveClient: d.driveClient,
-		agentRunner: d.agentRunner,
-		emitEvents:  d.emitEvents,
+		pickDir:       d.pickDir,
+		pickFile:      d.pickFile,
+		pickFiles:     d.pickFiles,
+		saveFile:      d.saveFile,
+		openPath:      d.openPath,
+		openBrowser:   d.openBrowser,
+		driveClient:   d.driveClient,
+		agentRunner:   d.agentRunner,
+		emitEvents:    d.emitEvents,
+		exportCancels: make(map[string]context.CancelFunc),
 	}
 	mediaSrv.SetDriveThumbnailHandler(func(ctx context.Context, fileID, hintURL, version string) ([]byte, string, error) {
 		cacheRoot := a.settings.Get().CacheDir
@@ -450,6 +470,16 @@ func (a *App) startup(ctx context.Context) {
 					{DisplayName: "Video & Media Files", Pattern: "*.mp4;*.mov;*.mkv;*.webm;*.m4v;*.wav;*.mp3;*.png;*.jpg;*.jpeg"},
 					{DisplayName: "All Files (*.*)", Pattern: "*.*"},
 				},
+			})
+		}
+	}
+	if a.saveFile == nil {
+		a.saveFile = func(title, defaultDir, defaultFilename string, filters []runtime.FileFilter) (string, error) {
+			return runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+				Title:            title,
+				DefaultDirectory: defaultDir,
+				DefaultFilename:  defaultFilename,
+				Filters:          filters,
 			})
 		}
 	}
@@ -1852,6 +1882,25 @@ func (a *App) OpenCacheDir() error {
 // OpenPath opens/highlights a local cached file or directory in Explorer.
 func (a *App) OpenPath(target string) error {
 	return a.openPath(target)
+}
+
+// RevealInExplorer highlights a file in Windows Explorer (or opens its folder elsewhere).
+func (a *App) RevealInExplorer(target string) error {
+	clean := filepath.Clean(strings.TrimSpace(target))
+	if clean == "" || clean == "." {
+		return errors.New("target path is empty")
+	}
+	abs, err := filepath.Abs(clean)
+	if err != nil {
+		abs = clean
+	}
+	if goruntime.GOOS == "windows" {
+		if info, sErr := os.Stat(abs); sErr == nil && !info.IsDir() {
+			cmd := exec.Command("explorer.exe", "/select,"+abs)
+			return cmd.Start()
+		}
+	}
+	return a.openPath(abs)
 }
 
 // OpenExternalURL opens a Google Drive folder or external link in the user's default browser.

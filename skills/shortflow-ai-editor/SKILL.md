@@ -89,9 +89,41 @@ Before writing the workflow spec, present a concise bullet plan to the user show
 - Which specific traits are being borrowed from **@Reference** (if any).
 - Any new memes/GIFs/SFX being staged into `assets/drafts/`.
 
-### 3. Batch Declarative Rendering (Avoid Tool Spam)
-- Inspect source clips with `video_info`, then emit a single declarative Kinocut workflow JSON saved to `versions/vN.workflow.json` using symbolic workspace refs (`@sources.`, `@work/`, `@outputs.`).
-- **Fast Drafts:** Render interactive review cuts (`cache/vN_draft.mp4`) at **720p fast preset** so iteration takes seconds.
+### 2b. Video Intel Digest & Visual Contact-Sheet Inspection (Do This First!)
+ShortFlow automatically extracts cached **Video Intel** (`cache/intel/<clipId>.json`) and **4x4 visual contact-sheet JPGs** (`cache/intel/sheets/<clipId>_*.jpg`) for every clip:
+- **Read the Video Intel Digest first:**
+  - `top_silences`: Dead-air windows — prime candidates for jump-cuts or intentional comedic pauses (`preserveAwkwardSilence`).
+  - `top_audio_peaks`: High-RMS hype/laugh/reaction moments — prime candidates for emphasis captions, punch-in zooms, or SFX hits.
+  - `scene_cuts_sample`: Natural visual cut points and pacing beats.
+- **Inspect contact-sheet JPGs visually:** Use your file-read tool on the listed `contact_sheet` `.jpg` paths BEFORE placing reactions, zooms, captions, or comedic notes so you actually see framing, facecam position, and on-screen action.
+- **Long-format videos (`16:9`, >2,500 chars transcript):** Do NOT ask for the full transcript in chat. Read `cache/intel/<clipId>.json` or `captions/<clipId>.json` around candidate peak/silence timestamps to verify exact dialogue.
+- **Format-aware pacing:**
+  - `9:16` Shorts: tight cold-open hook (`0–3s`), max 1 meme/GIF every `6–10s` (never back-to-back), clear YouTube Shorts safe zones (`top 12%`, `right 16%`, `bottom 24%`).
+  - `16:9` Long-form: sparse, earned pattern interrupts every `30–90s`; let clean gameplay/commentary breathe between beats.
+
+- **Turn-1 Timing Rule (Silence Windows vs. Captions):** Inspect `speech_windows (silencedetect)` in Video Intel BEFORE setting `prep_cut` bounds or kinetic effects. If `### Artifact State` warns that captions start during opening silence (or lines drift from `speech_windows`), fix all line timestamps directly in your JSON response via `captionOffsetMs` or per-line `captionUpdates[]` (`startSec`, `endSec`, `offsetMs`) — NEVER run ad-hoc Python scripts to rewrite `captions/*.json`, and extend `prep_cut.end` to cover the last spoken island cleanly.
+
+### 2c. Semantic Asset Vault, Blueprint Cues & Tombstones
+- **Use the Vault Digest:** Check `### Available Meme / GIF / SFX / BGM Vault` for real local `assetPath`s. Always match `meaning` and `bestUsedWhen` to the beat — NEVER guess from generic filenames like `download (1).gif`.
+- **Inspect unlabeled memes visually:** If a Vault item has `(unlabeled; inspect thumb ...)` and might fit the beat, read its `vault_thumbs/*.jpg` strip with your file-read tool and return `vaultAnnotations` in your JSON so ShortFlow caches its meaning for future turns.
+- **Active Edit Scope (Strict Session Boundaries):** ShortFlow supplies `### Active Edit Scope` showing which categories (`Cuts`, `Captions`, `Comments`, `Memes`, `Zooms`, `SFX`, `BGM`) are ENABLED vs DISABLED for this session. Strictly omit notes, suggestions, `captionUpdates`, `bgmSuggestions`, and `workflowSpec` cuts for any DISABLED category. When `Cuts` is DISABLED, keep clips uncut (`workflowSpec: null`). If the user explicitly asks for a DISABLED feature (such as BGM while BGM is unchecked), politely remind them it is currently off in Edit Scope (top-left panel) and ask them to enable it instead of emitting suggestions for it.
+- **Humorous Editor Commentary (`kind: "comment"`), Size & Separation (`label` / `text` / `reason`):** Respect the active **Humor Dial** (`1=Chill`, `2=Witty`, `3=Sarcastic`, `4=Roast`, where `4=Roast` means sharp deadpan Hinglish editor-vs-creator roasts calling out whiffs, karma moments, and overconfident callouts while staying YouTube-safe). Include **2–4 punchy, witty viewer-facing `comment` cues** per 30–60s Short (`<= 7` words, using `*word*` for yellow emphasis), varying top-zone `placement` (`"auto"`, `"top-left"`, `"top-right"`, `"center-top"`). Keep `"label"` as a short Blueprint card title (`"Karma roast"`, never shown on video), `"text"` strictly as the viewer-facing on-screen comment, `"reason"` as your internal creative note, and optional `"scalePct"` (`40`–`160`, default `100`) to size GIFs/comments cleanly. Set `"replaceComments": true` when rewriting comments so old unlocked comments don't stack. NEVER put internal editing instructions (like `"Cold-open trim"`) in `comment` or `overlay` `text`.
+- **Kinetic Dramatic Typography (`captionUpdates[]` + Black/White/Yellow Palette):** Captions strictly use **Black (`#000000`)**, **White (`#FFFFFF`)**, and **Yellow (`#FFE14D`)** only (zero neon/pink/cyan). Tag peak beats (~15–25% of lines) via `captionUpdates[]` (`clipId`, `lineId`, `effect`, `placement`) using `effect`: `"standard" | "countdown" | "repeat_scatter" | "scream_escalate" | "slam" | "whisper"`, and optional `placement`: `"lower-center" | "lower-left" | "lower-right"`.
+- **Selective GIF Background Removal (`"removeBg": true`):** Set `"removeBg": true` selectively on reaction/character/explosion GIFs that have clean solid backgrounds so they float as stickers — never on full-scene narrative memes.
+- **No Unrequested BGM Spam & Clean Captions:** If active BGM is already enabled and the user did NOT ask for music (e.g. `"Render v1 Draft"` or caption/cut tweaks), return `"bgmSuggestions": []`. Never write `[overlapping / unclear]`, `[inaudible]`, or bracketed meta-tags into captions.
+- **Never fabricate file paths:** If no Vault asset fits the beat, leave `assetPath` empty and set `"suggestedQuery"` (e.g. `"vine boom sfx"` or `"awkward monkey puppet gif"`) so the creator sees a `Needs Asset` slot.
+- **Respect Locked Cues & Tombstones:** Never modify or remove any cue listed under `### Locked Timeline Cues`, and never re-add any cue/asset listed under `### Removed / Excluded Assets`.
+- **Respect Stream Overlays:** Check contact sheets for existing facecams or stream widgets (e.g. Bongo Cat / alerts) before choosing `placement` (`top-left`, `top-right`, `center-top`, `full`).
+- **BGM & Cue Suggestions (`bgmSuggestions` & `cueSuggestions`):**
+  - **Inspect `musical_pacing_profile` first:** Check `speechDensityPct`, `sceneCutsPerMin`, `peakCount`, `suggestedBPMRange`, and `duckingHint` in Video Intel before picking BGM.
+  - When recommending BGM, populate `bgmSuggestions` with 2–3 tracks. Prioritize verified local `[bgm]` Vault tracks (`source: "local"`, exact `assetPath`), or pick from `### Verified Free-Archive BGM Catalog` (`source: "incompetech"`). You can also grep/search the full local `incompetech_index.tsv` (`Title | Feel | BPM | DurationSec | Instruments`) in the attached cache directory when none of the top digest tracks match the exact vibe. Only use `source: "youtube_audio_library"` if neither local nor Incompetech fits.
+  - Set `startOffsetSec` when recommending tracks with slow intros on fast `9:16` Shorts (ShortFlow also auto-probes quiet intros via `silencedetect`), and for long `16:9` multi-scene videos you can recommend multi-act `bgmSegments` (`startSec`, `endSec`, `title`, `mood`, `volumeDb`).
+  - Use `cueSuggestions` for optional 1-click GIF/meme/SFX/cutaway ideas the creator can audition and add to `Blueprint`.
+
+### 3. Batch Declarative Rendering (No Direct CLI Shortcuts)
+- **STRICTLY FORBIDDEN:** Never execute `kino`, `kino.exe`, `kinocut`, `hyperframes`, or `ffmpeg` directly via shell/terminal commands during an AI Director turn, and never manually `Copy-Item` into `versions/sources/`.
+- ShortFlow injects ground-truth artifact paths and probed durations under `### Artifact State (Ground Truth)` and **automatically stages** `sources/v<N>_base.mp4` inside `versions/` from the project's primary clip whenever referenced by `workflowSpec.sources.*.path`. Always trust those probed durations (`rawDur` vs. `hfDur`, `Captions Range`) and return `workflowSpec` + `shouldRender: true` so ShortFlow runs Kinocut raw prep -> HyperFrames sync -> lock-free `cache/vN_hf_draft_<ts>.mp4` automatically.
+- Emit a single declarative Kinocut workflow JSON saved via `workflowSpec` using symbolic workspace refs (`@sources.`, `@work/`, `@outputs.`), rendering **raw prep** (`versions/out/vN_draft.mp4` / `cache/vN_raw.mp4`) so HyperFrames can composite all captions, GIFs, comments, zooms, and BGM.
 - **Final Export:** Render full **1080p high quality** only when the user approves the cut for export to ShortFlow's `Drafts/` or `ToBeUploaded/` pipeline.
 - **Long-Form Scaling:** For `16:9` multi-scene projects, plan and render one Scene/Chapter at a time before concatenating.
 
@@ -112,8 +144,8 @@ Before writing the workflow spec, present a concise bullet plan to the user show
 ## MODE B (HYBRID): Kinocut + HyperFrames Visual Layer
 
 When building Shorts or Long-Form edits with expressive captions, memes, titles, or transitions:
-1. **Kinocut / FFmpeg (Raw Media Prep):** Use Kinocut for dead-air removal, loudness normalization (`-14 LUFS`), BGM ducking, and 9:16 facecam/gameplay framing.
-2. **HyperFrames (`<projectDir>/cache/hf/`):** Use HyperFrames for all visual polish—kinetic word-by-word captions, animated memes/GIFs, titles, and shader transitions.
+1. **Kinocut / FFmpeg (Raw Media Prep ONLY):** Use Kinocut strictly for dead-air cuts, trims, speedups, loudness normalization (`-14 LUFS`), and `9:16` facecam/gameplay reframing. Do **NOT** use `op: "burn_in"` captions or mix BGM in Kinocut.
+2. **HyperFrames (`<projectDir>/cache/hf/` — Single Visual & Audio Compositor):** HyperFrames owns all captions, GIFs, editor commentary (`comment`), `#sf-camera` zooms, SFX, and auto-ducked BGM.
    - Pull from the ~450 ready-made visual blocks (`npx hyperframes add <item>`) before hand-coding complex animations.
    - When `### Live Studio Context` is present in the prompt, trust it first (zero extra CLI calls): resolve `"here"` / `"now"` / `"this moment"` to `playheadSec` and `"this"` / `"selected"` / `"that element"` to `selectedElement` (`hfId` / `selector` / `sourceFile`) inside `<projectDir>/cache/hf/`.
    - Only fall back to `npx hyperframes preview --context --json --context-fields selection` if `### Live Studio Context` is absent or lacks `selectedElement`.
