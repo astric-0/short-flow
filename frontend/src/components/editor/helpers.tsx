@@ -1,8 +1,142 @@
 import React from 'react';
+import type { EditorEditScope, EditorNote, EditorProject } from '../../types';
 
 export type LeftTab = 'clips' | 'assets';
-export type RightTab = 'chat' | 'notes' | 'captions' | 'tweaks';
+export type RightTab = 'chat' | 'notes' | 'captions' | 'music' | 'tweaks';
 export type PlayerTab = 'draft' | 'clip' | 'studio';
+
+export const DEFAULT_EDIT_SCOPE: EditorEditScope = {
+  cuts: true,
+  captions: true,
+  comments: true,
+  memes: true,
+  zooms: true,
+  sfx: true,
+  bgm: true,
+};
+
+export const EDIT_SCOPE_ITEMS: { key: keyof EditorEditScope; label: string; shortLabel: string }[] = [
+  { key: 'cuts', label: 'Cuts / Trims', shortLabel: 'Cuts' },
+  { key: 'captions', label: 'Captions (CC)', shortLabel: 'CC' },
+  { key: 'comments', label: 'Comments', shortLabel: 'Comments' },
+  { key: 'memes', label: 'Memes / GIFs', shortLabel: 'Memes' },
+  { key: 'zooms', label: 'Zooms', shortLabel: 'Zooms' },
+  { key: 'sfx', label: 'SFX', shortLabel: 'SFX' },
+  { key: 'bgm', label: 'BGM', shortLabel: 'BGM' },
+];
+
+export const EDIT_SCOPE_PRESETS: { id: string; label: string; scope: EditorEditScope }[] = [
+  {
+    id: 'full',
+    label: 'Full',
+    scope: { ...DEFAULT_EDIT_SCOPE },
+  },
+  {
+    id: 'cc_comments',
+    label: 'CC + Comments',
+    scope: { cuts: false, captions: true, comments: true, memes: false, zooms: false, sfx: false, bgm: false },
+  },
+  {
+    id: 'cc_only',
+    label: 'CC Only',
+    scope: { cuts: false, captions: true, comments: false, memes: false, zooms: false, sfx: false, bgm: false },
+  },
+  {
+    id: 'memes',
+    label: 'Memes',
+    scope: { cuts: false, captions: true, comments: false, memes: true, zooms: false, sfx: true, bgm: false },
+  },
+  {
+    id: 'comments',
+    label: 'Comments',
+    scope: { cuts: false, captions: false, comments: true, memes: false, zooms: false, sfx: false, bgm: false },
+  },
+];
+
+export function resolveEditScope(p?: EditorProject | null): EditorEditScope {
+  if (!p?.scope) return { ...DEFAULT_EDIT_SCOPE };
+  return {
+    cuts: Boolean(p.scope.cuts),
+    captions: Boolean(p.scope.captions),
+    comments: Boolean(p.scope.comments),
+    memes: Boolean(p.scope.memes),
+    zooms: Boolean(p.scope.zooms),
+    sfx: Boolean(p.scope.sfx),
+    bgm: Boolean(p.scope.bgm),
+  };
+}
+
+export function formatScopeSummary(scope: EditorEditScope): string {
+  const allOn = EDIT_SCOPE_ITEMS.every((it) => scope[it.key]);
+  if (allOn) return 'Full Edit';
+  const active = EDIT_SCOPE_ITEMS.filter((it) => scope[it.key]).map((it) => it.shortLabel);
+  if (active.length === 0) return 'Custom (None ON)';
+  return active.join(' · ') + (scope.cuts ? '' : ' (Uncut)');
+}
+
+export function allowsNoteKind(kind: string, scope: EditorEditScope, assetPath?: string): boolean {
+  const k = (kind || '').trim().toLowerCase();
+  switch (k) {
+    case 'gif':
+    case 'cutaway':
+    case 'meme':
+      return scope.memes;
+    case 'comment':
+      return scope.comments;
+    case 'zoom':
+      return scope.zooms;
+    case 'sfx':
+      return scope.sfx;
+    case 'cut':
+      return scope.cuts;
+    case 'caption':
+      return scope.captions;
+    case 'cut_bgm':
+      return scope.bgm;
+    case 'overlay':
+      return (assetPath || '').trim() !== '' ? scope.memes : scope.memes || scope.comments;
+    default:
+      return true;
+  }
+}
+
+export function allowsNote(n: EditorNote, scope: EditorEditScope): boolean {
+  return allowsNoteKind(n.kind, scope, n.assetPath);
+}
+
+export function scopeKeyForNote(n: EditorNote): { key: keyof EditorEditScope; label: string } | null {
+  const k = (n.kind || '').trim().toLowerCase();
+  switch (k) {
+    case 'gif':
+    case 'cutaway':
+    case 'meme':
+      return { key: 'memes', label: 'Memes' };
+    case 'comment':
+      return { key: 'comments', label: 'Comments' };
+    case 'zoom':
+      return { key: 'zooms', label: 'Zooms' };
+    case 'sfx':
+      return { key: 'sfx', label: 'SFX' };
+    case 'cut':
+      return { key: 'cuts', label: 'Cuts' };
+    case 'caption':
+      return { key: 'captions', label: 'CC' };
+    case 'cut_bgm':
+      return { key: 'bgm', label: 'BGM' };
+    case 'overlay':
+      return (n.assetPath || '').trim() !== ''
+        ? { key: 'memes', label: 'Memes' }
+        : { key: 'comments', label: 'Comments' };
+    default:
+      return null;
+  }
+}
+
+export const CAPTION_MODE_OPTIONS: { value: string; label: string }[] = [
+  { value: 'ai_only', label: 'AI Audio (Hinglish)' },
+  { value: 'whisper_ai', label: 'Whisper + Text Polish' },
+  { value: 'whisper_only', label: 'Whisper + VAD (Fast · 0 Tokens)' },
+];
 
 export interface EditorPulseEvent {
   id: string;

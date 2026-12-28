@@ -179,113 +179,66 @@ func (m *Manager) GenerateClipCaptions(
 		}
 	}
 
-	mode := strings.ToLower(strings.TrimSpace(whisperStatus.CaptionMode))
-	if mode == "" {
-		mode = "whisper_ai"
-	}
-
-	var draftLines []CaptionLine
 	wavPath := filepath.Join(VideoCacheDir(proj, clip.VideoID), fmt.Sprintf("clip_%s.wav", clip.ID))
-	hasWAV := false
-	usedWhisper := false
-
-	// Stage 1: Prefer local whisper.cpp to save tokens when configured and installed.
-	if mode != "ai_only" && whisperStatus.Installed && whisperStatus.BinaryPath != "" {
-		modelFile := ""
-		for _, spec := range whisperStatus.Catalog {
-			if strings.EqualFold(spec.Name, whisperStatus.ActiveModel) {
-				cand := filepath.Join(whisperStatus.ModelsDir, spec.FileName)
-				if info, stErr := os.Stat(cand); stErr == nil && !info.IsDir() {
-					modelFile = cand
-				}
-				break
-			}
+	mediaPath := ""
+	if clip.VideoFileName != "" {
+		localMP4 := filepath.Join(proj.LocalDir, videosDirName, clip.VideoFileName)
+		if st, sErr := os.Stat(localMP4); sErr == nil && !st.IsDir() {
+			mediaPath = localMP4
 		}
-		if modelFile != "" {
-			notify("Extracting clip audio (16 kHz mono WAV)...")
-			if aErr := ExtractClipAudioWAV(ctx, proj, clip, wavPath, lookPath); aErr == nil {
-				hasWAV = true
-				notify(fmt.Sprintf("Running local whisper.cpp (%s)...", whisperStatus.ActiveModel))
-				if wLines, wErr := RunWhisperOnWAV(ctx, whisperStatus.BinaryPath, modelFile, wavPath); wErr == nil && len(wLines) > 0 {
-					draftLines = wLines
-					usedWhisper = true
-				}
-			}
+	}
+	// When no local MP4 exists yet, extract slice WAV (including yt-dlp fallback) once up front.
+	if mediaPath == "" {
+		if st, sErr := os.Stat(wavPath); sErr != nil || st.Size() < 1024 {
+			notify("Extracting clip audio slice...")
+			_ = ExtractClipAudioWAV(ctx, proj, clip, wavPath, lookPath)
 		}
 	}
 
-	// Fallback draft from cached YouTube VTT transcript if Whisper isn't ready.
-	if len(draftLines) == 0 {
-		if tLines, tErr := ReadVideoTranscript(proj, clip.VideoID); tErr == nil && len(tLines) > 0 {
-			draftLines = SliceTranscriptLines(tLines, clip.StartSec, clip.EndSec, true)
-		}
+	var vttFallback []CaptionLine
+	if tLines, tErr := ReadVideoTranscript(proj, clip.VideoID); tErr == nil && len(tLines) > 0 {
+		vttFallback = SliceTranscriptLines(tLines, clip.StartSec, clip.EndSec, true)
 	}
 
-	// Whisper-only shortcut (0 AI tokens!).
-	if mode == "whisper_only" {
-		if len(draftLines) == 0 {
-			return Project{}, ClipItem{}, errors.New("no Whisper or transcript lines available — install Whisper in Settings or ingest video captions first")
-		}
-		status := CaptionWhisper
-		if !usedWhisper {
-			status = CaptionReady
-		}
-		return m.SaveClipCaptions(cfg, projectID, clipID, draftLines, status, writeSRT)
-	}
-
-	if runner == nil {
-		if len(draftLines) > 0 {
-			return m.SaveClipCaptions(cfg, projectID, clipID, draftLines, CaptionWhisper, writeSRT)
-		}
-		return Project{}, ClipItem{}, errors.New("AI runner is not configured yet and no local Whisper draft was generated")
-	}
-
-	if !hasWAV {
-		notify("Extracting short clip audio slice for speaker/clarity verification...")
-		if aErr := ExtractClipAudioWAV(ctx, proj, clip, wavPath, lookPath); aErr == nil {
-			hasWAV = true
-		}
-	}
-
-	workDir := filepath.Join(proj.LocalDir, cacheDirName, "ai_turns")
-	_ = os.MkdirAll(workDir, 0o755)
-	outPath := filepath.Join(workDir, fmt.Sprintf("cap_%s_%d.json", clip.ID, m.now().UnixNano()))
-	prompt := buildCaptionPrompt(proj, clip, draftLines, wavPath, hasWAV, usedWhisper, outPath)
-
-	notify("Labeling speakers, marking [inaudible] parts, and suggesting separate emojis...")
-	res, err := runner.RunJSON(ctx, ai.RunRequest{
-		Agent:      agent,
-		Model:      model,
-		Effort:     effort,
-		BundleDir:  proj.LocalDir,
-		OutputPath: outPath,
-		ShortID:    clip.ID,
-		Prompt:     prompt,
+	lines, meta, genErr := GenerateCaptionsForMediaFile(ctx, MediaCaptionOptions{
+		MediaPath:           mediaPath,
+		WAVPath:             wavPath,
+		AIWorkDir:           filepath.Join(proj.LocalDir, cacheDirName, "ai_turns"),
+		BundleDir:           proj.LocalDir,
+		ClipID:              clip.ID,
+		Title:               clip.Title,
+		DurationSec:         clip.EndSec - clip.StartSec,
+		Mode:                whisperStatus.CaptionMode,
+		Language:            "hinglish",
+		WhisperStatus:       whisperStatus,
+		Runner:              runner,
+		Agent:               agent,
+		Model:               model,
+		Effort:              effort,
+		SpeakerAliases:      proj.SpeakerAliases,
+		TranscriptFallback:  vttFallback,
+		IncludeVerification: true,
+		LookPath:            lookPath,
+		Now:                 m.now,
+		OnProgress: func(_ string, detail string, _ int, _ int) {
+			notify(detail)
+		},
 	})
-	if err != nil {
-		if len(draftLines) > 0 {
-			// Preserve Whisper/VTT draft rather than losing work on AI error.
-			_, _, _ = m.SaveClipCaptions(cfg, projectID, clipID, draftLines, CaptionWhisper, writeSRT)
+	if genErr != nil {
+		if len(meta.FallbackLines) > 0 {
+			_, _, _ = m.SaveClipCaptions(cfg, projectID, clipID, meta.FallbackLines, CaptionWhisper, writeSRT)
 		}
-		return Project{}, ClipItem{}, err
+		return Project{}, ClipItem{}, genErr
 	}
 
-	var update CaptionUpdate
-	if err := json.Unmarshal(res.JSON, &update); err != nil {
-		return Project{}, ClipItem{}, fmt.Errorf("parse caption JSON: %w", err)
-	}
-	if len(update.Lines) == 0 && len(draftLines) > 0 {
-		update.Lines = draftLines
-	}
-
-	if update.Verification != "" {
+	if meta.Verification != "" && meta.Verification != VerdictUnverified {
 		proj, err = m.findLocalProject(cfg.LocalDir, projectID)
 		if err == nil {
 			for i := range proj.Clips {
 				if proj.Clips[i].ID == clipID {
-					proj.Clips[i].Verification = update.Verification
-					if update.VerificationNote != "" {
-						proj.Clips[i].VerificationNote = update.VerificationNote
+					proj.Clips[i].Verification = meta.Verification
+					if meta.VerificationNote != "" {
+						proj.Clips[i].VerificationNote = meta.VerificationNote
 					}
 					_, _ = m.SaveProject(proj)
 					break
@@ -293,11 +246,18 @@ func (m *Manager) GenerateClipCaptions(
 			}
 		}
 	}
-	saved, updated, err := m.SaveClipCaptions(cfg, projectID, clipID, update.Lines, CaptionReady, writeSRT)
+
+	captionStatus := CaptionReady
+	if meta.SourceTag == "whisper_only" && meta.UsedWhisper {
+		captionStatus = CaptionWhisper
+	}
+	saved, updated, err := m.SaveClipCaptions(cfg, projectID, clipID, lines, captionStatus, writeSRT)
 	if err == nil {
 		srcTag := "AI + transcript"
-		if usedWhisper {
+		if meta.UsedWhisper {
 			srcTag = "Whisper + AI cleanup"
+		} else if meta.SourceTag == "ai_only" {
+			srcTag = "AI audio"
 		}
 		_, _ = m.AppendChatMessage(cfg, projectID, "system",
 			fmt.Sprintf("Generated %d caption line(s) for %q (%s).", len(updated.Lines), updated.Title, srcTag),
@@ -528,36 +488,19 @@ func buildScoutPrompt(proj Project, userMsg, focusVideoID, outPath string) strin
 	return b.String()
 }
 
-func buildCaptionPrompt(proj Project, clip ClipItem, draftLines []CaptionLine, wavPath string, hasWAV, usedWhisper bool, outPath string) string {
-	var b strings.Builder
-	b.WriteString("You are generating accurate, speaker-labeled, timestamped captions for a YouTube/Shorts clip.\n\n")
-	b.WriteString(fmt.Sprintf("Project: %s\nClip: %s (%s - %s, duration %.1fs)\n",
-		proj.Title, clip.Title, FormatTimestamp(clip.StartSec), FormatTimestamp(clip.EndSec), clip.EndSec-clip.StartSec))
-	if len(proj.SpeakerAliases) > 0 {
-		raw, _ := json.Marshal(proj.SpeakerAliases)
-		b.WriteString("Known speaker aliases: " + string(raw) + "\n")
-	}
-	if hasWAV {
-		b.WriteString("Local clip audio WAV path (16kHz mono): " + wavPath + "\n")
-	}
-	if usedWhisper {
-		b.WriteString("Draft below came from local whisper.cpp (lines with unclear=true had low confidence — verify carefully):\n")
-	} else {
-		b.WriteString("Draft transcript slice (timestamps re-based to 0s):\n")
-	}
-	if len(draftLines) > 0 {
-		raw, _ := json.Marshal(draftLines)
-		b.WriteString(string(raw) + "\n")
-	} else {
-		b.WriteString("(no draft transcript available — transcribe directly from the audio WAV)\n")
-	}
-	b.WriteString("\nStrict Rules:\n")
-	b.WriteString("1. Label every audible speaker (You, TM1, TM2, or known alias). Include teammates/Discord voice.\n")
-	b.WriteString("2. If speech is muffled, overlapping, or uncertain, DO NOT guess — write [inaudible] or [overlapping / unclear] and set unclear:true.\n")
-	b.WriteString("3. Put ZERO emojis inside text. Put optional suggested emojis strictly inside emojis[] per line.\n")
-	b.WriteString("4. Keep timestamps relative to the clip start (0.0s .. duration).\n")
-	b.WriteString("5. Keep verificationNote to ONE short sentence max (no ffmpeg/technical tool logs).\n")
-	b.WriteString("6. Write ONLY valid JSON to " + outPath + " matching:\n")
-	b.WriteString(`{"clipId":"` + clip.ID + `","verification":"verified|sarcasm_or_meme|false_claim|unverified","verificationNote":"...","lines":[{"startSec":0,"endSec":2.5,"speaker":"You","text":"...","unclear":false,"emojis":["🔥"]}]}`)
-	return b.String()
+func buildCaptionPrompt(proj Project, clip ClipItem, draftLines []CaptionLine, speechWindows []AudioPeak, wavPath string, hasWAV, usedWhisper bool, outPath string) string {
+	return buildMediaCaptionPrompt(mediaCaptionPromptOptions{
+		Title:               fmt.Sprintf("%s / %s", proj.Title, clip.Title),
+		ClipID:              clip.ID,
+		DurationSec:         clip.EndSec - clip.StartSec,
+		Language:            "hinglish",
+		WAVPath:             wavPath,
+		HasWAV:              hasWAV,
+		UsedWhisper:         usedWhisper,
+		DraftLines:          draftLines,
+		SpeechWindows:       speechWindows,
+		SpeakerAliases:      proj.SpeakerAliases,
+		IncludeVerification: true,
+		OutputPath:          outPath,
+	})
 }

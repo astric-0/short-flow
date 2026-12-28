@@ -85,9 +85,12 @@ type CaptionLine struct {
 	EndSec     float64  `json:"endSec"`
 	Speaker    string   `json:"speaker"`
 	Text       string   `json:"text"`
-	Unclear    bool     `json:"unclear,omitempty"`
-	Emojis     []string `json:"emojis,omitempty"`
-	Confidence float64  `json:"confidence,omitempty"`
+	Unclear    bool         `json:"unclear,omitempty"`
+	Emojis     []string     `json:"emojis,omitempty"`
+	Confidence float64      `json:"confidence,omitempty"`
+	Words      []WordTiming `json:"words,omitempty"`
+	Effect     string       `json:"effect,omitempty"`    // "" | "standard" | "countdown" | "scream_escalate" | "slam" | "whisper"
+	Placement  string       `json:"placement,omitempty"` // "" | "lower-center" | "lower-left" | "lower-right"
 }
 
 // ClipItem represents one candidate, kept, or downloaded clip inside a project.

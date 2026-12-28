@@ -70,7 +70,27 @@ export function TitleBar({
   onClose,
 }: TitleBarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [dismissedDoneIds, setDismissedDoneIds] = useState<Record<string, boolean>>({});
   const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const safeTasks = tasks ?? [];
+  const running = safeTasks.filter((t) => t.status === 'running');
+  const failed = safeTasks.filter((t) => t.status === 'failed');
+  const visibleDone = safeTasks.filter((t) => t.status === 'done' && !dismissedDoneIds[t.id]);
+  const lead = running[0] ?? failed[0] ?? visibleDone[0];
+
+  useEffect(() => {
+    const doneTasks = (tasks ?? []).filter((t) => t.status === 'done' && !dismissedDoneIds[t.id]);
+    if (doneTasks.length === 0) return;
+    const timers = doneTasks.map((t) =>
+      window.setTimeout(() => {
+        setDismissedDoneIds((prev) => (prev[t.id] ? prev : { ...prev, [t.id]: true }));
+      }, 4000)
+    );
+    return () => {
+      for (const id of timers) window.clearTimeout(id);
+    };
+  }, [tasks, dismissedDoneIds]);
 
   useEffect(() => {
     if (!popoverOpen) return;
@@ -90,9 +110,6 @@ export function TitleBar({
     };
   }, [popoverOpen]);
 
-  const safeTasks = tasks ?? [];
-  const running = safeTasks.filter((t) => t.status === 'running');
-  const lead = running[0] ?? safeTasks[0];
   const driveConnected = Boolean(oauth.hasClientSecret && oauth.hasToken && !oauth.needsReconnect);
 
   const renderTaskIcon = (task: TaskItem) => {
@@ -222,7 +239,9 @@ export function TitleBar({
           {lead ? (
             <>
               {renderTaskIcon(lead)}
-              <span className="truncate font-medium">{lead.title}</span>
+              <span className="truncate font-medium">
+                {lead.status === 'done' ? lead.detail || lead.title : lead.title}
+              </span>
               {lead.progress >= 0 && lead.status === 'running' && (
                 <span className="text-[10px] font-mono opacity-80 shrink-0">
                   {lead.progress}%

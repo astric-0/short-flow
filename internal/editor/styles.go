@@ -25,10 +25,10 @@ func DefaultChannelDNA() StyleProfile {
 			Captions: CaptionStyle{
 				Font:           "Montserrat ExtraBold",
 				WordsPerChunk:  [2]int{2, 4},
-				YPositionPct:   62,
+				YPositionPct:   76,
 				HighlightRule:  "emphasis_and_punchlines",
 				PrimaryColor:   "#FFFFFF",
-				AccentColor:    "#FFE600",
+				AccentColor:    "#FFE14D",
 				StrokePx:       4,
 				TimingOffsetMs: -40,
 				AnimationStyle: "word_highlight",
@@ -47,6 +47,7 @@ func DefaultChannelDNA() StyleProfile {
 			PreserveAwkwardSilence: true,
 			HookPattern:            "mid_action_cold_open",
 			EndingStyle:            "abrupt_cut",
+			HumorLevel:             2,
 		},
 	}
 }
@@ -144,7 +145,7 @@ func (s *Service) BuildDirectorContext(p Project, notes []Note) (string, error) 
 		}
 	}
 
-	if cooldown := s.RecentApprovedAssets(3); len(cooldown) > 0 {
+	if cooldown := s.RecentApprovedAssetsForProject(3, p.ID); len(cooldown) > 0 {
 		b.WriteString("\n### Cooldown Assets (Avoid repeating back-to-back unless user asks):\n")
 		for _, asset := range cooldown {
 			fmt.Fprintf(&b, "- %s\n", asset)
@@ -223,6 +224,12 @@ func (s *Service) RecentLearnings(vibe string, limit int) ([]LearningEntry, erro
 // RecentApprovedAssets returns up to N most recently approved meme/gif/sfx asset paths
 // so the AI avoids pattern fatigue across consecutive Shorts.
 func (s *Service) RecentApprovedAssets(limit int) []string {
+	return s.RecentApprovedAssetsForProject(limit, "")
+}
+
+// RecentApprovedAssetsForProject returns up to N recently approved assets while never placing
+// the current project's own BGM on cooldown.
+func (s *Service) RecentApprovedAssetsForProject(limit int, currentProjectID string) []string {
 	entries, err := s.RecentLearnings("", 25)
 	if err != nil {
 		return nil
@@ -231,6 +238,9 @@ func (s *Service) RecentApprovedAssets(limit int) []string {
 	var out []string
 	for i := len(entries) - 1; i >= 0 && len(out) < limit; i-- {
 		e := entries[i]
+		if e.Kind == "bgm" && currentProjectID != "" && e.ProjectID == currentProjectID {
+			continue
+		}
 		if e.Action == "approved" && e.Asset != "" && !seen[e.Asset] {
 			seen[e.Asset] = true
 			out = append(out, e.Asset)

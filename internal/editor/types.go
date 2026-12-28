@@ -1,6 +1,9 @@
 package editor
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type FormatMode string
 
@@ -9,6 +12,73 @@ const (
 	FormatLongForm FormatMode = "16:9"
 )
 
+// EditScope gates which AI Director & HyperFrames editing dimensions are active for a project.
+// Nil *EditScope on legacy project.json files resolves via DefaultEditScope() (all true).
+type EditScope struct {
+	Cuts     bool `json:"cuts"`
+	Captions bool `json:"captions"`
+	Comments bool `json:"comments"`
+	Memes    bool `json:"memes"`
+	Zooms    bool `json:"zooms"`
+	SFX      bool `json:"sfx"`
+	BGM      bool `json:"bgm"`
+}
+
+// DefaultEditScope returns the full all-enabled scope used by legacy or default projects.
+func DefaultEditScope() EditScope {
+	return EditScope{
+		Cuts:     true,
+		Captions: true,
+		Comments: true,
+		Memes:    true,
+		Zooms:    true,
+		SFX:      true,
+		BGM:      true,
+	}
+}
+
+// EffectiveScope returns the project's configured EditScope, defaulting all 7 flags to true when unset.
+func (p Project) EffectiveScope() EditScope {
+	if p.Scope == nil {
+		return DefaultEditScope()
+	}
+	return *p.Scope
+}
+
+// AllowsNoteKind reports whether a note or cue suggestion kind is permitted by this EditScope.
+func (s EditScope) AllowsNoteKind(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "gif", "cutaway", "meme":
+		return s.Memes
+	case "comment":
+		return s.Comments
+	case "zoom":
+		return s.Zooms
+	case "sfx":
+		return s.SFX
+	case "cut":
+		return s.Cuts
+	case "caption":
+		return s.Captions
+	case "cut_bgm":
+		return s.BGM
+	case "overlay":
+		return s.Memes || s.Comments
+	default:
+		// "hook", "feedback", and general planning notes always stay enabled.
+		return true
+	}
+}
+
+// AllowsNote reports whether an individual cue/note (taking AssetPath into account for overlays) is permitted.
+func (s EditScope) AllowsNote(n Note) bool {
+	k := strings.ToLower(strings.TrimSpace(n.Kind))
+	if k == "overlay" && strings.TrimSpace(n.AssetPath) != "" {
+		return s.Memes
+	}
+	return s.AllowsNoteKind(k)
+}
+
 type Project struct {
 	ID            string          `json:"id"`
 	Title         string          `json:"title"`
@@ -16,6 +86,7 @@ type Project struct {
 	Format        FormatMode      `json:"format"`
 	Brief         string          `json:"brief"`
 	Vibe          string          `json:"vibe"` // e.g., "gaming_fail", "chat_roast", "hype_clutch"
+	Scope         *EditScope      `json:"scope,omitempty"`
 	Scenes        []Scene         `json:"scenes"`
 	StyleMix      StyleMix        `json:"styleMix"`
 	ActiveVersion int             `json:"activeVersion"`
@@ -41,17 +112,41 @@ type ClipItem struct {
 	DurationSec   float64 `json:"durationSec"`
 	Transcript    string  `json:"transcript"`
 	FramingPreset string  `json:"framingPreset"` // "split_facecam_top" | "center_crop" | "blur_bg"
+	Width         int     `json:"width,omitempty"`
+	Height        int     `json:"height,omitempty"`
+	FPS           float64 `json:"fps,omitempty"`
+	HasAudio      bool    `json:"hasAudio,omitempty"`
+	IntelStatus   string  `json:"intelStatus,omitempty"` // "" | "pending" | "ready" | "error"
 }
 
 type Note struct {
-	ID         string    `json:"id"`
-	TimestampS float64   `json:"timestampSec"`
-	Author     string    `json:"author"` // "user" | "ai"
-	Kind       string    `json:"kind"`   // "feedback" | "meme" | "caption" | "sfx" | "cut"
-	Text       string    `json:"text"`
-	AssetPath  string    `json:"assetPath,omitempty"`
-	Resolved   bool      `json:"resolved"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID             string    `json:"id"`
+	TimestampS     float64   `json:"timestampSec"`
+	DurationSec    float64   `json:"durationSec,omitempty"`
+	Author         string    `json:"author"` // "user" | "ai"
+	Kind           string    `json:"kind"`   // "gif" | "cutaway" | "meme" | "comment" | "zoom" | "sfx" | "cut" | "hook" | "overlay" | "caption" | "feedback"
+	Label          string    `json:"label,omitempty"`
+	Text           string    `json:"text"`
+	AssetPath      string    `json:"assetPath,omitempty"`
+	Placement      string    `json:"placement,omitempty"` // "top-left" | "top-right" | "center-top" | "full"
+	ScalePct       int       `json:"scalePct,omitempty"`  // 40..160 (0 -> default 100%)
+	Effect         string    `json:"effect,omitempty"`    // "" | "standard" | "slam" | "scream_escalate" | "whisper"
+	RemoveBG       bool      `json:"removeBg,omitempty"`
+	Origin         string    `json:"origin,omitempty"` // "user" | "ai"
+	Locked         bool      `json:"locked,omitempty"`
+	ZoomScale      float64   `json:"zoomScale,omitempty"`
+	Volume         float64   `json:"volume,omitempty"`
+	Muted          *bool     `json:"muted,omitempty"`
+	Reason         string    `json:"reason,omitempty"`
+	SuggestedQuery string    `json:"suggestedQuery,omitempty"`
+	Resolved       bool      `json:"resolved"`
+	CreatedAt      time.Time `json:"createdAt"`
+}
+
+// BlueprintState persists tombstones for removed AI cues/assets so future turns do not resurrect them.
+type BlueprintState struct {
+	ExcludedCues   []string `json:"excludedCues,omitempty"`
+	ExcludedAssets []string `json:"excludedAssets,omitempty"`
 }
 
 type VersionRecord struct {
@@ -117,6 +212,7 @@ type StylePacing struct {
 	PreserveAwkwardSilence bool    `json:"preserveAwkwardSilence"`
 	HookPattern            string  `json:"hookPattern"`
 	EndingStyle            string  `json:"endingStyle,omitempty"` // "abrupt_cut" | "clean_payoff" | "seamless_loop"
+	HumorLevel             int     `json:"humorLevel,omitempty"`  // 1=Chill, 2=Witty, 3=Sarcastic, 4=Roast
 }
 
 type VibePreset struct {
@@ -146,11 +242,60 @@ type LearningEntry struct {
 	Origin            string    `json:"origin"` // "self" or "ref-<slug>"
 	Vibe              string    `json:"vibe"`
 	Beat              string    `json:"beat"`
-	Kind              string    `json:"kind"` // "meme" | "gif" | "sfx" | "caption" | "pacing"
+	Kind              string    `json:"kind"` // "meme" | "gif" | "sfx" | "bgm" | "caption" | "pacing"
 	Asset             string    `json:"asset,omitempty"`
 	Action            string    `json:"action"` // "approved" | "swapped" | "rejected"
 	SwappedFrom       string    `json:"swappedFrom,omitempty"`
 	RetentionDeltaPct *float64  `json:"retentionDeltaPct,omitempty"`
+}
+
+// BGMSegment defines a single BGM act/range for multi-act long-form videos.
+type BGMSegment struct {
+	StartSec        float64 `json:"startSec"`
+	EndSec          float64 `json:"endSec"`
+	Path            string  `json:"path"`
+	Name            string  `json:"name,omitempty"`
+	VolumeDB        float64 `json:"volumeDb"`
+	StartOffsetSec  float64 `json:"startOffsetSec,omitempty"`
+	License         string  `json:"license,omitempty"`
+	AttributionText string  `json:"attributionText,omitempty"`
+	Artist          string  `json:"artist,omitempty"`
+	Source          string  `json:"source,omitempty"`
+}
+
+// BGMConfig persists the optional background music track(s) and dynamic ducking settings.
+type BGMConfig struct {
+	Path            string       `json:"path,omitempty"`
+	Name            string       `json:"name,omitempty"`
+	VolumeDB        float64      `json:"volumeDb"`
+	Enabled         bool         `json:"enabled"`
+	Notes           string       `json:"notes,omitempty"`
+	License         string       `json:"license,omitempty"`
+	AttributionText string       `json:"attributionText,omitempty"`
+	Artist          string       `json:"artist,omitempty"`
+	Source          string       `json:"source,omitempty"`
+	AutoDuck        *bool        `json:"autoDuck,omitempty"`
+	DuckDepthDB     float64      `json:"duckDepthDb,omitempty"`
+	CutOnPunchline  *bool        `json:"cutOnPunchline,omitempty"`
+	StartOffsetSec  float64      `json:"startOffsetSec,omitempty"`
+	IntegratedLUFS  float64      `json:"integratedLufs,omitempty"`
+	Segments        []BGMSegment `json:"segments,omitempty"`
+}
+
+// AutoDuckEnabled returns true unless AutoDuck was explicitly set to false.
+func (c BGMConfig) AutoDuckEnabled() bool {
+	if c.AutoDuck == nil {
+		return true
+	}
+	return *c.AutoDuck
+}
+
+// CutOnPunchlineEnabled returns true unless CutOnPunchline was explicitly set to false.
+func (c BGMConfig) CutOnPunchlineEnabled() bool {
+	if c.CutOnPunchline == nil {
+		return true
+	}
+	return *c.CutOnPunchline
 }
 
 type KinocutStatus struct {

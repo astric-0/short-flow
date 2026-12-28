@@ -12,10 +12,11 @@ import {
 import { api } from '../../api';
 import type {
   ClipsScanState,
+  EditorEditScope,
   EditorFormatMode,
   EditorImportableClip,
 } from '../../types';
-import { ASPECT_PRESETS, AspectRatioIcon, fmtSizeMB } from './helpers';
+import { ASPECT_PRESETS, AspectRatioIcon, EDIT_SCOPE_ITEMS, EDIT_SCOPE_PRESETS, fmtSizeMB } from './helpers';
 
 export interface SelectiveClipsImportModalProps {
   importModalOpen: boolean;
@@ -229,6 +230,8 @@ export interface NewProjectModalProps {
   defaultProjectsDir: string;
   newProjLocation: string;
   setNewProjLocation: React.Dispatch<React.SetStateAction<string>>;
+  newProjScope: EditorEditScope;
+  setNewProjScope: React.Dispatch<React.SetStateAction<EditorEditScope>>;
   setErrorMsg: React.Dispatch<React.SetStateAction<string>>;
   handleCreateProject: () => Promise<void>;
 }
@@ -251,6 +254,8 @@ export function NewProjectModal({
   defaultProjectsDir,
   newProjLocation,
   setNewProjLocation,
+  newProjScope,
+  setNewProjScope,
   setErrorMsg,
   handleCreateProject,
 }: NewProjectModalProps) {
@@ -401,6 +406,51 @@ export function NewProjectModal({
                 </span>
               </div>
             )}
+          </div>
+          <div className="space-y-1.5">
+            <div className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: 'var(--text-muted)' }}>
+              Edit Scope
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {EDIT_SCOPE_PRESETS.map((pr) => {
+                const match = EDIT_SCOPE_ITEMS.every((it) => newProjScope[it.key] === pr.scope[it.key]);
+                return (
+                  <button
+                    key={pr.id}
+                    type="button"
+                    onClick={() => setNewProjScope({ ...pr.scope })}
+                    className={`px-2 py-0.5 rounded-full border text-[10px] cursor-pointer ${
+                      match ? 'font-semibold' : 'opacity-75 hover:opacity-100'
+                    }`}
+                    style={
+                      match
+                        ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+                        : { background: 'var(--bg-app)', borderColor: 'var(--border-main)' }
+                    }
+                  >
+                    {pr.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-4 gap-1 text-[10px]">
+              {EDIT_SCOPE_ITEMS.map((it) => (
+                <label
+                  key={it.key}
+                  className="inline-flex items-center gap-1 px-1.5 py-1 rounded border cursor-pointer select-none"
+                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={newProjScope[it.key]}
+                    onChange={(e) =>
+                      setNewProjScope((prev) => ({ ...prev, [it.key]: e.target.checked }))
+                    }
+                  />
+                  <span className="truncate">{it.shortLabel}</span>
+                </label>
+              ))}
+            </div>
           </div>
           <textarea
             rows={4}
