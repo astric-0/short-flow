@@ -733,15 +733,18 @@ export function EditorView({
     const notesSig = notes
       .map(
         (n) =>
-          `${n.id}:${n.kind}:${n.label || ''}:${n.timestampSec}:${n.durationSec || 0}:${n.assetPath || ''}:${n.placement || ''}:${n.scalePct || 0}:${n.zoomScale || 0}:${n.volume ?? ''}:${n.muted ?? ''}:${n.removeBg ? 1 : 0}:${n.effect || ''}`
+          `${n.id}:${n.kind}:${n.label || ''}:${n.text || ''}:${n.timestampSec}:${n.durationSec || 0}:${n.assetPath || ''}:${n.placement || ''}:${n.scalePct || 0}:${n.zoomScale || 0}:${n.volume ?? ''}:${n.muted ?? ''}:${n.removeBg ? 1 : 0}:${n.effect || ''}`
       )
       .join(',');
+    const capsSig = clipCaptions
+      .map((c) => `${c.id}:${c.startSec}-${c.endSec}:${c.effect || ''}:${c.placement || ''}:${c.text}`)
+      .join('|');
     const bgmSegsSig = (bgm.segments ?? [])
       .map((s) => `${s.startSec}-${s.endSec}:${s.path}:${s.volumeDb}:${s.startOffsetSec ?? 0}`)
       .join(';');
     const bgmSig = `${bgm.enabled ? 1 : 0}:${bgm.path || ''}:${bgm.volumeDb}:${bgm.autoDuck ?? true}:${bgm.cutOnPunchline ?? true}:${bgm.startOffsetSec ?? 0}:${bgmSegsSig}`;
-    return `${activeProject.id}::${activeProject.format}::${clipsSig}::${notesSig}::${bgmSig}`;
-  }, [activeProject, notes, bgm]);
+    return `${activeProject.id}::${activeProject.format}::${clipsSig}::${notesSig}::${capsSig}::${bgmSig}`;
+  }, [activeProject, notes, clipCaptions, bgm]);
 
   // Auto-sync clips/captions into HyperFrames Studio when open and project clips/format/trims change.
   useEffect(() => {

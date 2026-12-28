@@ -474,13 +474,19 @@ func (a *App) EditorLoadNotes(projectID string) ([]editor.Note, error) {
 	return notes, nil
 }
 
-// EditorAddNote appends a timestamped note sorted by timestamp and returns the updated list.
+// EditorAddNote appends a timestamped note sorted by timestamp, re-syncs HyperFrames if initialized, and returns the updated list.
 func (a *App) EditorAddNote(projectID string, n editor.Note) ([]editor.Note, error) {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return nil, err
 	}
-	return svc.AddNote(strings.TrimSpace(projectID), n)
+	cleanID := strings.TrimSpace(projectID)
+	out, err := svc.AddNote(cleanID, n)
+	if err != nil {
+		return nil, err
+	}
+	a.resyncHyperFramesIfInitialized(svc, cleanID)
+	return out, nil
 }
 
 // EditorListStyles returns the base Channel DNA plus any read-only reference creator overlays.
@@ -1301,7 +1307,9 @@ func (a *App) EditorSaveClipCaptions(projectID, clipID string, lines []clips.Cap
 		return err
 	}
 	if p, pErr := svc.LoadProject(cleanProj); pErr == nil {
-		_, _ = a.syncHyperFramesHybrid(svc, cleanProj, projectDir, p)
+		a.commitEditorCaptionSideEffects(svc, cleanProj, projectDir, cleanClip, 0, p, sanitized)
+	} else {
+		_ = editor.UpdateIntelSegments(projectDir, cleanClip, sanitized)
 	}
 	return nil
 }

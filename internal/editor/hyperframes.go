@@ -740,6 +740,22 @@ func isCountdownToken(word string) bool {
 	return false
 }
 
+func captionWordsNeedSync(text string, words []clips.WordTiming) bool {
+	fields := strings.Fields(strings.TrimSpace(text))
+	if len(fields) == 0 || len(words) == 0 {
+		return false
+	}
+	if len(words) != len(fields) {
+		return true
+	}
+	for i, f := range fields {
+		if strings.TrimSpace(words[i].Word) != f {
+			return true
+		}
+	}
+	return false
+}
+
 func emitKineticCaptionHTML(
 	id string,
 	ln HFSyncCaption,
@@ -748,6 +764,9 @@ func emitKineticCaptionHTML(
 	dur := ln.EndSec - ln.StartSec
 	if dur <= 0.1 {
 		dur = 1.5
+	}
+	if len(ln.Words) > 0 && captionWordsNeedSync(ln.Text, ln.Words) {
+		ln.Words = clips.RemapWordTimingsToText(ln.Text, ln.StartSec, ln.StartSec+dur, 1.0, ln.Words)
 	}
 	placeCls := "sf-cap-lower-center"
 	switch strings.ToLower(strings.TrimSpace(ln.Placement)) {
@@ -931,11 +950,14 @@ func emitKineticCaptionHTML(
 }
 
 var (
-	assTagRe      = regexp.MustCompile(`\{[^}]*\}`)
-	hfNoteDivRe   = regexp.MustCompile(`(?s)<div[^>]*data-sf-kind="note"[^>]*>.*?</div>`)
-	hfAttrIDRe    = regexp.MustCompile(`data-sf-id="([^"]+)"`)
-	hfAttrStartRe = regexp.MustCompile(`data-start="([^"]+)"`)
-	hfInnerTextRe = regexp.MustCompile(`(?s)>([^<]*)</div>$`)
+	assTagRe        = regexp.MustCompile(`\{[^}]*\}`)
+	hfNoteDivRe     = regexp.MustCompile(`(?s)<div[^>]*data-sf-kind="(note|comment)"[^>]*>.*?</div>`)
+	hfAttrKindRe    = regexp.MustCompile(`data-sf-kind="([^"]+)"`)
+	hfAttrIDRe      = regexp.MustCompile(`data-sf-id="([^"]+)"`)
+	hfAttrStartRe   = regexp.MustCompile(`data-start="([^"]+)"`)
+	hfInnerHTMLRe   = regexp.MustCompile(`(?s)^<div[^>]*>(.*)</div>$`)
+	hfCommentSpanRe = regexp.MustCompile(`(?is)<span[^>]*class="[^"]*sf-comment-hl[^"]*"[^>]*>(.*?)</span>`)
+	hfHTMLTagRe     = regexp.MustCompile(`<[^>]+>`)
 )
 
 func parseASSTimestamp(raw string) (float64, bool) {
@@ -1174,6 +1196,7 @@ func SyncHyperFramesHybrid(projectDir string, p Project, opts HFSyncOptions) (in
 	var visualBoxes []visualBox
 	var prevCommentSlot TopCommentSlot
 	prevCommentEnd := -1.0
+	prevCommentNormText := ""
 	commentIdx := 0
 	activeCueFiles := make(map[string]bool)
 	cueCount := 0
@@ -1353,13 +1376,22 @@ func SyncHyperFramesHybrid(projectDir string, p Project, opts HFSyncOptions) (in
 				dur = math.Max(2.6, math.Min(4.4, 1.4+0.34*float64(wc)))
 			}
 			start = nudgeCommentToSpeechGap(start, dur, denseSpeech)
+			normComment := strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(text, "*", "")), " "))
+			isUserComment := strings.EqualFold(strings.TrimSpace(n.Author), "user") || strings.EqualFold(strings.TrimSpace(n.Origin), "user")
 			if start < prevCommentEnd {
-				if start+dur <= prevCommentEnd+0.2 {
-					continue // drop colliding duplicate comment
+				if !isUserComment && normComment != "" && normComment == prevCommentNormText && start+dur <= prevCommentEnd+0.2 {
+					continue // drop only near-identical overlapping AI duplicate comment
 				}
 				start = math.Round((prevCommentEnd+0.08)*100) / 100
+				if realDur > 0 && start >= realDur-0.1 {
+					continue
+				}
+				if realDur > 0 && start+dur > realDur {
+					dur = math.Max(0.2, realDur-start)
+				}
 			}
 			prevCommentEnd = start + dur
+			prevCommentNormText = normComment
 			if start+dur > cursor {
 				cursor = start + dur
 			}
@@ -2106,9 +2138,26 @@ func PullHyperFramesNotes(projectDir string, existingNotes []Note) ([]Note, int,
 		if !ok {
 			continue
 		}
+		kind := "note"
+		if km := hfAttrKindRe.FindStringSubmatch(match); len(km) >= 2 {
+			kind = strings.ToLower(strings.TrimSpace(km[1]))
+		}
 		changed := false
-		if txtM := hfInnerTextRe.FindStringSubmatch(match); len(txtM) >= 2 {
-			nextText := strings.TrimSpace(html.UnescapeString(txtM[1]))
+		if txtM := hfInnerHTMLRe.FindStringSubmatch(match); len(txtM) >= 2 {
+			inner := txtM[1]
+			if kind == "comment" {
+				inner = hfCommentSpanRe.ReplaceAllString(inner, "*$1*")
+			}
+			inner = hfHTMLTagRe.ReplaceAllString(inner, "")
+			nextText := strings.TrimSpace(html.UnescapeString(inner))
+			if kind == "comment" {
+				// Unwrap outer parentheses added by FormatEditorCommentHTML when source didn't have them.
+				trimmedOrig := strings.TrimSpace(out[i].Text)
+				if !(strings.HasPrefix(trimmedOrig, "(") && strings.HasSuffix(trimmedOrig, ")")) &&
+					strings.HasPrefix(nextText, "(") && strings.HasSuffix(nextText, ")") && len(nextText) >= 2 {
+					nextText = strings.TrimSpace(nextText[1 : len(nextText)-1])
+				}
+			}
 			if nextText != "" && nextText != out[i].Text {
 				out[i].Text = nextText
 				changed = true

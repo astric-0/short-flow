@@ -1583,3 +1583,81 @@ func TestEditorGenerateClipCaptions_EmptyModeDefaultsToAIOnly(t *testing.T) {
 		t.Fatalf("unexpected lines: %+v", got)
 	}
 }
+
+func TestEditorSaveClipCaptions_ResyncsWordsAndCommentsIntoHF(t *testing.T) {
+	baseDir := t.TempDir()
+	app, err := newAppWithDeps(appDeps{baseDir: baseDir, emitEvents: func(string, any) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.shutdown(context.Background())
+
+	proj, err := app.EditorCreateProject("WordAndCommentSync", editor.FormatLongForm, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := app.editorSvcForProject(proj.ID)
+	projDir := svc.ProjectDir(proj.ID)
+	srcVid := filepath.Join(projDir, "clip.mp4")
+	_ = os.WriteFile(srcVid, []byte("MP4"), 0o644)
+
+	proj.Scenes = []editor.Scene{{
+		ID:    "s1",
+		Clips: []editor.ClipItem{{ID: "c1", Label: "Clip", SourcePath: srcVid, DurationSec: 20.0}},
+	}}
+	_ = app.EditorSaveProject(proj)
+
+	// Simulate manual Find & Replace in UI: Text updated to "Aniii!" while client Words[] still held "Honey!".
+	err = app.EditorSaveClipCaptions(proj.ID, "c1", []clips.CaptionLine{{
+		ID:       "line-001",
+		StartSec: 2.0,
+		EndSec:   4.0,
+		Text:     "Abey maaro na Aniii!",
+		Effect:   "standard",
+		Words: []clips.WordTiming{
+			{Word: "Abey", StartSec: 2.0, EndSec: 2.5},
+			{Word: "maaro", StartSec: 2.5, EndSec: 3.0},
+			{Word: "na", StartSec: 3.0, EndSec: 3.4},
+			{Word: "Honey!", StartSec: 3.4, EndSec: 4.0},
+		},
+	}})
+	if err != nil {
+		t.Fatalf("EditorSaveClipCaptions: %v", err)
+	}
+
+	loaded, err := app.EditorLoadClipCaptions(proj.ID, "c1")
+	if err != nil || len(loaded) != 1 || len(loaded[0].Words) != 4 || loaded[0].Words[3].Word != "Aniii!" {
+		t.Fatalf("expected Words[] resynced to 'Aniii!', got %+v (err=%v)", loaded, err)
+	}
+	hfRaw, err := os.ReadFile(filepath.Join(editor.HyperFramesDir(projDir), "index.html"))
+	if err != nil {
+		t.Fatalf("read cache/hf/index.html: %v", err)
+	}
+	if !strings.Contains(string(hfRaw), "Aniii!") || strings.Contains(string(hfRaw), "Honey!") {
+		t.Fatalf("expected HF index.html updated to 'Aniii!' with 'Honey!' gone")
+	}
+
+	// Verify EditorAddNote & EditorUpdateNote both resync comments into initialized HyperFrames HTML.
+	added, err := app.EditorAddNote(proj.ID, editor.Note{
+		TimestampS: 6.0,
+		Author:     "user",
+		Kind:       "comment",
+		Text:       "Initial comment",
+	})
+	if err != nil || len(added) != 1 {
+		t.Fatalf("EditorAddNote failed: %+v (err=%v)", added, err)
+	}
+	hfRaw2, _ := os.ReadFile(filepath.Join(editor.HyperFramesDir(projDir), "index.html"))
+	if !strings.Contains(string(hfRaw2), "Initial comment") {
+		t.Fatalf("expected EditorAddNote to sync new comment into HF index.html")
+	}
+
+	added[0].Text = "Updated *roast* comment"
+	if _, err := app.EditorUpdateNote(proj.ID, added[0]); err != nil {
+		t.Fatalf("EditorUpdateNote failed: %v", err)
+	}
+	hfRaw3, _ := os.ReadFile(filepath.Join(editor.HyperFramesDir(projDir), "index.html"))
+	if !strings.Contains(string(hfRaw3), `class="sf-comment-hl">roast</span>`) || strings.Contains(string(hfRaw3), "Initial comment") {
+		t.Fatalf("expected EditorUpdateNote to sync updated comment into HF index.html")
+	}
+}

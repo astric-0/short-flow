@@ -117,8 +117,33 @@ func StripEmojisFromDialogue(text string) string {
 	return strings.TrimSpace(b.String())
 }
 
+func captionWordsMatchText(text string, words []WordTiming) bool {
+	fields := strings.Fields(strings.TrimSpace(text))
+	if len(fields) == 0 {
+		return len(words) == 0
+	}
+	if len(words) != len(fields) {
+		return false
+	}
+	for i, f := range fields {
+		if strings.TrimSpace(words[i].Word) != f {
+			return false
+		}
+	}
+	return true
+}
+
+func captionWordsWithinBounds(words []WordTiming, startSec, endSec float64) bool {
+	if len(words) == 0 || endSec <= startSec {
+		return true
+	}
+	return words[0].StartSec >= startSec-0.02 &&
+		words[len(words)-1].EndSec <= endSec+0.02 &&
+		words[len(words)-1].EndSec >= startSec
+}
+
 // SanitizeCaptionLines enforces pure dialogue separation: removes emojis and bracketed
-// non-speech/uncertainty meta-tags, drops empty lines, and rebuilds word timings when text changes.
+// non-speech/uncertainty meta-tags, drops empty lines, and rebuilds word timings when text or bounds change.
 func SanitizeCaptionLines(lines []CaptionLine) []CaptionLine {
 	out := make([]CaptionLine, 0, len(lines))
 	for i, l := range lines {
@@ -141,8 +166,20 @@ func SanitizeCaptionLines(lines []CaptionLine) []CaptionLine {
 		}
 		if len(cl.Words) == 0 {
 			cl.Words = InterpolateWordTimings(cl.Text, cl.StartSec, cl.EndSec, cl.Confidence)
-		} else if cl.Text != origText {
-			cl.Words = RemapWordTimingsToText(cl.Text, cl.StartSec, cl.EndSec, cl.Confidence, cl.Words)
+		} else {
+			outOfBounds := !captionWordsWithinBounds(cl.Words, cl.StartSec, cl.EndSec)
+			if outOfBounds && cl.EndSec > cl.StartSec {
+				oldS := cl.Words[0].StartSec
+				oldE := cl.Words[len(cl.Words)-1].EndSec
+				if oldE > oldS+0.02 {
+					cl.Words = RescaleLineWords(cl, oldS, oldE, cl.StartSec, cl.EndSec)
+				} else {
+					cl.Words = InterpolateWordTimings(cl.Text, cl.StartSec, cl.EndSec, cl.Confidence)
+				}
+			}
+			if cl.Text != origText || !captionWordsMatchText(cl.Text, cl.Words) {
+				cl.Words = RemapWordTimingsToText(cl.Text, cl.StartSec, cl.EndSec, cl.Confidence, cl.Words)
+			}
 		}
 		if len(cl.Emojis) > 0 {
 			cleanEmojis := make([]string, 0, len(cl.Emojis))

@@ -819,3 +819,68 @@ func TestSyncHyperFramesHybrid_EditScopeLayerGatingAndUncutBypass(t *testing.T) 
 		t.Fatalf("expected bgm.json preserved untouched on disk, err=%v body=%s", bErr, string(bgmBytes))
 	}
 }
+
+func TestHyperFrames_StaleWordsFallbackOverlappingCommentsAndPullComment(t *testing.T) {
+	projDir := t.TempDir()
+	srcVid := filepath.Join(projDir, "src.mp4")
+	_ = os.WriteFile(srcVid, []byte("MP4"), 0o644)
+
+	p := Project{
+		ID:     "p-sync-fix",
+		Format: FormatLongForm,
+		Scenes: []Scene{{
+			ID:    "s1",
+			Clips: []ClipItem{{ID: "c1", Label: "Clip", SourcePath: srcVid, DurationSec: 30.0}},
+		}},
+	}
+	notes := []Note{
+		{ID: "cm1", Kind: "comment", Author: "user", TimestampS: 4.0, DurationSec: 2.5, Text: "First user comment"},
+		{ID: "cm2", Kind: "comment", Author: "user", TimestampS: 4.2, DurationSec: 2.2, Text: "Second user *roast* comment"},
+	}
+	caps := map[string][]HFSyncCaption{
+		"c1": {{
+			StartSec: 1.0,
+			EndSec:   3.0,
+			Text:     "Abey maaro na Aniii!",
+			Effect:   "standard",
+			Words: []clips.WordTiming{
+				{Word: "Abey", StartSec: 1.0, EndSec: 1.4},
+				{Word: "maaro", StartSec: 1.4, EndSec: 1.9},
+				{Word: "na", StartSec: 1.9, EndSec: 2.3},
+				{Word: "Honey!", StartSec: 2.3, EndSec: 3.0},
+			},
+		}},
+	}
+
+	if _, err := SyncHyperFramesHybrid(projDir, p, HFSyncOptions{
+		Track0DurationSec: 30.0,
+		Notes:             notes,
+		CaptionsByClip:    caps,
+	}); err != nil {
+		t.Fatalf("SyncHyperFramesHybrid: %v", err)
+	}
+
+	indexPath := filepath.Join(HyperFramesDir(projDir), "index.html")
+	rawHTML, _ := os.ReadFile(indexPath)
+	htmlStr := string(rawHTML)
+	if !strings.Contains(htmlStr, "Aniii!") || strings.Contains(htmlStr, "Honey!") {
+		t.Fatalf("expected stale Words[] resynced to 'Aniii!' in index.html:\n%s", htmlStr)
+	}
+	if !strings.Contains(htmlStr, "First user comment") || !strings.Contains(htmlStr, `Second user <span class="sf-comment-hl">roast</span> comment`) {
+		t.Fatalf("expected both overlapping distinct user comments preserved in index.html:\n%s", htmlStr)
+	}
+
+	// Simulate editing comment cm2 inside HyperFrames Studio HTML and pulling back into notes.json.
+	editedHTML := strings.Replace(htmlStr,
+		`Second user <span class="sf-comment-hl">roast</span> comment`,
+		`Edited <span class="sf-comment-hl">clutch</span> comment`, 1)
+	_ = os.WriteFile(indexPath, []byte(editedHTML), 0o644)
+
+	pulled, changed, err := PullHyperFramesNotes(projDir, notes)
+	if err != nil {
+		t.Fatalf("PullHyperFramesNotes: %v", err)
+	}
+	if changed < 1 || pulled[1].Text != "Edited *clutch* comment" {
+		t.Fatalf("expected pulled comment 'Edited *clutch* comment' with changed>=1, got changed=%d text=%q", changed, pulled[1].Text)
+	}
+}
