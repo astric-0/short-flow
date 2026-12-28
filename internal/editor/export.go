@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"short-flow/internal/clips"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type ExportPreset string
@@ -276,6 +278,54 @@ func CopyFileAtomic(src, dst string) error {
 	return nil
 }
 
+var (
+	reHFWidth  = regexp.MustCompile(`data-width="(\d+)"`)
+	reHFHeight = regexp.MustCompile(`data-height="(\d+)"`)
+)
+
+func readHyperFramesCanvasDims(wsDir string) (int, int) {
+	if strings.TrimSpace(wsDir) == "" {
+		return 0, 0
+	}
+	raw, err := os.ReadFile(filepath.Join(wsDir, "index.html"))
+	if err != nil {
+		return 0, 0
+	}
+	head := string(raw)
+	if len(head) > 4096 {
+		head = head[:4096]
+	}
+	wm := reHFWidth.FindStringSubmatch(head)
+	hm := reHFHeight.FindStringSubmatch(head)
+	if len(wm) != 2 || len(hm) != 2 {
+		return 0, 0
+	}
+	w, _ := strconv.Atoi(wm[1])
+	h, _ := strconv.Atoi(hm[1])
+	return w, h
+}
+
+// BuildHyperFramesRenderArgs builds the `hyperframes render` CLI arguments with hardware GPU
+// encoding enabled (--gpu, which automatically falls back to libx264 when unsupported) and
+// omits redundant --resolution flags when index.html already matches the target dimensions.
+func BuildHyperFramesRenderArgs(baseArgs []string, wsDir, outPath, aspect string, opts ExportOptions) []string {
+	targetW, targetH, fps := ResolveExportDims(aspect, opts.Preset)
+	args := append([]string{}, baseArgs...)
+	args = append(args, "render", "--output", outPath, "--gpu", "--quality", HyperFramesQualityFlag(opts.Quality))
+	if fps > 0 {
+		args = append(args, "--fps", strconv.Itoa(fps))
+	}
+	if opts.Preset != PresetSource {
+		compW, compH := readHyperFramesCanvasDims(wsDir)
+		if !(compW > 0 && compH > 0 && compW == targetW && compH == targetH) {
+			if resFlag := HyperFramesResolutionFlag(aspect, opts.Preset); resFlag != "" {
+				args = append(args, "--resolution", resFlag)
+			}
+		}
+	}
+	return args
+}
+
 // RenderHyperFramesStreaming runs `hyperframes render` with verified CLI flags, streams output lines,
 // writes atomically via <outPath>.part.mp4, and kills the full process tree on cancellation.
 func RenderHyperFramesStreaming(
@@ -298,15 +348,7 @@ func RenderHyperFramesStreaming(
 	partPath := outPath + ".part.mp4"
 	_ = os.Remove(partPath)
 
-	_, _, fps := ResolveExportDims(aspect, opts.Preset)
-	args := append([]string{}, baseArgs...)
-	args = append(args, "render", "--output", partPath, "--quality", HyperFramesQualityFlag(opts.Quality))
-	if fps > 0 {
-		args = append(args, "--fps", strconv.Itoa(fps))
-	}
-	if resFlag := HyperFramesResolutionFlag(aspect, opts.Preset); resFlag != "" {
-		args = append(args, "--resolution", resFlag)
-	}
+	args := BuildHyperFramesRenderArgs(baseArgs, wsDir, partPath, aspect, opts)
 
 	if err := runStreamingWithTreeKill(ctx, wsDir, bin, args, onLine); err != nil {
 		_ = os.Remove(partPath)
@@ -323,7 +365,63 @@ func RenderHyperFramesStreaming(
 	return nil
 }
 
-// TranscodeDraftFFmpeg transcodes src to outPath at target (width, height, fps, quality) atomically.
+func detectFFmpegGPUVideoCodec(ctx context.Context, ffmpegBin string) string {
+	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, ffmpegBin, "-hide_banner", "-encoders")
+	applyHideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	text := string(out)
+	for _, codec := range []string{"h264_nvenc", "h264_amf", "h264_qsv"} {
+		if strings.Contains(text, codec) {
+			return codec
+		}
+	}
+	return ""
+}
+
+func buildFFmpegTranscodeArgs(src, partPath string, width, height, fps int, quality ExportQuality, gpuCodec string) []string {
+	crf := "20"
+	preset := "medium"
+	nvPreset := "p4"
+	amfQuality := "balanced"
+	switch quality {
+	case QualityFast:
+		crf = "24"
+		preset = "veryfast"
+		nvPreset = "p2"
+		amfQuality = "speed"
+	case QualityHigh:
+		crf = "16"
+		preset = "slow"
+		nvPreset = "p6"
+		amfQuality = "quality"
+	}
+
+	vf := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2", width, height, width, height)
+	args := []string{
+		"-y", "-i", filepath.Clean(src),
+		"-vf", vf,
+		"-r", strconv.Itoa(fps),
+	}
+	switch gpuCodec {
+	case "h264_nvenc":
+		args = append(args, "-c:v", "h264_nvenc", "-preset", nvPreset, "-cq", crf, "-pix_fmt", "yuv420p")
+	case "h264_amf":
+		args = append(args, "-c:v", "h264_amf", "-quality", amfQuality, "-pix_fmt", "yuv420p")
+	case "h264_qsv":
+		args = append(args, "-c:v", "h264_qsv", "-preset", preset, "-global_quality", crf, "-pix_fmt", "yuv420p")
+	default:
+		args = append(args, "-c:v", "libx264", "-crf", crf, "-preset", preset, "-pix_fmt", "yuv420p")
+	}
+	return append(args, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", partPath)
+}
+
+// TranscodeDraftFFmpeg transcodes src to outPath at target (width, height, fps, quality) atomically,
+// preferring available hardware H.264 encoders (NVENC/AMF/QSV) with automatic libx264 fallback.
 func TranscodeDraftFFmpeg(
 	ctx context.Context,
 	ffmpegBin, src, outPath string,
@@ -347,27 +445,23 @@ func TranscodeDraftFFmpeg(
 	partPath := outPath + ".part.mp4"
 	_ = os.Remove(partPath)
 
-	crf := "20"
-	preset := "medium"
-	switch quality {
-	case QualityFast:
-		crf = "24"
-		preset = "veryfast"
-	case QualityHigh:
-		crf = "16"
-		preset = "slow"
+	gpuCodec := detectFFmpegGPUVideoCodec(ctx, ffmpegBin)
+	if gpuCodec != "" {
+		gpuArgs := buildFFmpegTranscodeArgs(src, partPath, width, height, fps, quality, gpuCodec)
+		if err := runStreamingWithTreeKill(ctx, filepath.Dir(outPath), ffmpegBin, gpuArgs, onLine); err == nil {
+			if err := os.Rename(partPath, outPath); err != nil {
+				_ = os.Remove(partPath)
+				return err
+			}
+			return nil
+		} else if ctx.Err() != nil {
+			_ = os.Remove(partPath)
+			return err
+		}
+		_ = os.Remove(partPath)
 	}
 
-	vf := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2", width, height, width, height)
-	args := []string{
-		"-y", "-i", filepath.Clean(src),
-		"-vf", vf,
-		"-r", strconv.Itoa(fps),
-		"-c:v", "libx264", "-crf", crf, "-preset", preset, "-pix_fmt", "yuv420p",
-		"-c:a", "aac", "-b:a", "192k",
-		"-movflags", "+faststart",
-		partPath,
-	}
+	args := buildFFmpegTranscodeArgs(src, partPath, width, height, fps, quality, "")
 	if err := runStreamingWithTreeKill(ctx, filepath.Dir(outPath), ffmpegBin, args, onLine); err != nil {
 		_ = os.Remove(partPath)
 		return err

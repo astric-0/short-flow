@@ -430,7 +430,7 @@ func RenderHyperFrames(ctx context.Context, projectDir, outputPath string) (stri
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 		return "", err
 	}
-	args := append(baseArgs, "render", "--output", outputPath)
+	args := append(append([]string{}, baseArgs...), "render", "--output", outputPath, "--gpu")
 	return runHidden(ctx, wsDir, bin, args...)
 }
 

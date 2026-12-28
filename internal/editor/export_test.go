@@ -119,3 +119,51 @@ func TestCopyFileAtomic(t *testing.T) {
 		t.Fatalf("expected error when src and dst are identical")
 	}
 }
+
+func TestBuildHyperFramesRenderArgs(t *testing.T) {
+	t.Run("enables --gpu and omits redundant --resolution when canvas already matches 1080p", func(t *testing.T) {
+		wsDir := t.TempDir()
+		html := `<div id="root" data-composition-id="main" data-start="0" data-duration="10.00" data-width="1080" data-height="1920"></div>`
+		if err := os.WriteFile(filepath.Join(wsDir, "index.html"), []byte(html), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		args := BuildHyperFramesRenderArgs([]string{"--yes", "hyperframes"}, wsDir, "out.mp4", "9:16", ExportOptions{
+			Preset:  Preset1080p30,
+			Quality: QualityBalanced,
+		})
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, " --gpu ") {
+			t.Fatalf("expected --gpu flag in args: %v", args)
+		}
+		if strings.Contains(joined, "--resolution") {
+			t.Fatalf("did not expect redundant --resolution when 1080p matches canvas dims: %v", args)
+		}
+	})
+
+	t.Run("includes --resolution when supersampling 1440p", func(t *testing.T) {
+		wsDir := t.TempDir()
+		html := `<div id="root" data-composition-id="main" data-width="1920" data-height="1080"></div>`
+		if err := os.WriteFile(filepath.Join(wsDir, "index.html"), []byte(html), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		args := BuildHyperFramesRenderArgs(nil, wsDir, "out.mp4", "16:9", ExportOptions{
+			Preset:  Preset1440p60,
+			Quality: QualityHigh,
+		})
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, "--gpu") || !strings.Contains(joined, "--fps 60") || !strings.Contains(joined, "--resolution landscape-1440p") {
+			t.Fatalf("expected --gpu, --fps 60, and --resolution landscape-1440p, got: %v", args)
+		}
+	})
+}
+
+func TestBuildFFmpegTranscodeArgs(t *testing.T) {
+	nvArgs := strings.Join(buildFFmpegTranscodeArgs("in.mp4", "out.part.mp4", 1920, 1080, 60, QualityFast, "h264_nvenc"), " ")
+	if !strings.Contains(nvArgs, "-c:v h264_nvenc -preset p2 -cq 24") {
+		t.Fatalf("unexpected nvenc args: %s", nvArgs)
+	}
+	cpuArgs := strings.Join(buildFFmpegTranscodeArgs("in.mp4", "out.part.mp4", 1080, 1920, 30, QualityBalanced, ""), " ")
+	if !strings.Contains(cpuArgs, "-c:v libx264 -crf 20 -preset medium") {
+		t.Fatalf("unexpected libx264 args: %s", cpuArgs)
+	}
+}
