@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { usePlayerStore } from '@hyperframes/studio';
 
 function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
@@ -171,7 +170,6 @@ function fmtTimeTenths(sec: number): string {
 }
 
 interface LiveContextPillProps {
-  workspaceMode: 'editor' | 'hyperframes';
   playerTab: PlayerTab;
   activeVersion: number;
   activeClipLabel?: string;
@@ -183,7 +181,6 @@ interface LiveContextPillProps {
 }
 
 const LiveContextPill = React.memo(function LiveContextPill({
-  workspaceMode,
   playerTab,
   activeVersion,
   activeClipLabel,
@@ -193,26 +190,10 @@ const LiveContextPill = React.memo(function LiveContextPill({
   dismissed,
   onSetDismissed,
 }: LiveContextPillProps) {
-  const studioTime = usePlayerStore((s) => s.currentTime);
-  const studioDuration = usePlayerStore((s) => s.duration);
-  const studioSelectedId = usePlayerStore((s) => s.selectedElementId);
-  const prevStudioSelRef = useRef<string | null>(studioSelectedId);
-
-  // Auto-reset dismissal when Studio timeline selection changes.
-  useEffect(() => {
-    if (prevStudioSelRef.current !== studioSelectedId) {
-      prevStudioSelRef.current = studioSelectedId;
-      if (studioSelectedId) onSetDismissed(false);
-    }
-  }, [studioSelectedId, onSetDismissed]);
-
-  const usingStudio =
-    workspaceMode === 'hyperframes' && (studioDuration > 0 || Boolean(studioSelectedId));
-  const timeSec = usingStudio ? studioTime : fallbackTime;
-  const durationSec = usingStudio ? studioDuration : fallbackDuration;
-  const selLabel = usingStudio
-    ? studioSelectedId
-    : playerTab === 'draft'
+  const timeSec = fallbackTime;
+  const durationSec = fallbackDuration;
+  const selLabel =
+    playerTab === 'draft'
       ? `Draft v${activeVersion}`
       : activeClipLabel || activeClipId;
   const hasContext = timeSec > 0 || durationSec > 0 || Boolean(selLabel);
@@ -280,7 +261,6 @@ const LiveContextPill = React.memo(function LiveContextPill({
 export interface EditorRightPaneProps {
   rightTab: RightTab;
   setRightTab: React.Dispatch<React.SetStateAction<RightTab>>;
-  workspaceMode: 'editor' | 'hyperframes';
   playerTab: PlayerTab;
   activeProject: EditorProject | null;
   scope: EditorEditScope;
@@ -350,7 +330,6 @@ export interface EditorRightPaneProps {
 export function EditorRightPane({
   rightTab,
   setRightTab,
-  workspaceMode,
   playerTab,
   activeProject,
   scope,
@@ -2007,10 +1986,9 @@ export function EditorRightPane({
           </div>
         )}
 
-        {/* Live Studio / Preview Context Pill */}
+        {/* Live Preview Context Pill */}
         {activeProject && (
           <LiveContextPill
-            workspaceMode={workspaceMode}
             playerTab={playerTab}
             activeVersion={activeVersion}
             activeClipLabel={activeClip?.label}
@@ -2032,7 +2010,7 @@ export function EditorRightPane({
             disabled={!activeProject || chatBusy}
             onClick={() =>
               handleChatTurn(
-                `Start editing the video now. Analyze my clips/captions, place AI timeline markers, write versions/v${activeVersion}.workflow.json, and render the draft if Kinocut is installed.`,
+                `Start editing the video now. Analyze my clips/captions, place AI timeline markers, set keepRanges if cutting, and build v${activeVersion} in Drift.`,
                 {
                   id: 'act-edit-now',
                   label: 'Edit Now',

@@ -3,12 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.mjs"
+    "photopea": "node photopea.mjs"
   },
-  "dependencies": {
-    "@hono/node-server": "^1.13.7",
-    "@hyperframes/core": "latest",
-    "@hyperframes/studio-server": "latest",
-    "hono": "^4.6.0"
-  }
+  "dependencies": {}
 }

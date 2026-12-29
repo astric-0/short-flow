@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { api } from '../api';
 import { formatBytes } from './OBSModals';
 import { WhisperSettingsCard } from './WhisperSettingsCard';
 import type {
@@ -597,6 +598,55 @@ export function SettingsModal({
                 >
                   <FolderOpen size={11} /> Logs Folder
                 </button>
+              </div>
+
+              {/* CutWire Drift Binary Path Override */}
+              <div
+                className="rounded-xl border p-3 space-y-2"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium">CutWire Drift Engine (AI Editor GPU Renderer)</div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Optional path to <code>drift.exe</code> if not auto-detected in PATH or standard Program Files.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const chosen = await api.editorPickDriftBinary();
+                        if (chosen) setDraft((d) => ({ ...d, driftBinaryPath: chosen }));
+                      } catch (err: any) {
+                        setErrMsg(err?.message || String(err));
+                      }
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg border hover:opacity-85 shrink-0 cursor-pointer"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  >
+                    <FolderOpen size={11} /> Browse drift.exe
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={draft.driftBinaryPath ?? ''}
+                    onChange={(e) => setDraft({ ...draft, driftBinaryPath: e.target.value })}
+                    placeholder="Auto-detect (C:\Program Files\Drift\drift.exe)"
+                    className="flex-1 px-2.5 py-1 rounded-lg border font-mono text-[11px] outline-none"
+                    style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                  />
+                  {draft.driftBinaryPath && (
+                    <button
+                      type="button"
+                      onClick={() => setDraft({ ...draft, driftBinaryPath: '' })}
+                      className="px-2 py-1 rounded-lg border text-[11px] hover:opacity-85 cursor-pointer"
+                      style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
               </div>
 
               <WhisperSettingsCard tasks={tasks} onCancelTask={onCancelTask} />

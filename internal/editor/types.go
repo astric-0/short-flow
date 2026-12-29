@@ -12,7 +12,7 @@ const (
 	FormatLongForm FormatMode = "16:9"
 )
 
-// EditScope gates which AI Director & HyperFrames editing dimensions are active for a project.
+// EditScope gates which AI Director & Drift editing dimensions are active for a project.
 // Nil *EditScope on legacy project.json files resolves via DefaultEditScope() (all true).
 type EditScope struct {
 	Cuts     bool `json:"cuts"`
@@ -87,6 +87,7 @@ type Project struct {
 	Brief         string          `json:"brief"`
 	Vibe          string          `json:"vibe"` // e.g., "gaming_fail", "chat_roast", "hype_clutch"
 	Scope         *EditScope      `json:"scope,omitempty"`
+	KeepRanges    []TimeRange     `json:"keepRanges,omitempty"`
 	Scenes        []Scene         `json:"scenes"`
 	StyleMix      StyleMix        `json:"styleMix"`
 	ActiveVersion int             `json:"activeVersion"`
@@ -150,12 +151,11 @@ type BlueprintState struct {
 }
 
 type VersionRecord struct {
-	Version     int       `json:"version"`
-	SpecFile    string    `json:"specFile"`    // relative: versions/v1.workflow.json
-	DraftMP4    string    `json:"draftMp4"`    // relative: cache/v1_draft.mp4
-	ReceiptFile string    `json:"receiptFile"` // relative: cache/v1_receipt.json
-	Summary     string    `json:"summary"`
-	CreatedAt   time.Time `json:"createdAt"`
+	Version   int       `json:"version"`
+	DriftFile string    `json:"driftFile,omitempty"` // relative: versions/v1.drift
+	DraftMP4  string    `json:"draftMp4"`            // relative: cache/v1_drift_draft_*.mp4
+	Summary   string    `json:"summary"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // StyleProfile represents either the user's own Channel DNA ("self")
@@ -296,11 +296,4 @@ func (c BGMConfig) CutOnPunchlineEnabled() bool {
 		return true
 	}
 	return *c.CutOnPunchline
-}
-
-type KinocutStatus struct {
-	Installed bool   `json:"installed"`
-	Command   string `json:"command"`
-	Version   string `json:"version,omitempty"`
-	Detail    string `json:"detail,omitempty"`
 }

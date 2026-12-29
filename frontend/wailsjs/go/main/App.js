@@ -218,20 +218,20 @@ export function EditorGetDraftStatus(arg1, arg2) {
   return window['go']['main']['App']['EditorGetDraftStatus'](arg1, arg2);
 }
 
+export function EditorGetDriftStatus() {
+  return window['go']['main']['App']['EditorGetDriftStatus']();
+}
+
 export function EditorGetExportDefaults(arg1, arg2) {
   return window['go']['main']['App']['EditorGetExportDefaults'](arg1, arg2);
 }
 
-export function EditorGetHyperFramesStatus(arg1) {
-  return window['go']['main']['App']['EditorGetHyperFramesStatus'](arg1);
-}
-
-export function EditorGetKinocutStatus() {
-  return window['go']['main']['App']['EditorGetKinocutStatus']();
-}
-
 export function EditorGetProjectDir(arg1) {
   return window['go']['main']['App']['EditorGetProjectDir'](arg1);
+}
+
+export function EditorImportDriftFile() {
+  return window['go']['main']['App']['EditorImportDriftFile']();
 }
 
 export function EditorInspectClipsProject(arg1) {
@@ -274,8 +274,20 @@ export function EditorLoadProject(arg1) {
   return window['go']['main']['App']['EditorLoadProject'](arg1);
 }
 
+export function EditorOpenInDrift(arg1, arg2) {
+  return window['go']['main']['App']['EditorOpenInDrift'](arg1, arg2);
+}
+
+export function EditorOpenProjectFolder() {
+  return window['go']['main']['App']['EditorOpenProjectFolder']();
+}
+
 export function EditorPickBGM() {
   return window['go']['main']['App']['EditorPickBGM']();
+}
+
+export function EditorPickDriftBinary() {
+  return window['go']['main']['App']['EditorPickDriftBinary']();
 }
 
 export function EditorPickExportPath(arg1, arg2) {
@@ -294,8 +306,8 @@ export function EditorPickProjectDir(arg1) {
   return window['go']['main']['App']['EditorPickProjectDir'](arg1);
 }
 
-export function EditorPullHyperFrames(arg1) {
-  return window['go']['main']['App']['EditorPullHyperFrames'](arg1);
+export function EditorPullFromDrift(arg1, arg2) {
+  return window['go']['main']['App']['EditorPullFromDrift'](arg1, arg2);
 }
 
 export function EditorRealignClipCaptions(arg1, arg2, arg3) {
@@ -316,10 +328,6 @@ export function EditorRemoveBGMHistoryItem(arg1, arg2) {
 
 export function EditorRemoveClip(arg1, arg2, arg3) {
   return window['go']['main']['App']['EditorRemoveClip'](arg1, arg2, arg3);
-}
-
-export function EditorRenderHyperFrames(arg1, arg2) {
-  return window['go']['main']['App']['EditorRenderHyperFrames'](arg1, arg2);
 }
 
 export function EditorRenderVersion(arg1, arg2, arg3) {
@@ -364,14 +372,6 @@ export function EditorSendBriefTurn(arg1, arg2, arg3, arg4, arg5) {
 
 export function EditorSetHumorLevel(arg1) {
   return window['go']['main']['App']['EditorSetHumorLevel'](arg1);
-}
-
-export function EditorStartHyperFramesPreview(arg1) {
-  return window['go']['main']['App']['EditorStartHyperFramesPreview'](arg1);
-}
-
-export function EditorSyncHyperFrames(arg1) {
-  return window['go']['main']['App']['EditorSyncHyperFrames'](arg1);
 }
 
 export function EditorToggleNoteLock(arg1, arg2, arg3) {

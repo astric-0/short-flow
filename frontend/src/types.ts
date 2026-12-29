@@ -47,6 +47,7 @@ export interface Settings {
   clipsDriveFolderId?: string;
   clipsDriveFolderName?: string;
   whisperBinaryPath?: string;
+  driftBinaryPath?: string;
   whisperModelName?: string;
   whisperCaptionMode?: string;
   ytDlpCookiesBrowser?: string;
@@ -1800,7 +1801,7 @@ export interface EditorIntelProgressEvent {
 
 export type EditorExportPreset = '1080p30' | '1080p60' | '1440p60' | 'source';
 export type EditorExportQuality = 'fast' | 'balanced' | 'high';
-export type EditorExportEngine = 'hyperframes' | 'draft_copy';
+export type EditorExportEngine = 'drift' | 'draft_copy';
 
 export interface EditorExportOptions {
   engine: EditorExportEngine;
@@ -1816,8 +1817,10 @@ export interface EditorExportDefaults {
   hasDraft: boolean;
   draftPath?: string;
   draftSizeBytes?: number;
-  hasWorkflowSpec: boolean;
-  hasHfWorkspace: boolean;
+  hasDriftProject: boolean;
+  driftPath?: string;
+  editedManually: boolean;
+  preferredCodec?: string;
   hasCaptions: boolean;
   canExport: boolean;
   disabledReason?: string;
@@ -2002,19 +2005,13 @@ export interface EditorLearningEntry {
   retentionDeltaPct?: number;
 }
 
-export interface EditorKinocutStatus {
+export interface EditorDriftStatus {
   installed: boolean;
-  command: string;
+  binaryPath?: string;
+  source?: string;
   version?: string;
-  detail?: string;
-}
-
-export interface EditorHyperFramesStatus {
-  installed: boolean;
-  command?: string;
-  workspaceDir?: string;
-  previewUrl?: string;
-  running: boolean;
+  codecs?: string[];
+  preferredCodec?: string;
   detail?: string;
 }
 
@@ -2158,12 +2155,12 @@ export interface EditorDirectorState {
 }
 
 export interface EditorDraftStatus {
-  rawPath?: string;
-  rawModTime?: string;
-  hfDraftPath?: string;
-  hfDraftModTime?: string;
-  hfStale: boolean;
-  isRawFallback: boolean;
+  driftPath?: string;
+  driftModTime?: string;
+  draftPath?: string;
+  draftModTime?: string;
+  stale: boolean;
+  editedManually: boolean;
   reason?: string;
 }
 
@@ -2208,28 +2205,8 @@ export interface EditorBriefTurnResult {
   pulse?: EditorDirectorState;
 }
 
-export interface EditorBoundingBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface EditorSelectedElement {
-  id?: string;
-  hfId?: string;
-  selector?: string;
-  tagName?: string;
-  label?: string;
-  sourceFile?: string;
-  textContent?: string;
-  boundingBox?: EditorBoundingBox;
-}
-
 export interface EditorLiveContext {
   playheadSec?: number;
   durationSec?: number;
-  activeCompPath?: string;
   selectedTimelineClipId?: string;
-  selectedElement?: EditorSelectedElement;
 }

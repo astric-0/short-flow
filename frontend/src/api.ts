@@ -26,14 +26,13 @@ import type {
   EditorClipItem,
   EditorDirectorState,
   EditorDraftStatus,
+  EditorDriftStatus,
   EditorExportDefaults,
   EditorExportOptions,
   EditorExportResult,
   EditorFormatMode,
   EditorFreeArchiveTrack,
   EditorImportableClip,
-  EditorHyperFramesStatus,
-  EditorKinocutStatus,
   EditorLearningEntry,
   EditorLiveContext,
   EditorNote,
@@ -624,17 +623,16 @@ export const api = {
     getApp().MarkSkillStudioDraftApplied(threadKey, messageId),
   draftSkillWithAI: (req: SkillAuthorRequest): Promise<SkillAuthorDraft> =>
     getApp().DraftSkillWithAI(req),
-  editorGetKinocutStatus: (): Promise<EditorKinocutStatus> => getApp().EditorGetKinocutStatus(),
-  editorGetHyperFramesStatus: (projectId: string): Promise<EditorHyperFramesStatus> =>
-    getApp().EditorGetHyperFramesStatus(projectId),
-  editorStartHyperFramesPreview: (projectId: string): Promise<EditorHyperFramesStatus> =>
-    getApp().EditorStartHyperFramesPreview(projectId),
-  editorRenderHyperFrames: (projectId: string, version: number): Promise<string> =>
-    getApp().EditorRenderHyperFrames(projectId, version),
-  editorSyncHyperFrames: (projectId: string): Promise<number> =>
-    getApp().EditorSyncHyperFrames(projectId),
-  editorPullHyperFrames: (projectId: string): Promise<number> =>
-    getApp().EditorPullHyperFrames(projectId),
+  editorGetDriftStatus: (): Promise<EditorDriftStatus> => getApp().EditorGetDriftStatus(),
+  editorPickDriftBinary: (): Promise<string> => getApp().EditorPickDriftBinary(),
+  editorOpenInDrift: (projectId: string, version: number): Promise<void> =>
+    getApp().EditorOpenInDrift(projectId, version),
+  editorPullFromDrift: (projectId: string, version: number): Promise<number> =>
+    getApp().EditorPullFromDrift(projectId, version),
+  editorOpenProjectFolder: (): Promise<EditorProject | null> =>
+    (getApp() as any).EditorOpenProjectFolder(),
+  editorImportDriftFile: (): Promise<EditorProject | null> =>
+    (getApp() as any).EditorImportDriftFile(),
   editorListProjects: (): Promise<EditorProject[]> => getApp().EditorListProjects(),
   editorCreateProject: (
     title: string,
@@ -681,8 +679,8 @@ export const api = {
   editorRenderVersion: (
     projectId: string,
     version: number,
-    resume: boolean
-  ): Promise<string> => getApp().EditorRenderVersion(projectId, version, resume),
+    forceRebuild = false
+  ): Promise<string> => getApp().EditorRenderVersion(projectId, version, forceRebuild),
   editorPickLocalClips: (): Promise<EditorClipItem[]> => getApp().EditorPickLocalClips(),
   editorAnalyzeProjectIntel: (projectId: string, force = false): Promise<void> =>
     getApp().EditorAnalyzeProjectIntel(projectId, force),

@@ -1882,14 +1882,14 @@ export namespace editor {
 	}
 	
 	export class DraftStatus {
-	    rawPath?: string;
+	    driftPath?: string;
 	    // Go type: time
-	    rawModTime?: any;
-	    hfDraftPath?: string;
+	    driftModTime?: any;
+	    draftPath?: string;
 	    // Go type: time
-	    hfDraftModTime?: any;
-	    hfStale: boolean;
-	    isRawFallback: boolean;
+	    draftModTime?: any;
+	    stale: boolean;
+	    editedManually: boolean;
 	    reason?: string;
 	
 	    static createFrom(source: any = {}) {
@@ -1898,12 +1898,12 @@ export namespace editor {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.rawPath = source["rawPath"];
-	        this.rawModTime = this.convertValues(source["rawModTime"], null);
-	        this.hfDraftPath = source["hfDraftPath"];
-	        this.hfDraftModTime = this.convertValues(source["hfDraftModTime"], null);
-	        this.hfStale = source["hfStale"];
-	        this.isRawFallback = source["isRawFallback"];
+	        this.driftPath = source["driftPath"];
+	        this.driftModTime = this.convertValues(source["driftModTime"], null);
+	        this.draftPath = source["draftPath"];
+	        this.draftModTime = this.convertValues(source["draftModTime"], null);
+	        this.stale = source["stale"];
+	        this.editedManually = source["editedManually"];
 	        this.reason = source["reason"];
 	    }
 	
@@ -1924,6 +1924,30 @@ export namespace editor {
 		    }
 		    return a;
 		}
+	}
+	export class DriftStatus {
+	    installed: boolean;
+	    binaryPath?: string;
+	    source?: string;
+	    version?: string;
+	    codecs?: string[];
+	    preferredCodec?: string;
+	    detail?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DriftStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.installed = source["installed"];
+	        this.binaryPath = source["binaryPath"];
+	        this.source = source["source"];
+	        this.version = source["version"];
+	        this.codecs = source["codecs"];
+	        this.preferredCodec = source["preferredCodec"];
+	        this.detail = source["detail"];
+	    }
 	}
 	export class EditScope {
 	    cuts: boolean;
@@ -1954,8 +1978,10 @@ export namespace editor {
 	    hasDraft: boolean;
 	    draftPath?: string;
 	    draftSizeBytes?: number;
-	    hasWorkflowSpec: boolean;
-	    hasHfWorkspace: boolean;
+	    hasDriftProject: boolean;
+	    driftPath?: string;
+	    editedManually: boolean;
+	    preferredCodec?: string;
 	    hasCaptions: boolean;
 	    canExport: boolean;
 	    disabledReason?: string;
@@ -1972,8 +1998,10 @@ export namespace editor {
 	        this.hasDraft = source["hasDraft"];
 	        this.draftPath = source["draftPath"];
 	        this.draftSizeBytes = source["draftSizeBytes"];
-	        this.hasWorkflowSpec = source["hasWorkflowSpec"];
-	        this.hasHfWorkspace = source["hasHfWorkspace"];
+	        this.hasDriftProject = source["hasDriftProject"];
+	        this.driftPath = source["driftPath"];
+	        this.editedManually = source["editedManually"];
+	        this.preferredCodec = source["preferredCodec"];
 	        this.hasCaptions = source["hasCaptions"];
 	        this.canExport = source["canExport"];
 	        this.disabledReason = source["disabledReason"];
@@ -2069,48 +2097,8 @@ export namespace editor {
 	        this.attributionText = source["attributionText"];
 	    }
 	}
-	export class HyperFramesStatus {
-	    installed: boolean;
-	    command?: string;
-	    workspaceDir?: string;
-	    previewUrl?: string;
-	    running: boolean;
-	    detail?: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new HyperFramesStatus(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.installed = source["installed"];
-	        this.command = source["command"];
-	        this.workspaceDir = source["workspaceDir"];
-	        this.previewUrl = source["previewUrl"];
-	        this.running = source["running"];
-	        this.detail = source["detail"];
-	    }
-	}
 	
 	
-	export class KinocutStatus {
-	    installed: boolean;
-	    command: string;
-	    version?: string;
-	    detail?: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new KinocutStatus(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.installed = source["installed"];
-	        this.command = source["command"];
-	        this.version = source["version"];
-	        this.detail = source["detail"];
-	    }
-	}
 	export class LearningEntry {
 	    // Go type: time
 	    ts: any;
@@ -2233,9 +2221,8 @@ export namespace editor {
 	}
 	export class VersionRecord {
 	    version: number;
-	    specFile: string;
+	    driftFile?: string;
 	    draftMp4: string;
-	    receiptFile: string;
 	    summary: string;
 	    // Go type: time
 	    createdAt: any;
@@ -2247,9 +2234,8 @@ export namespace editor {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.version = source["version"];
-	        this.specFile = source["specFile"];
+	        this.driftFile = source["driftFile"];
 	        this.draftMp4 = source["draftMp4"];
-	        this.receiptFile = source["receiptFile"];
 	        this.summary = source["summary"];
 	        this.createdAt = this.convertValues(source["createdAt"], null);
 	    }
@@ -2366,6 +2352,7 @@ export namespace editor {
 	    brief: string;
 	    vibe: string;
 	    scope?: EditScope;
+	    keepRanges?: TimeRange[];
 	    scenes: Scene[];
 	    styleMix: StyleMix;
 	    activeVersion: number;
@@ -2388,6 +2375,7 @@ export namespace editor {
 	        this.brief = source["brief"];
 	        this.vibe = source["vibe"];
 	        this.scope = this.convertValues(source["scope"], EditScope);
+	        this.keepRanges = this.convertValues(source["keepRanges"], TimeRange);
 	        this.scenes = this.convertValues(source["scenes"], Scene);
 	        this.styleMix = this.convertValues(source["styleMix"], StyleMix);
 	        this.activeVersion = source["activeVersion"];
@@ -2769,24 +2757,6 @@ export namespace main {
 	        this.searchQuery = source["searchQuery"];
 	    }
 	}
-	export class EditorBoundingBox {
-	    x: number;
-	    y: number;
-	    width: number;
-	    height: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new EditorBoundingBox(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.x = source["x"];
-	        this.y = source["y"];
-	        this.width = source["width"];
-	        this.height = source["height"];
-	    }
-	}
 	export class EditorDirectorState {
 	    understanding?: string;
 	    doing?: string;
@@ -2997,56 +2967,10 @@ export namespace main {
 		    return a;
 		}
 	}
-	export class EditorSelectedElement {
-	    id?: string;
-	    hfId?: string;
-	    selector?: string;
-	    tagName?: string;
-	    label?: string;
-	    sourceFile?: string;
-	    textContent?: string;
-	    boundingBox?: EditorBoundingBox;
-	
-	    static createFrom(source: any = {}) {
-	        return new EditorSelectedElement(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.hfId = source["hfId"];
-	        this.selector = source["selector"];
-	        this.tagName = source["tagName"];
-	        this.label = source["label"];
-	        this.sourceFile = source["sourceFile"];
-	        this.textContent = source["textContent"];
-	        this.boundingBox = this.convertValues(source["boundingBox"], EditorBoundingBox);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
 	export class EditorLiveContext {
 	    playheadSec?: number;
 	    durationSec?: number;
-	    activeCompPath?: string;
 	    selectedTimelineClipId?: string;
-	    selectedElement?: EditorSelectedElement;
 	
 	    static createFrom(source: any = {}) {
 	        return new EditorLiveContext(source);
@@ -3056,30 +2980,9 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.playheadSec = source["playheadSec"];
 	        this.durationSec = source["durationSec"];
-	        this.activeCompPath = source["activeCompPath"];
 	        this.selectedTimelineClipId = source["selectedTimelineClipId"];
-	        this.selectedElement = this.convertValues(source["selectedElement"], EditorSelectedElement);
 	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
 	}
-	
 	export class EnqueueStandaloneResult {
 	    state: clips.DownloadState;
 	    errors?: string[];
@@ -5457,6 +5360,7 @@ export namespace store {
 	    clipsDriveFolderId: string;
 	    clipsDriveFolderName: string;
 	    whisperBinaryPath: string;
+	    driftBinaryPath: string;
 	    whisperModelName: string;
 	    whisperCaptionMode: string;
 	    ytDlpCookiesBrowser: string;
@@ -5499,6 +5403,7 @@ export namespace store {
 	        this.clipsDriveFolderId = source["clipsDriveFolderId"];
 	        this.clipsDriveFolderName = source["clipsDriveFolderName"];
 	        this.whisperBinaryPath = source["whisperBinaryPath"];
+	        this.driftBinaryPath = source["driftBinaryPath"];
 	        this.whisperModelName = source["whisperModelName"];
 	        this.whisperCaptionMode = source["whisperCaptionMode"];
 	        this.ytDlpCookiesBrowser = source["ytDlpCookiesBrowser"];

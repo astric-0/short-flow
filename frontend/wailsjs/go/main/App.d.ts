@@ -125,13 +125,13 @@ export function EditorGetDraftPreviewURL(arg1:string,arg2:number):Promise<string
 
 export function EditorGetDraftStatus(arg1:string,arg2:number):Promise<editor.DraftStatus>;
 
+export function EditorGetDriftStatus():Promise<editor.DriftStatus>;
+
 export function EditorGetExportDefaults(arg1:string,arg2:number):Promise<editor.ExportDefaults>;
 
-export function EditorGetHyperFramesStatus(arg1:string):Promise<editor.HyperFramesStatus>;
-
-export function EditorGetKinocutStatus():Promise<editor.KinocutStatus>;
-
 export function EditorGetProjectDir(arg1:string):Promise<string>;
+
+export function EditorImportDriftFile():Promise<editor.Project>;
 
 export function EditorInspectClipsProject(arg1:string):Promise<Array<main.EditorImportableClip>>;
 
@@ -153,7 +153,13 @@ export function EditorLoadNotes(arg1:string):Promise<Array<editor.Note>>;
 
 export function EditorLoadProject(arg1:string):Promise<editor.Project>;
 
+export function EditorOpenInDrift(arg1:string,arg2:number):Promise<void>;
+
+export function EditorOpenProjectFolder():Promise<editor.Project>;
+
 export function EditorPickBGM():Promise<string>;
+
+export function EditorPickDriftBinary():Promise<string>;
 
 export function EditorPickExportPath(arg1:string,arg2:string):Promise<string>;
 
@@ -163,7 +169,7 @@ export function EditorPickNoteAttachment():Promise<string>;
 
 export function EditorPickProjectDir(arg1:string):Promise<string>;
 
-export function EditorPullHyperFrames(arg1:string):Promise<number>;
+export function EditorPullFromDrift(arg1:string,arg2:number):Promise<number>;
 
 export function EditorRealignClipCaptions(arg1:string,arg2:string,arg3:string):Promise<Array<clips.CaptionLine>>;
 
@@ -174,8 +180,6 @@ export function EditorRegisterLocalMedia(arg1:string):Promise<string>;
 export function EditorRemoveBGMHistoryItem(arg1:string,arg2:string):Promise<Array<editor.BGMHistoryItem>>;
 
 export function EditorRemoveClip(arg1:string,arg2:string,arg3:string):Promise<editor.Project>;
-
-export function EditorRenderHyperFrames(arg1:string,arg2:number):Promise<string>;
 
 export function EditorRenderVersion(arg1:string,arg2:number,arg3:boolean):Promise<string>;
 
@@ -198,10 +202,6 @@ export function EditorSearchFreeBGM(arg1:string,arg2:string):Promise<Array<edito
 export function EditorSendBriefTurn(arg1:string,arg2:string,arg3:string,arg4:string,arg5:main.EditorLiveContext):Promise<main.EditorBriefTurnResult>;
 
 export function EditorSetHumorLevel(arg1:number):Promise<editor.StyleProfile>;
-
-export function EditorStartHyperFramesPreview(arg1:string):Promise<editor.HyperFramesStatus>;
-
-export function EditorSyncHyperFrames(arg1:string):Promise<number>;
 
 export function EditorToggleNoteLock(arg1:string,arg2:string,arg3:boolean):Promise<Array<editor.Note>>;
 

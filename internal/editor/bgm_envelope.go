@@ -13,26 +13,26 @@ import (
 )
 
 const (
-	defaultBGMDuckDB      = -8.0
-	maxHFAutomationPoints = 400 // Safely below @hyperframes/core MAX_AUTOMATION_POINTS = 512
-	bgmCrossfadeSec       = 1.5
-	bgmOutroFadeSec       = 1.2
+	defaultBGMDuckDB    = -8.0
+	maxAutomationPoints = 400
+	bgmCrossfadeSec     = 1.5
+	bgmOutroFadeSec     = 1.2
 )
 
-// AutomationPoint is one clip-local breakpoint in HyperFrames' data-automation volume lane.
+// AutomationPoint represents one volume envelope keyframe on a timeline track.
 type AutomationPoint struct {
 	T float64 `json:"t"`
 	V float64 `json:"v"`
 }
 
-type hfAutomationLane struct {
+type bgmAutomationLane struct {
 	Target string            `json:"target"`
 	Points []AutomationPoint `json:"points"`
 }
 
-type hfAutomationDoc struct {
-	Version int                `json:"version"`
-	Lanes   []hfAutomationLane `json:"lanes"`
+type bgmAutomationDoc struct {
+	Version int                 `json:"version"`
+	Lanes   []bgmAutomationLane `json:"lanes"`
 }
 
 // BGMTile describes one sequential <audio> element for an act (supporting crossfaded looping).
@@ -309,8 +309,8 @@ func BuildBGMEnvelope(
 		pts = append(pts, AutomationPoint{T: t, V: v})
 	}
 
-	// Hard cap <= maxHFAutomationPoints (400)
-	for len(pts) > maxHFAutomationPoints {
+	// Hard cap <= maxAutomationPoints (400)
+	for len(pts) > maxAutomationPoints {
 		// Thin out every other interior point while preserving 0.0 cutouts
 		filtered := make([]AutomationPoint, 0, len(pts)/2+2)
 		filtered = append(filtered, pts[0])
@@ -321,7 +321,7 @@ func BuildBGMEnvelope(
 		}
 		filtered = append(filtered, pts[len(pts)-1])
 		if len(filtered) >= len(pts) {
-			pts = filtered[:maxHFAutomationPoints]
+			pts = filtered[:maxAutomationPoints]
 			break
 		}
 		pts = filtered
@@ -333,14 +333,14 @@ func round3(v float64) float64 {
 	return math.Round(v*1000) / 1000
 }
 
-// EncodeHFAutomationJSON serializes AutomationPoint slice into HyperFrames data-automation JSON.
-func EncodeHFAutomationJSON(pts []AutomationPoint) string {
+// EncodeBGMAutomationJSON serializes AutomationPoint slice into a volume automation document.
+func EncodeBGMAutomationJSON(pts []AutomationPoint) string {
 	if len(pts) == 0 {
 		return ""
 	}
-	doc := hfAutomationDoc{
+	doc := bgmAutomationDoc{
 		Version: 1,
-		Lanes: []hfAutomationLane{
+		Lanes: []bgmAutomationLane{
 			{Target: "volume", Points: pts},
 		},
 	}
@@ -438,8 +438,8 @@ func SliceAutomationEnvelope(pts []AutomationPoint, tileOffset, tileDur float64)
 	if out[len(out)-1].T < tileDur-0.01 {
 		out = append(out, AutomationPoint{T: round3(tileDur), V: out[len(out)-1].V})
 	}
-	if len(out) > maxHFAutomationPoints {
-		out = out[:maxHFAutomationPoints]
+	if len(out) > maxAutomationPoints {
+		out = out[:maxAutomationPoints]
 	}
 	return out
 }

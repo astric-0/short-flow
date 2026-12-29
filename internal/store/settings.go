@@ -46,6 +46,7 @@ type Settings struct {
 	ClipsDriveFolderID    string              `json:"clipsDriveFolderId"`
 	ClipsDriveFolderName  string              `json:"clipsDriveFolderName"`
 	WhisperBinaryPath     string              `json:"whisperBinaryPath"`
+	DriftBinaryPath       string              `json:"driftBinaryPath"`
 	WhisperModelName      string              `json:"whisperModelName"`
 	WhisperCaptionMode    string              `json:"whisperCaptionMode"`
 	YtDlpCookiesBrowser   string              `json:"ytDlpCookiesBrowser"`

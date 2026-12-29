@@ -17,39 +17,28 @@ import (
 	"time"
 )
 
-func TestResolveEditorDraftPathPrefersNewestAndWorkflowOutputs(t *testing.T) {
+func TestResolveEditorDraftPathPrefersDriftDraft(t *testing.T) {
 	dir := t.TempDir()
 	cacheDir := filepath.Join(dir, "cache")
-	versionsDir := filepath.Join(dir, "versions")
-	outDir := filepath.Join(versionsDir, "out")
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 
-	// Older draft in cache/
-	oldDraft := filepath.Join(cacheDir, "v1_draft.mp4")
+	oldDraft := filepath.Join(cacheDir, "v1_drift_draft_1000.mp4")
 	if err := os.WriteFile(oldDraft, []byte("old-draft"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	oldTime := time.Now().Add(-10 * time.Minute)
 	_ = os.Chtimes(oldDraft, oldTime, oldTime)
 
-	// Newer custom output declared inside versions/v1.workflow.json
-	customOut := filepath.Join(outDir, "custom_render_1080.mp4")
-	if err := os.WriteFile(customOut, []byte("new-final"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	spec := `{"outputs":{"final":{"path":"out/custom_render_1080.mp4"}}}`
-	if err := os.WriteFile(filepath.Join(versionsDir, "v1.workflow.json"), []byte(spec), 0o644); err != nil {
+	newDraft := filepath.Join(cacheDir, "v1_drift_draft_2000.mp4")
+	if err := os.WriteFile(newDraft, []byte("new-draft"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	got := editor.ResolveDraftPath(dir, 1)
-	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(customOut)) {
-		t.Fatalf("expected newest workflow output %q, got %q", customOut, got)
+	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(newDraft)) {
+		t.Fatalf("expected newest Drift draft %q, got %q", newDraft, got)
 	}
 }
 
@@ -89,19 +78,19 @@ func TestBuildEditorDirectorPromptLiveContext(t *testing.T) {
 		Title:  "Live Context Test",
 		Format: editor.FormatShort,
 	}
-	kino := editor.KinocutStatus{Installed: false}
+	driftSt := editor.DriftStatus{Installed: false}
 
 	t.Run("omits section when liveCtx is nil", func(t *testing.T) {
-		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", kino, 1, "tighten this", false, nil)
-		if strings.Contains(got, "### Live Studio Context") {
-			t.Fatalf("expected ### Live Studio Context to be omitted for nil liveCtx")
+		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", driftSt, 1, "tighten this", false, nil)
+		if strings.Contains(got, "### Live Preview Context") {
+			t.Fatalf("expected ### Live Preview Context to be omitted for nil liveCtx")
 		}
 	})
 
 	t.Run("omits section when liveCtx is empty", func(t *testing.T) {
-		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", kino, 1, "tighten this", false, &EditorLiveContext{})
-		if strings.Contains(got, "### Live Studio Context") {
-			t.Fatalf("expected ### Live Studio Context to be omitted for empty liveCtx")
+		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", driftSt, 1, "tighten this", false, &EditorLiveContext{})
+		if strings.Contains(got, "### Live Preview Context") {
+			t.Fatalf("expected ### Live Preview Context to be omitted for empty liveCtx")
 		}
 	})
 
@@ -109,39 +98,20 @@ func TestBuildEditorDirectorPromptLiveContext(t *testing.T) {
 		live := &EditorLiveContext{
 			PlayheadSec:            12.4,
 			DurationSec:            45.0,
-			ActiveCompPath:         "index.html",
 			SelectedTimelineClipID: "clip-hero",
-			SelectedElement: &EditorSelectedElement{
-				ID:          "title-1",
-				HfID:        "hf-abc123",
-				Selector:    "#title-1",
-				TagName:     "h1",
-				Label:       "Main Title",
-				SourceFile:  "index.html",
-				TextContent: "WAIT FOR IT",
-				BoundingBox: &EditorBoundingBox{X: 10, Y: 20, Width: 300, Height: 80},
-			},
 		}
-		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", kino, 1, "make this pop here", false, live)
-		liveIdx := strings.Index(got, "### Live Studio Context")
+		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", driftSt, 1, "make this pop here", false, live)
+		liveIdx := strings.Index(got, "### Live Preview Context")
 		msgIdx := strings.Index(got, "### Current User Message")
 		if liveIdx == -1 {
-			t.Fatalf("expected ### Live Studio Context to be present")
+			t.Fatalf("expected ### Live Preview Context to be present")
 		}
 		if msgIdx == -1 || liveIdx >= msgIdx {
-			t.Fatalf("expected ### Live Studio Context (%d) before ### Current User Message (%d)", liveIdx, msgIdx)
+			t.Fatalf("expected ### Live Preview Context (%d) before ### Current User Message (%d)", liveIdx, msgIdx)
 		}
 		for _, want := range []string{
 			"`12.40s` / `45.00s`",
-			"`index.html`",
 			"`clip-hero`",
-			"Main Title",
-			"`h1`",
-			"`title-1`",
-			"`hf-abc123`",
-			"`#title-1`",
-			`"WAIT FOR IT"`,
-			"{x: 10.0, y: 20.0, width: 300.0, height: 80.0}",
 		} {
 			if !strings.Contains(got, want) {
 				t.Fatalf("expected prompt to contain %q, got:\n%s", want, got)
@@ -283,7 +253,7 @@ func TestBuildEditorDirectorPromptScalableIntel(t *testing.T) {
 		return sheetPath
 	}
 
-	kino := editor.KinocutStatus{Installed: false}
+	driftSt := editor.DriftStatus{Installed: false}
 
 	t.Run("short clip includes inline transcript and contact sheet", func(t *testing.T) {
 		sheet := writeIntel("c-short", []editor.IntelSegment{
@@ -295,7 +265,7 @@ func TestBuildEditorDirectorPromptScalableIntel(t *testing.T) {
 			Format: editor.FormatShort,
 			Scenes: []editor.Scene{{ID: "s1", Title: "Main", Clips: []editor.ClipItem{{ID: "c-short", Label: "clip1", DurationSec: 45}}}},
 		}
-		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", kino, 1, "edit", false, nil)
+		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", driftSt, 1, "edit", false, nil)
 		if !strings.Contains(got, "Wait for this clutch!") {
 			t.Fatalf("expected inline transcript in short prompt, got: %s", got)
 		}
@@ -320,7 +290,7 @@ func TestBuildEditorDirectorPromptScalableIntel(t *testing.T) {
 			Format: editor.FormatLongForm,
 			Scenes: []editor.Scene{{ID: "s1", Title: "Chapter 1", Clips: []editor.ClipItem{{ID: "c-long", Label: "vod", DurationSec: 400}}}},
 		}
-		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", kino, 1, "edit", false, nil)
+		got := buildEditorDirectorPrompt(proj, "ctx", nil, nil, "", projectDir, "out.json", driftSt, 1, "edit", false, nil)
 		if strings.Contains(got, "gameplay commentary segment number") {
 			t.Fatalf("expected raw long transcript to be omitted from prompt")
 		}
@@ -350,12 +320,12 @@ func TestEditorExportDefaultsAndEmptyRejection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EditorGetExportDefaults: %v", err)
 	}
-	if defs.CanExport || defs.HasWorkflowSpec || defs.DisabledReason == "" {
+	if defs.CanExport || defs.HasDriftProject || defs.DisabledReason == "" {
 		t.Fatalf("expected empty project CanExport=false, got %+v", defs)
 	}
 
 	if _, err := app.EditorExportVideo(proj.ID, editor.ExportOptions{
-		Engine:     editor.EngineHyperFrames,
+		Engine:     editor.EngineDrift,
 		OutputPath: filepath.Join(baseDir, "out.mp4"),
 	}); err == nil {
 		t.Fatalf("expected EditorExportVideo to reject empty project")
@@ -377,7 +347,7 @@ func TestBuildEditorDirectorPromptWithVaultAndTombstones(t *testing.T) {
 	}
 	got := buildEditorDirectorPromptWithVault(
 		proj, "ctx", notes, nil, "", projectDir, "out.json",
-		editor.KinocutStatus{}, 1, "add memes", false, nil, bpState, vault,
+		editor.DriftStatus{}, 1, "add memes", false, nil, bpState, vault,
 	)
 	for _, want := range []string{
 		"### Locked Timeline Cues",
@@ -492,24 +462,6 @@ func TestRehydrateChatBGMSuggestions(t *testing.T) {
 	b2 := msgs[0].BGMSuggestions[1]
 	if b2.Source != "incompetech" || !strings.Contains(b2.PreviewURL, "127.0.0.1:22222/proxy-audio/newtok") {
 		t.Fatalf("expected b2 PreviewURL re-minted, got %+v", b2)
-	}
-}
-
-func TestValidateWorkflowSpecJSONMissingSource(t *testing.T) {
-	versionsDir := t.TempDir()
-	raw := []byte(`{"schema_version":1,"sources":{"base":{"path":"sources/v1_base.mp4"}},"outputs":{"final":{"path":"out/v1_draft.mp4"}},"steps":[{"id":"s1","op":"burn_in"}]}`)
-	if err := validateWorkflowSpecJSON(raw, versionsDir); err == nil {
-		t.Fatalf("expected missing source file to be rejected")
-	}
-	basePath := filepath.Join(versionsDir, "sources", "v1_base.mp4")
-	if err := os.MkdirAll(filepath.Dir(basePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(basePath, []byte("mp4"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := validateWorkflowSpecJSON(raw, versionsDir); err != nil {
-		t.Fatalf("expected existing source file to pass validation, got: %v", err)
 	}
 }
 
@@ -637,20 +589,21 @@ func TestDirectorGroundTruthPromptAndAntiCLIRule(t *testing.T) {
 	projDir := svc.ProjectDir(proj.ID)
 	_ = os.MkdirAll(filepath.Join(projDir, "cache"), 0o755)
 	_ = os.MkdirAll(filepath.Join(projDir, "versions"), 0o755)
-	_ = os.WriteFile(filepath.Join(projDir, "versions", "v1.workflow.json"), []byte(`{"schema_version":1}`), 0o644)
-	_ = os.WriteFile(filepath.Join(projDir, "cache", "v1_raw.mp4"), []byte("RAW"), 0o644)
+	_ = os.WriteFile(editor.DriftVersionFile(projDir, 1), []byte(`{"version":1}`), 0o644)
+	_ = os.WriteFile(filepath.Join(projDir, "cache", "v1_drift_draft_1000.mp4"), []byte("DRIFT"), 0o644)
 	_ = app.EditorSaveClipCaptions(proj.ID, "c1", []clips.CaptionLine{{ID: "l1", Text: "Test line", StartSec: 1.0, EndSec: 4.5}})
 
 	prompt := buildEditorDirectorPromptFull(
 		proj, "", nil, nil, "", projDir, filepath.Join(projDir, "out.json"),
-		editor.KinocutStatus{Installed: true}, 1, "check", false, nil, editor.BlueprintState{}, nil, nil,
+		editor.DriftStatus{Installed: true, Version: "0.9.4", PreferredCodec: "h264_qsv"}, 1, "check", false, nil, editor.BlueprintState{}, nil, nil,
 	)
 	for _, want := range []string{
 		"### Artifact State (Ground Truth",
-		"Kinocut Raw Prep:",
-		"HyperFrames Composited Draft:",
+		"Drift Project (`versions/v1.drift`)",
+		"Rendered Draft MP4:",
+		"CutWire Drift installed: true",
 		"Captions Range:",
-		"NEVER execute `kino`",
+		"NEVER execute `drift`",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("expected %q in AI Director prompt:\n%s", want, prompt)
@@ -658,7 +611,7 @@ func TestDirectorGroundTruthPromptAndAntiCLIRule(t *testing.T) {
 	}
 }
 
-func TestStageWorkflowSourcesAndCaptionRemap(t *testing.T) {
+func TestDirectorCaptionRemapPreservesAnchors(t *testing.T) {
 	baseDir := t.TempDir()
 	app, err := newAppWithDeps(appDeps{baseDir: baseDir, emitEvents: func(string, any) {}})
 	if err != nil {
@@ -669,7 +622,7 @@ func TestStageWorkflowSourcesAndCaptionRemap(t *testing.T) {
 	clipFile := filepath.Join(baseDir, "source_clip.mp4")
 	_ = os.WriteFile(clipFile, []byte("FAKE_VIDEO_DATA"), 0o644)
 
-	proj, err := app.EditorCreateProject("StageTest", editor.FormatShort, "")
+	proj, err := app.EditorCreateProject("RemapTest", editor.FormatShort, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,14 +631,6 @@ func TestStageWorkflowSourcesAndCaptionRemap(t *testing.T) {
 		Clips: []editor.ClipItem{{ID: "c1", Label: "c1", SourcePath: clipFile, DurationSec: 12.0}},
 	}}
 	_ = app.EditorSaveProject(proj)
-	svc, _ := app.editorSvcForProject(proj.ID)
-	projDir := svc.ProjectDir(proj.ID)
-
-	specJSON := []byte(`{"schema_version":1,"sources":{"base":{"path":"sources/v1_base.mp4"}},"outputs":{"final":{"path":"out/v1_draft.mp4"}},"steps":[{"id":"t","op":"trim","params":{"start":0,"end":10},"output":"@outputs.final"}]}`)
-	stageWorkflowSources(projDir, proj, specJSON)
-	if err := validateWorkflowSpecJSON(specJSON, filepath.Join(projDir, "versions")); err != nil {
-		t.Fatalf("expected stageWorkflowSources to auto-stage v1_base.mp4, got error: %v", err)
-	}
 
 	// applyDirectorCaptionUpdates preserves anchored words when updating text via RemapWordTimingsToText
 	_ = app.EditorSaveClipCaptions(proj.ID, "c1", []clips.CaptionLine{{
@@ -756,7 +701,7 @@ func TestDirectorGlobalCaptionOffsetAndSilenceDriftWarning(t *testing.T) {
 
 	prompt := buildEditorDirectorPromptFull(
 		proj, "", nil, nil, "", projDir, filepath.Join(projDir, "out.json"),
-		editor.KinocutStatus{Installed: true}, 1, "check", false, nil, editor.BlueprintState{}, nil, nil,
+		editor.DriftStatus{Installed: true}, 1, "check", false, nil, editor.BlueprintState{}, nil, nil,
 	)
 	if !strings.Contains(prompt, "speech_windows (silencedetect): 1.37-10.00") {
 		t.Fatalf("expected speech_windows in prompt:\n%s", prompt)
@@ -843,10 +788,6 @@ func TestEditorGenerateClipCaptions_AIOnlyEndToEnd(t *testing.T) {
 	reloadedIntel, _ := editor.LoadClipIntel(projDir, "c1")
 	if reloadedIntel == nil || len(reloadedIntel.Segments) != 1 || reloadedIntel.Segments[0].Text != "Direct caption bhai!" {
 		t.Fatalf("expected cached intel.Segments updated, got %+v", reloadedIntel)
-	}
-	hfHTML, err := os.ReadFile(filepath.Join(editor.HyperFramesDir(projDir), "index.html"))
-	if err != nil || !strings.Contains(string(hfHTML), "Direct") {
-		t.Fatalf("expected synced HyperFrames index.html containing generated caption, err=%v", err)
 	}
 }
 
@@ -1140,7 +1081,7 @@ func TestEditorEditScopeAndHumorRoastEnforcement(t *testing.T) {
 					"bgmSuggestions": [{"id":"b1","title":"Unauthorized Track","source":"incompetech"}],
 					"captionUpdates": [{"clipId":"c1","lineId":"cap-1","effect":"slam"}],
 					"captionOffsetMs": 200,
-					"workflowSpec": {"schema_version":1,"sources":{"base":{"path":"sources/v1_base.mp4"}},"outputs":{"final":{"path":"out/v1_draft.mp4"}},"steps":[]},
+					"keepRanges": [{"startSec": 1.0, "endSec": 5.0}],
 					"notes": [
 						{"timestampSec": 2.0, "kind": "comment", "text": "(blocked roast)"},
 						{"timestampSec": 3.0, "kind": "gif", "text": "blocked gif"},
@@ -1194,8 +1135,8 @@ func TestEditorEditScopeAndHumorRoastEnforcement(t *testing.T) {
 	if !strings.Contains(capturedPrompt, "Comments are OFF in Edit Scope") {
 		t.Fatalf("expected Humor Dial pruned when Scope.Comments=false")
 	}
-	if strings.Contains(capturedPrompt, `"op":"trim"`) {
-		t.Fatalf("expected Kinocut trim workflow example pruned when Scope.Cuts=false")
+	if !strings.Contains(capturedPrompt, "Cuts are DISABLED in Edit Scope") {
+		t.Fatalf("expected cuts directive disabled when Scope.Cuts=false")
 	}
 
 	// Hard Go output enforcement verification:
@@ -1209,9 +1150,8 @@ func TestEditorEditScopeAndHumorRoastEnforcement(t *testing.T) {
 	if len(lastMsg.CueSuggestions) != 0 {
 		t.Fatalf("expected disallowed gif/sfx cueSuggestions stripped, got %+v", lastMsg.CueSuggestions)
 	}
-	svc, _ := app.editorSvcForProject(proj.ID)
-	if _, statErr := os.Stat(filepath.Join(svc.ProjectDir(proj.ID), "versions", "v1.workflow.json")); !os.IsNotExist(statErr) {
-		t.Fatalf("expected v1.workflow.json NOT written when Scope.Cuts=false")
+	if len(res.Project.KeepRanges) != 0 {
+		t.Fatalf("expected KeepRanges ignored when Scope.Cuts=false, got %+v", res.Project.KeepRanges)
 	}
 	loadedCaps, _ := app.EditorLoadClipCaptions(proj.ID, "c1")
 	if len(loadedCaps) != 1 || loadedCaps[0].Effect != "" || loadedCaps[0].StartSec != 1.0 {
@@ -1522,7 +1462,7 @@ func TestDirectorPromptFiltersOffScopeCuesAndSummary(t *testing.T) {
 	}
 	prompt := buildEditorDirectorPromptFull(
 		proj, "", notes, nil, "", dir, filepath.Join(dir, "out.json"),
-		editor.KinocutStatus{Installed: true}, 1, "check scope", false, nil, editor.BlueprintState{}, nil, nil,
+		editor.DriftStatus{Installed: true}, 1, "check scope", false, nil, editor.BlueprintState{}, nil, nil,
 	)
 	if !strings.Contains(prompt, "Active roast line") {
 		t.Fatalf("expected active comment cue preserved in prompt")
@@ -1629,15 +1569,8 @@ func TestEditorSaveClipCaptions_ResyncsWordsAndCommentsIntoHF(t *testing.T) {
 	if err != nil || len(loaded) != 1 || len(loaded[0].Words) != 4 || loaded[0].Words[3].Word != "Aniii!" {
 		t.Fatalf("expected Words[] resynced to 'Aniii!', got %+v (err=%v)", loaded, err)
 	}
-	hfRaw, err := os.ReadFile(filepath.Join(editor.HyperFramesDir(projDir), "index.html"))
-	if err != nil {
-		t.Fatalf("read cache/hf/index.html: %v", err)
-	}
-	if !strings.Contains(string(hfRaw), "Aniii!") || strings.Contains(string(hfRaw), "Honey!") {
-		t.Fatalf("expected HF index.html updated to 'Aniii!' with 'Honey!' gone")
-	}
 
-	// Verify EditorAddNote & EditorUpdateNote both resync comments into initialized HyperFrames HTML.
+	// Verify EditorAddNote & EditorUpdateNote persist cleanly in notes.json.
 	added, err := app.EditorAddNote(proj.ID, editor.Note{
 		TimestampS: 6.0,
 		Author:     "user",
@@ -1647,17 +1580,10 @@ func TestEditorSaveClipCaptions_ResyncsWordsAndCommentsIntoHF(t *testing.T) {
 	if err != nil || len(added) != 1 {
 		t.Fatalf("EditorAddNote failed: %+v (err=%v)", added, err)
 	}
-	hfRaw2, _ := os.ReadFile(filepath.Join(editor.HyperFramesDir(projDir), "index.html"))
-	if !strings.Contains(string(hfRaw2), "Initial comment") {
-		t.Fatalf("expected EditorAddNote to sync new comment into HF index.html")
-	}
 
 	added[0].Text = "Updated *roast* comment"
-	if _, err := app.EditorUpdateNote(proj.ID, added[0]); err != nil {
-		t.Fatalf("EditorUpdateNote failed: %v", err)
-	}
-	hfRaw3, _ := os.ReadFile(filepath.Join(editor.HyperFramesDir(projDir), "index.html"))
-	if !strings.Contains(string(hfRaw3), `class="sf-comment-hl">roast</span>`) || strings.Contains(string(hfRaw3), "Initial comment") {
-		t.Fatalf("expected EditorUpdateNote to sync updated comment into HF index.html")
+	updated, err := app.EditorUpdateNote(proj.ID, added[0])
+	if err != nil || len(updated) != 1 || updated[0].Text != "Updated *roast* comment" {
+		t.Fatalf("EditorUpdateNote failed: %+v (err=%v)", updated, err)
 	}
 }
