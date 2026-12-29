@@ -93,7 +93,7 @@ export function EditorExportModal({
     }
     return list.join('\n\n');
   }, [bgm]);
-  const [engine, setEngine] = useState<EditorExportEngine>('hyperframes');
+  const [engine, setEngine] = useState<EditorExportEngine>('drift');
   const [preset, setPreset] = useState<EditorExportPreset>('1080p30');
   const [quality, setQuality] = useState<EditorExportQuality>('balanced');
   const [outputPath, setOutputPath] = useState('');
@@ -109,7 +109,7 @@ export function EditorExportModal({
     setProgress(null);
     setOutputPath(defaults.defaultOutputPath);
     setExportSrt(defaults.hasCaptions);
-    setEngine(defaults.clipCount > 0 || defaults.hasHfWorkspace ? 'hyperframes' : 'draft_copy');
+    setEngine(defaults.clipCount > 0 || defaults.hasDriftProject ? 'drift' : 'draft_copy');
     setPreset('1080p30');
     setQuality('balanced');
   }, [open, defaults]);
@@ -248,18 +248,27 @@ export function EditorExportModal({
                 type="button"
                 disabled={exporting}
                 onClick={() => {
-                  setEngine('hyperframes');
+                  setEngine('drift');
                   if (preset === 'source') setPreset('1080p30');
                 }}
                 className="p-2 rounded-lg border text-left space-y-0.5 cursor-pointer disabled:opacity-50"
                 style={{
-                  background: engine === 'hyperframes' ? 'var(--accent-soft)' : 'var(--bg-app)',
-                  borderColor: engine === 'hyperframes' ? 'var(--accent)' : 'var(--border-main)',
+                  background: engine === 'drift' ? 'var(--accent-soft)' : 'var(--bg-app)',
+                  borderColor: engine === 'drift' ? 'var(--accent)' : 'var(--border-main)',
                 }}
               >
-                <div className="text-[11px] font-semibold">HyperFrames Composition</div>
+                <div className="text-[11px] font-semibold flex items-center justify-between gap-1">
+                  <span>Drift GPU Export</span>
+                  {defaults?.preferredCodec && (
+                    <span className="text-[9px] font-mono px-1 py-0.2 rounded border" style={{ borderColor: 'var(--border-main)', color: 'var(--accent)' }}>
+                      {defaults.preferredCodec}
+                    </span>
+                  )}
+                </div>
                 <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  Includes Studio edits, captions & overlays
+                  {defaults?.editedManually
+                    ? `Uses manually edited v${activeVersion}.drift`
+                    : 'Cuts, captions, cutouts, comments & BGM'}
                 </div>
               </button>
 
@@ -278,7 +287,7 @@ export function EditorExportModal({
                     : `No rendered Draft v${activeVersion} on disk yet`
                 }
               >
-                <div className="text-[11px] font-semibold">Kinocut Draft v{activeVersion}</div>
+                <div className="text-[11px] font-semibold">Draft v{activeVersion} (Fast Copy)</div>
                 <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                   {defaults?.hasDraft
                     ? `Ready (${formatBytes(defaults.draftSizeBytes || 0)})`

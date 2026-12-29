@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"os"
 	"path/filepath"
 	"short-flow/internal/ai"
@@ -72,128 +71,57 @@ func (a *App) EditorPickProjectDir(defaultDir string) (string, error) {
 	return filepath.Clean(chosen), nil
 }
 
-// EditorGetKinocutStatus checks whether `kino` or `uvx` is available on PATH.
-func (a *App) EditorGetKinocutStatus() editor.KinocutStatus {
-	return editor.CheckKinocut(a.baseCtx())
+// EditorGetDriftStatus reports whether CutWire Drift is installed and which GPU codecs it supports.
+func (a *App) EditorGetDriftStatus() editor.DriftStatus {
+	return editor.DetectDrift(a.baseCtx(), a.settings.Get().DriftBinaryPath)
 }
 
-func (a *App) ensureHFStudio() *editor.StudioManager {
-	if a.hfStudio == nil {
-		a.hfStudio = editor.NewStudioManager("")
+// EditorPickDriftBinary opens a file dialog to locate drift.exe on disk.
+func (a *App) EditorPickDriftBinary() (string, error) {
+	if a.pickFile == nil {
+		return "", errors.New("file picker unavailable")
 	}
-	if strings.TrimSpace(a.baseDir) != "" {
-		a.hfStudio.SetBaseDir(a.baseDir)
+	chosen, err := a.pickFile("Locate CutWire Drift Executable (drift.exe)")
+	if err != nil || strings.TrimSpace(chosen) == "" {
+		return "", err
 	}
-	return a.hfStudio
+	return filepath.Clean(chosen), nil
 }
 
-func (a *App) studioProxyHandler() http.Handler {
-	return a.ensureHFStudio().ProxyHandler()
-}
-
-// EditorGetHyperFramesStatus checks native embedded HyperFrames Studio readiness for projectID.
-func (a *App) EditorGetHyperFramesStatus(projectID string) editor.HyperFramesStatus {
-	projectDir := ""
-	if strings.TrimSpace(projectID) != "" {
-		if svc, err := a.editorSvcForProject(projectID); err == nil {
-			projectDir = svc.ProjectDir(strings.TrimSpace(projectID))
-		}
-	}
-	return a.ensureHFStudio().Status(projectDir)
-}
-
-// EditorStartHyperFramesPreview ensures <projectDir>/cache/hf exists and launches the native @hyperframes/studio-server sidecar.
-func (a *App) EditorStartHyperFramesPreview(projectID string) (editor.HyperFramesStatus, error) {
+// EditorOpenInDrift opens versions/v<N>.drift in the interactive CutWire Drift desktop app.
+// If v<N>.drift has not been built yet, it compiles it deterministically first without overwriting existing edits.
+func (a *App) EditorOpenInDrift(projectID string, version int) error {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
-		return editor.HyperFramesStatus{}, err
+		return err
 	}
 	cleanID := strings.TrimSpace(projectID)
-	return a.ensureHFStudio().Start(a.baseCtx(), cleanID, svc.ProjectDir(cleanID))
-}
-
-// EditorRenderHyperFrames syncs and renders the HyperFrames composition to a lock-free
-// cache/v<N>_hf_draft_<unixMs>.mp4 file and returns its loopback preview URL.
-func (a *App) EditorRenderHyperFrames(projectID string, version int) (string, error) {
-	svc, err := a.editorSvcForProject(projectID)
+	p, err := svc.LoadProject(cleanID)
 	if err != nil {
-		return "", err
+		return err
+	}
+	if version <= 0 {
+		version = p.ActiveVersion
 	}
 	if version <= 0 {
 		version = 1
 	}
-	cleanID := strings.TrimSpace(projectID)
+	driftStatus := a.EditorGetDriftStatus()
+	if !driftStatus.Installed {
+		return errors.New(driftStatus.Detail)
+	}
 	projectDir := svc.ProjectDir(cleanID)
-	p, loadErr := svc.LoadProject(cleanID)
-	if loadErr != nil {
-		return "", loadErr
-	}
-	p.ActiveVersion = version
-	a.emitEditorProgress(EditorProgressEvent{
-		ProjectID:  cleanID,
-		StepType:   "sync",
-		Phase:      "syncing",
-		StepIndex:  1,
-		TotalSteps: 2,
-		Detail:     "Syncing captions, overlays, and BGM into HyperFrames...",
-		Doing:      "Syncing HyperFrames timeline...",
-	})
-	if _, sErr := a.syncHyperFramesHybrid(svc, cleanID, projectDir, p); sErr != nil {
-		a.emitEditorProgress(EditorProgressEvent{
-			ProjectID: cleanID,
-			StepType:  "render_error",
-			Phase:     "error",
-			Detail:    "HyperFrames sync failed: " + sErr.Error(),
-		})
-		return "", fmt.Errorf("sync HyperFrames before render: %w", sErr)
-	}
-	a.emitEditorProgress(EditorProgressEvent{
-		ProjectID:  cleanID,
-		StepType:   "render",
-		Phase:      "rendering",
-		StepIndex:  2,
-		TotalSteps: 2,
-		Detail:     fmt.Sprintf("Compositing HyperFrames v%d draft...", version),
-		Doing:      "Rendering HyperFrames draft...",
-	})
-	hfDraftOut := filepath.Join(projectDir, "cache", fmt.Sprintf("v%d_hf_draft_%d.mp4", version, time.Now().UnixMilli()))
-	if hfErr := editor.RenderHyperFramesStreaming(a.baseCtx(), projectDir, hfDraftOut, string(p.Format), editor.ExportOptions{
-		Engine:     editor.EngineHyperFrames,
-		Version:    version,
-		OutputPath: hfDraftOut,
-		Preset:     editor.Preset1080p30,
-		Quality:    editor.QualityFast,
-	}, nil); hfErr != nil {
-		a.emitEditorProgress(EditorProgressEvent{
-			ProjectID: cleanID,
-			StepType:  "render_error",
-			Phase:     "error",
-			Detail:    "HyperFrames render failed: " + hfErr.Error(),
-		})
-		return "", fmt.Errorf("HyperFrames render failed: %w", hfErr)
-	}
-	editor.PruneOldHFDrafts(projectDir, version, hfDraftOut)
-	a.emitEditorProgress(EditorProgressEvent{
-		ProjectID:  cleanID,
-		StepType:   "render_done",
-		Phase:      "done",
-		StepIndex:  2,
-		TotalSteps: 2,
-		Detail:     fmt.Sprintf("HyperFrames v%d draft ready.", version),
-		Doing:      "Idle",
-	})
-	if a.media != nil {
-		if info, statErr := os.Stat(hfDraftOut); statErr == nil {
-			key := fmt.Sprintf("%s:v%d:hf:%d", cleanID, version, info.ModTime().UnixNano())
-			return a.media.RegisterSafe("editor", key, hfDraftOut), nil
+	driftPath := editor.DriftVersionFile(projectDir, version)
+	if _, statErr := os.Stat(driftPath); statErr != nil {
+		if _, bErr := a.buildDriftProjectFile(svc, cleanID, projectDir, p, version, driftStatus, nil); bErr != nil {
+			return fmt.Errorf("build v%d.drift before opening Drift: %w", version, bErr)
 		}
 	}
-	return hfDraftOut, nil
+	return editor.OpenDriftProject(driftStatus.BinaryPath, driftPath)
 }
 
-// EditorSyncHyperFrames stages the project's local clips and captions into <projectDir>/cache/hf/
-// and writes a matching index.html so HyperFrames Studio immediately shows them on its timeline.
-func (a *App) EditorSyncHyperFrames(projectID string) (int, error) {
+// EditorPullFromDrift inspects versions/v<N>.drift and pulls manual sf_comment:* edits back into notes.json.
+func (a *App) EditorPullFromDrift(projectID string, version int) (int, error) {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return 0, err
@@ -203,12 +131,107 @@ func (a *App) EditorSyncHyperFrames(projectID string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	projectDir := svc.ProjectDir(cleanID)
-	return a.syncHyperFramesHybrid(svc, cleanID, projectDir, p)
+	if version <= 0 {
+		version = p.ActiveVersion
+	}
+	if version <= 0 {
+		version = 1
+	}
+	driftStatus := a.EditorGetDriftStatus()
+	if !driftStatus.Installed {
+		return 0, errors.New(driftStatus.Detail)
+	}
+	notes, err := svc.LoadNotes(cleanID)
+	if err != nil {
+		return 0, err
+	}
+	driftPath := editor.DriftVersionFile(svc.ProjectDir(cleanID), version)
+	merged, updated, err := editor.PullDriftEdits(a.baseCtx(), driftStatus.BinaryPath, driftPath, notes)
+	if err != nil {
+		return 0, err
+	}
+	if updated > 0 {
+		if err := svc.SaveNotes(cleanID, merged); err != nil {
+			return 0, err
+		}
+	}
+	return updated, nil
 }
 
-func (a *App) syncHyperFramesHybrid(svc *editor.Service, projectID, projectDir string, p editor.Project) (int, error) {
-	captionsByClip := make(map[string][]editor.HFSyncCaption)
+// EditorOpenProjectFolder registers and loads an existing ShortFlow AI Editor project directory chosen via folder picker.
+func (a *App) EditorOpenProjectFolder() (*editor.Project, error) {
+	if a.pickDir == nil {
+		return nil, errors.New("folder picker unavailable")
+	}
+	dir, err := a.pickDir("Open AI Editor Project Folder", "")
+	if err != nil || strings.TrimSpace(dir) == "" {
+		return nil, err
+	}
+	cleanDir := filepath.Clean(dir)
+	projFile := filepath.Join(cleanDir, "project.json")
+	if _, statErr := os.Stat(projFile); statErr != nil {
+		return nil, fmt.Errorf("selected folder does not contain project.json: %s", cleanDir)
+	}
+	parentDir := filepath.Dir(cleanDir)
+	id := filepath.Base(cleanDir)
+	skillDir := filepath.Join(a.baseDir, "skill")
+	customSvc := editor.NewService(parentDir, skillDir)
+	p, err := customSvc.LoadProject(id)
+	if err != nil {
+		return nil, err
+	}
+	idx := editor.LoadProjectsIndex(a.baseDir)
+	idx[p.ID] = parentDir
+	_ = editor.SaveProjectsIndex(a.baseDir, idx)
+	return &p, nil
+}
+
+// EditorImportDriftFile creates a ShortFlow project from an existing .drift project file.
+func (a *App) EditorImportDriftFile() (*editor.Project, error) {
+	if a.pickFile == nil {
+		return nil, errors.New("file picker unavailable")
+	}
+	chosen, err := a.pickFile("Open CutWire Drift Project (.drift)")
+	if err != nil || strings.TrimSpace(chosen) == "" {
+		return nil, err
+	}
+	cleanDrift := filepath.Clean(chosen)
+	if !strings.EqualFold(filepath.Ext(cleanDrift), ".drift") {
+		return nil, errors.New("please choose a .drift project file")
+	}
+	title := strings.TrimSuffix(filepath.Base(cleanDrift), filepath.Ext(cleanDrift))
+	p, err := a.EditorCreateProject(title, editor.FormatLongForm, "Imported from "+filepath.Base(cleanDrift))
+	if err != nil {
+		return nil, err
+	}
+	svc, err := a.editorSvcForProject(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	dstDrift := editor.DriftVersionFile(svc.ProjectDir(p.ID), 1)
+	if cErr := editor.CopyFileAtomic(cleanDrift, dstDrift); cErr != nil {
+		return nil, fmt.Errorf("copy .drift project: %w", cErr)
+	}
+	p.ActiveVersion = 1
+	p.Versions = []editor.VersionRecord{{
+		Version:   1,
+		DriftFile: "versions/v1.drift",
+		Summary:   "Imported .drift timeline",
+		CreatedAt: time.Now().UTC(),
+	}}
+	_ = svc.SaveProject(p)
+	return &p, nil
+}
+
+func (a *App) buildDriftProjectFile(
+	svc *editor.Service,
+	projectID, projectDir string,
+	p editor.Project,
+	version int,
+	driftStatus editor.DriftStatus,
+	client *editor.MCPClient,
+) (string, error) {
+	captionsByClip := make(map[string][]editor.SyncCaption)
 	for _, sc := range p.Scenes {
 		for _, c := range sc.Clips {
 			capPath := filepath.Join(projectDir, "captions", c.ID+".json")
@@ -220,97 +243,81 @@ func (a *App) syncHyperFramesHybrid(svc *editor.Service, projectID, projectDir s
 			if json.Unmarshal(raw, &lines) != nil || len(lines) == 0 {
 				continue
 			}
-			hfLines := make([]editor.HFSyncCaption, 0, len(lines))
+			syncLines := make([]editor.SyncCaption, 0, len(lines))
 			for _, ln := range lines {
-				hfLines = append(hfLines, editor.HFSyncCaption{
+				syncLines = append(syncLines, editor.SyncCaption{
+					ID:        ln.ID,
 					StartSec:  ln.StartSec,
 					EndSec:    ln.EndSec,
 					Text:      ln.Text,
+					Speaker:   ln.Speaker,
 					Words:     ln.Words,
 					Effect:    ln.Effect,
 					Placement: ln.Placement,
 				})
 			}
-			captionsByClip[c.ID] = hfLines
+			captionsByClip[c.ID] = syncLines
 		}
 	}
 	notes, _ := svc.LoadNotes(projectID)
-	ver := p.ActiveVersion
-	if ver <= 0 {
-		ver = 1
+	style, sErr := svc.LoadStyleProfile("channel-dna")
+	if sErr != nil {
+		style = editor.DefaultChannelDNA()
 	}
-	tools := clips.DetectMediaTools(a.lookPath)
-	var vaultAssets []editor.VaultAsset
-	if assetsDir := strings.TrimSpace(a.settings.Get().AssetsLocalDir); assetsDir != "" {
-		vaultAssets, _ = editor.ScanAssetVault(a.baseCtx(), assetsDir, filepath.Join(a.baseDir, "cache"), tools, false)
+	var bgmCfg editor.BGMConfig
+	if rawBGM, bErr := os.ReadFile(filepath.Join(projectDir, "bgm.json")); bErr == nil {
+		_ = json.Unmarshal(rawBGM, &bgmCfg)
 	}
-	scope := p.EffectiveScope()
-	var rawDraft string
-	if scope.Cuts {
-		rawDraft = editor.ResolveRawDraftPath(projectDir, ver)
-	}
-	var track0Dur float64
-	if rawDraft != "" && tools.FFprobe != "" {
-		if meta, pErr := editor.ProbeClipMeta(a.baseCtx(), tools, rawDraft); pErr == nil && meta.DurationSec > 0.1 {
-			track0Dur = meta.DurationSec
-		}
-	} else if rawDraft == "" && tools.FFprobe != "" {
-		for _, sc := range p.Scenes {
-			for _, c := range sc.Clips {
-				d := c.DurationSec
-				if c.TrimEndSec > c.TrimStartSec && c.TrimEndSec > 0 {
-					d = c.TrimEndSec - c.TrimStartSec
-				} else if meta, pErr := editor.ProbeClipMeta(a.baseCtx(), tools, c.SourcePath); pErr == nil && meta.DurationSec > 0.1 {
-					d = meta.DurationSec
-				}
-				if d > 0 {
-					track0Dur += d
-				}
+	var intels []*editor.ClipIntel
+	for _, sc := range p.Scenes {
+		for _, c := range sc.Clips {
+			if ci, ciErr := editor.LoadClipIntel(projectDir, c.ID); ciErr == nil && ci != nil {
+				intels = append(intels, ci)
 			}
 		}
 	}
-	timingOffsetMs := 0
-	if sp, sErr := svc.LoadStyleProfile("channel-dna"); sErr == nil {
-		timingOffsetMs = sp.Constants.Captions.TimingOffsetMs
-	}
-	return editor.SyncHyperFramesHybrid(projectDir, p, editor.HFSyncOptions{
-		DraftPath:         rawDraft,
-		DraftVersion:      ver,
-		Track0DurationSec: track0Dur,
-		TimingOffsetMs:    timingOffsetMs,
-		WorkflowPath:      filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", ver)),
-		AssPath:           editor.FindWorkflowASSPath(projectDir, ver),
-		Scope:             &scope,
-		Notes:             notes,
-		CaptionsByClip:    captionsByClip,
-		VaultAssets:       vaultAssets,
-		CacheDir:          filepath.Join(a.baseDir, "cache"),
-		FFmpegPath:        tools.FFmpeg,
-		FFprobePath:       tools.FFprobe,
-	})
-}
 
-// EditorPullHyperFrames pulls edited note text/timing back from cache/hf/index.html into notes.json.
-func (a *App) EditorPullHyperFrames(projectID string) (int, error) {
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return 0, err
+	var allClips []editor.ClipItem
+	for _, sc := range p.Scenes {
+		allClips = append(allClips, sc.Clips...)
 	}
-	cleanID := strings.TrimSpace(projectID)
-	notes, err := svc.LoadNotes(cleanID)
-	if err != nil {
-		return 0, err
-	}
-	merged, updated, err := editor.PullHyperFramesNotes(svc.ProjectDir(cleanID), notes)
-	if err != nil {
-		return 0, err
-	}
-	if updated > 0 {
-		if err := svc.SaveNotes(cleanID, merged); err != nil {
-			return 0, err
+	w, h, fps := editor.ResolveDriftCanvasDims(string(p.Format), editor.Preset1080p30, allClips)
+	driftPath := editor.DriftVersionFile(projectDir, version)
+
+	ownClient := false
+	if client == nil {
+		c, cErr := editor.StartDriftMCP(a.baseCtx(), driftStatus.BinaryPath, projectDir)
+		if cErr != nil {
+			return "", cErr
 		}
+		defer c.Close()
+		if _, iErr := c.Initialize(a.baseCtx()); iErr != nil {
+			return "", iErr
+		}
+		client = c
+		ownClient = true
 	}
-	return updated, nil
+	_ = ownClient
+
+	if err := editor.CompileToDrift(a.baseCtx(), client, editor.DriftCompileOptions{
+		Project:         p,
+		ProjectDir:      projectDir,
+		Version:         version,
+		Scope:           p.EffectiveScope(),
+		Style:           style,
+		Notes:           notes,
+		CaptionsByClip:  captionsByClip,
+		BGM:             &bgmCfg,
+		ClipIntels:      intels,
+		CutoutCacheDir:  filepath.Join(a.baseDir, "cache"),
+		Width:           w,
+		Height:          h,
+		FPS:             fps,
+		OutputDriftPath: driftPath,
+	}); err != nil {
+		return "", err
+	}
+	return driftPath, nil
 }
 
 // EditorListProjects lists all AI Editor projects (default + custom locations) ordered by most recently updated.
@@ -439,14 +446,7 @@ func (a *App) EditorSaveProject(p editor.Project) error {
 	if err != nil {
 		return err
 	}
-	prev, prevErr := svc.LoadProject(cleanID)
-	if err := svc.SaveProject(p); err != nil {
-		return err
-	}
-	if prevErr == nil && prev.EffectiveScope() != p.EffectiveScope() {
-		_, _ = a.syncHyperFramesHybrid(svc, cleanID, svc.ProjectDir(cleanID), p)
-	}
-	return nil
+	return svc.SaveProject(p)
 }
 
 // EditorReorderClips updates the clip sequence inside a scene and saves atomically.
@@ -474,19 +474,14 @@ func (a *App) EditorLoadNotes(projectID string) ([]editor.Note, error) {
 	return notes, nil
 }
 
-// EditorAddNote appends a timestamped note sorted by timestamp, re-syncs HyperFrames if initialized, and returns the updated list.
+// EditorAddNote appends a timestamped note sorted by timestamp and returns the updated list.
 func (a *App) EditorAddNote(projectID string, n editor.Note) ([]editor.Note, error) {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return nil, err
 	}
 	cleanID := strings.TrimSpace(projectID)
-	out, err := svc.AddNote(cleanID, n)
-	if err != nil {
-		return nil, err
-	}
-	a.resyncHyperFramesIfInitialized(svc, cleanID)
-	return out, nil
+	return svc.AddNote(cleanID, n)
 }
 
 // EditorListStyles returns the base Channel DNA plus any read-only reference creator overlays.
@@ -595,7 +590,7 @@ func (a *App) EditorRecordLearning(entry editor.LearningEntry) error {
 
 
 
-// EditorGetDraftStatus reports raw Kinocut vs. HyperFrames composited draft staleness metadata.
+// EditorGetDraftStatus reports .drift timeline and draft preview MP4 staleness metadata.
 func (a *App) EditorGetDraftStatus(projectID string, version int) editor.DraftStatus {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
@@ -623,9 +618,10 @@ func (a *App) EditorGetDraftPreviewURL(projectID string, version int) string {
 	return a.media.RegisterSafe("editor", key, bestPath)
 }
 
-// EditorRenderVersion executes Kinocut workflow-render inside <projectDir>/versions so relative
-// workflow paths (sources/*, out/*) and v<N>.workflow.json resolve cleanly, then returns a 127.0.0.1 Range URL.
-func (a *App) EditorRenderVersion(projectID string, version int, resume bool) (string, error) {
+// EditorRenderVersion compiles ShortFlow state into versions/v<N>.drift (unless preserving
+// manual Drift edits with forceRebuild=false), renders cache/v<N>_drift_draft_<ms>.mp4 via GPU,
+// and returns the local loopback Range URL.
+func (a *App) EditorRenderVersion(projectID string, version int, forceRebuild bool) (string, error) {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
 		return "", err
@@ -634,171 +630,31 @@ func (a *App) EditorRenderVersion(projectID string, version int, resume bool) (s
 	if version <= 0 {
 		version = 1
 	}
-	proj, _ := svc.LoadProject(cleanID)
-	scope := proj.EffectiveScope()
-	projectDir := svc.ProjectDir(cleanID)
-	versionsDir := filepath.Join(projectDir, "versions")
-	specPath := filepath.Join(versionsDir, fmt.Sprintf("v%d.workflow.json", version))
-	if !scope.Cuts {
+	p, err := svc.LoadProject(cleanID)
+	if err != nil {
+		return "", err
+	}
+	driftStatus := a.EditorGetDriftStatus()
+	if !driftStatus.Installed {
+		msg := driftStatus.Detail
+		if msg == "" {
+			msg = "CutWire Drift is not installed"
+		}
 		a.emitEditorProgress(EditorProgressEvent{
-			ProjectID:  cleanID,
-			StepType:   "render",
-			Phase:      "rendering",
-			StepIndex:  1,
-			TotalSteps: 3,
-			Detail:     "Cuts unchecked in Edit Scope — skipping Kinocut raw prep (using uncut source clips)...",
-			Doing:      "Skipping cuts (uncut mode)...",
+			ProjectID: cleanID,
+			StepType:  "render_error",
+			Phase:     "error",
+			Detail:    msg,
+			Doing:     "Drift not found",
 		})
-	} else if _, statErr := os.Stat(specPath); statErr == nil {
-		hashPath := filepath.Join(projectDir, "cache", fmt.Sprintf("v%d_raw.sha256", version))
-		wfHash := editor.ComputeRawWorkflowHash(projectDir, version)
-		existingRaw := editor.ResolveRawDraftPath(projectDir, version)
-		savedHash, _ := os.ReadFile(hashPath)
-		skipKino := !resume && wfHash != "" && existingRaw != "" && strings.TrimSpace(string(savedHash)) == wfHash
+		return "", errors.New(msg)
+	}
 
-		rawDst := filepath.Join(projectDir, "cache", fmt.Sprintf("v%d_raw.mp4", version))
-		if skipKino {
-			a.emitEditorProgress(EditorProgressEvent{
-				ProjectID:  cleanID,
-				StepType:   "render",
-				Phase:      "rendering",
-				StepIndex:  1,
-				TotalSteps: 3,
-				Detail:     "Kinocut raw prep unchanged — skipping to HyperFrames sync...",
-				Doing:      "Skipping unchanged Kinocut prep...",
-			})
-			if !strings.EqualFold(filepath.Clean(existingRaw), filepath.Clean(rawDst)) {
-				_ = editor.CopyFileAtomic(existingRaw, rawDst)
-			}
-		} else {
-			a.emitEditorProgress(EditorProgressEvent{
-				ProjectID:  cleanID,
-				StepType:   "render",
-				Phase:      "rendering",
-				StepIndex:  1,
-				TotalSteps: 3,
-				Detail:     fmt.Sprintf("Running Kinocut raw prep for v%d...", version),
-				Doing:      fmt.Sprintf("Kinocut raw prep (v%d)...", version),
-			})
-			receiptRel := fmt.Sprintf("v%d.receipt.json", version)
-			receiptAbs := filepath.Join(versionsDir, receiptRel)
-			useResume := resume
-			if useResume {
-				if _, rStatErr := os.Stat(receiptAbs); rStatErr != nil {
-					useResume = false
-				}
-			}
-			// Run with cwd = versionsDir and receipt strictly inside versionsDir so Kinocut's workspace containment passes.
-			outLog, err := editor.RunWorkflowRender(a.baseCtx(), versionsDir, specPath, receiptRel, useResume)
-			if err != nil {
-				failMsg := ""
-				if msg := editor.ReadReceiptFailure(receiptAbs); msg != "" {
-					failMsg = fmt.Sprintf("kinocut render failed: %s", msg)
-				} else if detail := strings.TrimSpace(outLog); detail != "" {
-					if len(detail) > 600 {
-						detail = detail[:600]
-					}
-					failMsg = fmt.Sprintf("kinocut render failed: %v — %s", err, detail)
-				} else {
-					failMsg = fmt.Sprintf("kinocut render failed: %v", err)
-				}
-				a.emitEditorProgress(EditorProgressEvent{
-					ProjectID: cleanID,
-					StepType:  "render_error",
-					Phase:     "error",
-					Detail:    failMsg,
-					Doing:     "Render error",
-				})
-				return "", errors.New(failMsg)
-			}
-			if rawOut := editor.ResolveRawDraftPath(projectDir, version); rawOut != "" {
-				if !strings.EqualFold(filepath.Clean(rawOut), filepath.Clean(rawDst)) {
-					_ = editor.CopyFileAtomic(rawOut, rawDst)
-				}
-			}
-			if wfHash != "" {
-				_ = os.MkdirAll(filepath.Dir(hashPath), 0o755)
-				_ = os.WriteFile(hashPath, []byte(wfHash+"\n"), 0o644)
-			}
-		}
-	}
-	// Sync HyperFrames BEFORE rendering draft so cache/hf/index.html has latest raw-prep, captions, GIFs, comments, and BGM.
-	if p, loadErr := svc.LoadProject(cleanID); loadErr == nil {
-		p.ActiveVersion = version
-		a.emitEditorProgress(EditorProgressEvent{
-			ProjectID:  cleanID,
-			StepType:   "sync",
-			Phase:      "syncing",
-			StepIndex:  2,
-			TotalSteps: 3,
-			Detail:     "Syncing captions, overlays, and BGM into HyperFrames...",
-			Doing:      "Syncing HyperFrames timeline...",
-		})
-		if _, sErr := a.syncHyperFramesHybrid(svc, cleanID, projectDir, p); sErr != nil {
-			a.emitEditorProgress(EditorProgressEvent{
-				ProjectID: cleanID,
-				StepType:  "render_error",
-				Phase:     "error",
-				Detail:    "Sync HyperFrames failed: " + sErr.Error(),
-				Doing:     "Render error",
-			})
-			return "", fmt.Errorf("sync HyperFrames before draft render: %w", sErr)
-		}
-		hfIndex := filepath.Join(editor.HyperFramesDir(projectDir), "index.html")
-		if _, idxErr := os.Stat(hfIndex); idxErr == nil {
-			a.emitEditorProgress(EditorProgressEvent{
-				ProjectID:  cleanID,
-				StepType:   "render",
-				Phase:      "rendering",
-				StepIndex:  3,
-				TotalSteps: 3,
-				Detail:     fmt.Sprintf("Compositing HyperFrames v%d draft...", version),
-				Doing:      "Rendering HyperFrames draft...",
-			})
-			hfDraftOut := filepath.Join(projectDir, "cache", fmt.Sprintf("v%d_hf_draft_%d.mp4", version, time.Now().UnixMilli()))
-			if hfErr := editor.RenderHyperFramesStreaming(a.baseCtx(), projectDir, hfDraftOut, string(p.Format), editor.ExportOptions{
-				Engine:     editor.EngineHyperFrames,
-				Version:    version,
-				OutputPath: hfDraftOut,
-				Preset:     editor.Preset1080p30,
-				Quality:    editor.QualityFast,
-			}, nil); hfErr != nil {
-				a.logs.Error("EditorRenderVersion HyperFrames draft failed: %v", hfErr)
-				a.emitEditorProgress(EditorProgressEvent{
-					ProjectID: cleanID,
-					StepType:  "render_error",
-					Phase:     "error",
-					Detail:    "HyperFrames draft render failed: " + hfErr.Error(),
-				})
-				return "", fmt.Errorf("hyperframes draft render failed: %w", hfErr)
-			}
-			editor.PruneOldHFDrafts(projectDir, version, hfDraftOut)
-		}
-	}
-	bestPath := editor.ResolveDraftPath(projectDir, version)
-	if bestPath == "" {
-		errMsg := fmt.Sprintf("render completed but no output MP4 was found under %s or cache/", filepath.Join(versionsDir, "out"))
-		a.emitEditorProgress(EditorProgressEvent{
-			ProjectID: cleanID,
-			StepType:  "render_error",
-			Phase:     "error",
-			Detail:    errMsg,
-			Doing:     "Render error",
-		})
-		return "", errors.New(errMsg)
-	}
-	if a.media == nil {
-		errMsg := "local loopback media server is not running"
-		a.emitEditorProgress(EditorProgressEvent{
-			ProjectID: cleanID,
-			StepType:  "render_error",
-			Phase:     "error",
-			Detail:    errMsg,
-			Doing:     "Render error",
-		})
-		return "", errors.New(errMsg)
-	}
-	info, err := os.Stat(bestPath)
+	projectDir := svc.ProjectDir(cleanID)
+	driftPath := editor.DriftVersionFile(projectDir, version)
+	st := editor.InspectDraftStatus(projectDir, version)
+
+	client, err := editor.StartDriftMCP(a.baseCtx(), driftStatus.BinaryPath, projectDir)
 	if err != nil {
 		a.emitEditorProgress(EditorProgressEvent{
 			ProjectID: cleanID,
@@ -809,17 +665,125 @@ func (a *App) EditorRenderVersion(projectID string, version int, resume bool) (s
 		})
 		return "", err
 	}
+	defer client.Close()
+
+	if _, err := client.Initialize(a.baseCtx()); err != nil {
+		return "", err
+	}
+
+	if !forceRebuild && st.DriftPath != "" && st.EditedManually {
+		a.emitEditorProgress(EditorProgressEvent{
+			ProjectID:  cleanID,
+			StepType:   "sync",
+			Phase:      "syncing",
+			StepIndex:  1,
+			TotalSteps: 2,
+			Detail:     fmt.Sprintf("Preserving manual Drift edits in v%d.drift...", version),
+			Doing:      fmt.Sprintf("Loading edited v%d.drift...", version),
+		})
+		if err := client.OpenProject(a.baseCtx(), driftPath); err != nil {
+			a.emitEditorProgress(EditorProgressEvent{
+				ProjectID: cleanID,
+				StepType:  "render_error",
+				Phase:     "error",
+				Detail:    err.Error(),
+			})
+			return "", fmt.Errorf("open edited v%d.drift: %w", version, err)
+		}
+	} else {
+		a.emitEditorProgress(EditorProgressEvent{
+			ProjectID:  cleanID,
+			StepType:   "sync",
+			Phase:      "syncing",
+			StepIndex:  1,
+			TotalSteps: 2,
+			Detail:     fmt.Sprintf("Compiling v%d.drift blueprint (cuts, captions, cutouts, BGM)...", version),
+			Doing:      fmt.Sprintf("Building v%d.drift...", version),
+		})
+		if _, err := a.buildDriftProjectFile(svc, cleanID, projectDir, p, version, driftStatus, client); err != nil {
+			a.emitEditorProgress(EditorProgressEvent{
+				ProjectID: cleanID,
+				StepType:  "render_error",
+				Phase:     "error",
+				Detail:    "Compile .drift failed: " + err.Error(),
+				Doing:     "Render error",
+			})
+			return "", err
+		}
+	}
+
+	draftOut := editor.DriftDraftOutPath(projectDir, version, time.Now().UnixMilli())
+	a.emitEditorProgress(EditorProgressEvent{
+		ProjectID:  cleanID,
+		StepType:   "render",
+		Phase:      "rendering",
+		StepIndex:  2,
+		TotalSteps: 2,
+		Detail:     fmt.Sprintf("GPU rendering v%d draft (%s)...", version, driftStatus.PreferredCodec),
+		Doing:      fmt.Sprintf("Rendering v%d (%s)...", version, driftStatus.PreferredCodec),
+	})
+
+	if err := client.ExportMP4(a.baseCtx(), draftOut, driftStatus.PreferredCodec, "", 22, 0, 0, func(pct int, detail string) {
+		a.emitEditorProgress(EditorProgressEvent{
+			ProjectID:  cleanID,
+			StepType:   "render",
+			Phase:      "rendering",
+			StepIndex:  2,
+			TotalSteps: 2,
+			Detail:     fmt.Sprintf("Rendering v%d draft: %d%% (%s)", version, pct, driftStatus.PreferredCodec),
+			Doing:      detail,
+		})
+	}); err != nil {
+		a.emitEditorProgress(EditorProgressEvent{
+			ProjectID: cleanID,
+			StepType:  "render_error",
+			Phase:     "error",
+			Detail:    "Drift render failed: " + err.Error(),
+			Doing:     "Render error",
+		})
+		return "", err
+	}
+
+	editor.PruneOldDriftDrafts(projectDir, version, draftOut)
+	p.ActiveVersion = version
+	rec := editor.VersionRecord{
+		Version:   version,
+		DriftFile: fmt.Sprintf("versions/v%d.drift", version),
+		DraftMP4:  filepath.ToSlash(filepath.Join("cache", filepath.Base(draftOut))),
+		Summary:   fmt.Sprintf("Drift v%d (%s)", version, driftStatus.PreferredCodec),
+		CreatedAt: time.Now().UTC(),
+	}
+	replaced := false
+	for i := range p.Versions {
+		if p.Versions[i].Version == version {
+			p.Versions[i] = rec
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		p.Versions = append(p.Versions, rec)
+	}
+	_ = svc.SaveProject(p)
+
+	if a.media == nil {
+		return "", errors.New("local loopback media server is not running")
+	}
+	info, err := os.Stat(draftOut)
+	if err != nil {
+		return "", err
+	}
 	a.emitEditorProgress(EditorProgressEvent{
 		ProjectID:  cleanID,
 		StepType:   "render_done",
 		Phase:      "done",
-		StepIndex:  3,
-		TotalSteps: 3,
-		Detail:     fmt.Sprintf("Draft v%d rendered and ready!", version),
+		StepIndex:  2,
+		TotalSteps: 2,
+		Detail:     fmt.Sprintf("Draft v%d rendered via Drift (%s)!", version, driftStatus.PreferredCodec),
 		Doing:      "Idle",
 	})
-	key := fmt.Sprintf("%s:v%d:%s:%d", cleanID, version, filepath.Base(bestPath), info.ModTime().UnixNano())
-	return a.media.RegisterSafe("editor", key, bestPath), nil
+	key := fmt.Sprintf("%s:v%d:%s:%d", cleanID, version, filepath.Base(draftOut), info.ModTime().UnixNano())
+	return a.media.RegisterSafe("editor", key, draftOut), nil
 }
 
 // EditorPickLocalClips opens the native multi-file dialog and returns ClipItem entries ready to append to a scene.
@@ -1274,8 +1238,8 @@ func maxFloat(a, b float64) float64 {
 	return b
 }
 
-// EditorSaveClipCaptions sanitizes edited caption lines (stripping meta-tags & rebuilding Words),
-// writes captions/<clipID>.json atomically, and re-syncs HyperFrames.
+// EditorSaveClipCaptions sanitizes edited caption lines (stripping meta-tags & rebuilding Words)
+// and writes captions/<clipID>.json atomically.
 func (a *App) EditorSaveClipCaptions(projectID, clipID string, lines []clips.CaptionLine) error {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
@@ -1670,7 +1634,6 @@ func (a *App) EditorRealignClipCaptions(projectID, clipID, language string) ([]c
 	}
 	unlockCaps()
 
-	_, _ = a.syncHyperFramesHybrid(svc, cleanProj, projectDir, p)
 	a.tasks.Complete(taskID, fmt.Sprintf("Synced %d caption lines", len(sanitized)))
 	a.emitCaptionProgress(EditorCaptionProgressEvent{
 		ProjectID:  cleanProj,
@@ -1742,7 +1705,6 @@ func (a *App) commitEditorCaptionSideEffects(svc *editor.Service, cleanProj, pro
 	a.projectSaveMu.Unlock()
 
 	_ = editor.UpdateIntelSegments(projectDir, cleanClip, cleanLines)
-	_, _ = a.syncHyperFramesHybrid(svc, cleanProj, projectDir, p)
 }
 
 // EditorTriageClipCaptions runs fast Pass-2 triage on existing clip captions:
@@ -2195,7 +2157,7 @@ func (a *App) EditorGetBGM(projectID string) EditorBGMConfig {
 }
 
 // EditorSaveBGM saves the project's background music configuration atomically,
-// probes quiet-intro offset on new local MP3s, records BGM learnings, and re-syncs HyperFrames.
+// probes quiet-intro offset on new local MP3s, and records BGM learnings.
 func (a *App) EditorSaveBGM(projectID string, cfg EditorBGMConfig) error {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
@@ -2237,11 +2199,6 @@ func (a *App) EditorSaveBGM(projectID string, cfg EditorBGMConfig) error {
 				Asset:     cfg.Path,
 				Action:    "approved",
 			})
-		}
-	}
-	if p, pErr := svc.LoadProject(cleanID); pErr == nil {
-		if _, stErr := os.Stat(editor.HyperFramesDir(svc.ProjectDir(cleanID))); stErr == nil {
-			_, _ = a.syncHyperFramesHybrid(svc, cleanID, svc.ProjectDir(cleanID), p)
 		}
 	}
 	return nil
@@ -2491,7 +2448,7 @@ func (a *App) EditorPickNoteAttachment() (string, error) {
 	return filepath.Clean(paths[0]), nil
 }
 
-// EditorDeleteNote removes one note by ID from notes.json (optionally recording a tombstone) and re-syncs HyperFrames if initialized.
+// EditorDeleteNote removes one note by ID from notes.json (optionally recording a tombstone).
 func (a *App) EditorDeleteNote(projectID, noteID string, tombstone bool) ([]editor.Note, error) {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
@@ -2499,15 +2456,10 @@ func (a *App) EditorDeleteNote(projectID, noteID string, tombstone bool) ([]edit
 	}
 	cleanID := strings.TrimSpace(projectID)
 	target := strings.TrimSpace(noteID)
-	out, err := svc.DeleteNoteWithTombstone(cleanID, target, tombstone)
-	if err != nil {
-		return nil, err
-	}
-	a.resyncHyperFramesIfInitialized(svc, cleanID)
-	return out, nil
+	return svc.DeleteNoteWithTombstone(cleanID, target, tombstone)
 }
 
-// EditorUpdateNote updates an existing cue/note (clearing any asset tombstone if swapped/attached) and re-syncs HyperFrames if initialized.
+// EditorUpdateNote updates an existing cue/note (clearing any asset tombstone if swapped/attached).
 func (a *App) EditorUpdateNote(projectID string, note editor.Note) ([]editor.Note, error) {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
@@ -2518,12 +2470,7 @@ func (a *App) EditorUpdateNote(projectID string, note editor.Note) ([]editor.Not
 	if err != nil {
 		return nil, err
 	}
-	out, err := svc.UpdateNote(cleanID, note, projectTotalDurationSec(p))
-	if err != nil {
-		return nil, err
-	}
-	a.resyncHyperFramesIfInitialized(svc, cleanID)
-	return out, nil
+	return svc.UpdateNote(cleanID, note, projectTotalDurationSec(p))
 }
 
 // EditorToggleNoteLock toggles Locked on a cue/note in notes.json.
@@ -2546,16 +2493,6 @@ func (a *App) EditorGetAssetVault(force bool) ([]editor.VaultAsset, error) {
 	}
 	tools := clips.DetectMediaTools(a.lookPath)
 	return editor.ScanAssetVault(a.baseCtx(), cfg.AssetsLocalDir, cacheDir, tools, force)
-}
-
-func (a *App) resyncHyperFramesIfInitialized(svc *editor.Service, projectID string) {
-	projectDir := svc.ProjectDir(projectID)
-	if _, err := os.Stat(filepath.Join(editor.HyperFramesDir(projectDir), "index.html")); err != nil {
-		return
-	}
-	if p, err := svc.LoadProject(projectID); err == nil {
-		_, _ = a.syncHyperFramesHybrid(svc, projectID, projectDir, p)
-	}
 }
 
 func projectTotalDurationSec(p editor.Project) float64 {
@@ -2622,7 +2559,7 @@ type EditorDirectorResponse struct {
 	BGMSuggestions    []EditorBGMSuggestion   `json:"bgmSuggestions,omitempty"`
 	CueSuggestions    []EditorCueSuggestion   `json:"cueSuggestions,omitempty"`
 	VaultAnnotations  []EditorVaultAnnotation `json:"vaultAnnotations,omitempty"`
-	WorkflowSpec      json.RawMessage         `json:"workflowSpec,omitempty"`
+	KeepRanges        []editor.TimeRange      `json:"keepRanges,omitempty"`
 	TargetVersion     int                     `json:"targetVersion,omitempty"`
 	ShouldRender      bool                    `json:"shouldRender,omitempty"`
 	Options           []EditorChatOption      `json:"options,omitempty"`
@@ -2641,33 +2578,11 @@ func saveEditorDirectorState(svc *editor.Service, projectID string, st EditorDir
 	_ = svc.WriteSidecarJSON(projectID, "director_state.json", st)
 }
 
-// EditorBoundingBox describes an element's visual rectangle on the preview canvas.
-type EditorBoundingBox struct {
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	Width  float64 `json:"width"`
-	Height float64 `json:"height"`
-}
-
-// EditorSelectedElement describes the currently selected canvas/DOM element in HyperFrames Studio.
-type EditorSelectedElement struct {
-	ID          string             `json:"id,omitempty"`
-	HfID        string             `json:"hfId,omitempty"`
-	Selector    string             `json:"selector,omitempty"`
-	TagName     string             `json:"tagName,omitempty"`
-	Label       string             `json:"label,omitempty"`
-	SourceFile  string             `json:"sourceFile,omitempty"`
-	TextContent string             `json:"textContent,omitempty"`
-	BoundingBox *EditorBoundingBox `json:"boundingBox,omitempty"`
-}
-
-// EditorLiveContext carries a snapshot of live HyperFrames Studio / preview player UI state for an AI turn.
+// EditorLiveContext carries a snapshot of the preview player state for an AI turn.
 type EditorLiveContext struct {
-	PlayheadSec            float64                `json:"playheadSec,omitempty"`
-	DurationSec            float64                `json:"durationSec,omitempty"`
-	ActiveCompPath         string                 `json:"activeCompPath,omitempty"`
-	SelectedTimelineClipID string                 `json:"selectedTimelineClipId,omitempty"`
-	SelectedElement        *EditorSelectedElement `json:"selectedElement,omitempty"`
+	PlayheadSec            float64 `json:"playheadSec,omitempty"`
+	DurationSec            float64 `json:"durationSec,omitempty"`
+	SelectedTimelineClipID string  `json:"selectedTimelineClipId,omitempty"`
 }
 
 func hasEditorLiveContext(ctx *EditorLiveContext) bool {
@@ -2676,9 +2591,7 @@ func hasEditorLiveContext(ctx *EditorLiveContext) bool {
 	}
 	return ctx.PlayheadSec > 0 ||
 		ctx.DurationSec > 0 ||
-		strings.TrimSpace(ctx.ActiveCompPath) != "" ||
-		strings.TrimSpace(ctx.SelectedTimelineClipID) != "" ||
-		ctx.SelectedElement != nil
+		strings.TrimSpace(ctx.SelectedTimelineClipID) != ""
 }
 
 func buildEditorDirectorPrompt(
@@ -2689,14 +2602,14 @@ func buildEditorDirectorPrompt(
 	skillPath string,
 	projectDir string,
 	outPath string,
-	kino editor.KinocutStatus,
+	driftStatus editor.DriftStatus,
 	targetVersion int,
 	userMsg string,
 	forceAction bool,
 	liveCtx *EditorLiveContext,
 ) string {
 	return buildEditorDirectorPromptWithVault(
-		p, directorCtx, notes, chat, skillPath, projectDir, outPath, kino,
+		p, directorCtx, notes, chat, skillPath, projectDir, outPath, driftStatus,
 		targetVersion, userMsg, forceAction, liveCtx, editor.BlueprintState{}, nil,
 	)
 }
@@ -2709,7 +2622,7 @@ func buildEditorDirectorPromptWithVault(
 	skillPath string,
 	projectDir string,
 	outPath string,
-	kino editor.KinocutStatus,
+	driftStatus editor.DriftStatus,
 	targetVersion int,
 	userMsg string,
 	forceAction bool,
@@ -2718,7 +2631,7 @@ func buildEditorDirectorPromptWithVault(
 	vaultItems []editor.VaultAsset,
 ) string {
 	return buildEditorDirectorPromptFull(
-		p, directorCtx, notes, chat, skillPath, projectDir, outPath, kino,
+		p, directorCtx, notes, chat, skillPath, projectDir, outPath, driftStatus,
 		targetVersion, userMsg, forceAction, liveCtx, bpState, vaultItems, nil,
 	)
 }
@@ -2751,7 +2664,7 @@ func formatScopeSummaryLines(scope editor.EditScope) (enabled []string, disabled
 		label string
 		on    bool
 	}{
-		{"Cuts (Kinocut trims/jump-cuts)", scope.Cuts},
+		{"Cuts (keepRanges jump-cuts/trims)", scope.Cuts},
 		{"Captions (CC styling & kinetic effects)", scope.Captions},
 		{"Comments (Humor Dial editor comments)", scope.Comments},
 		{"Memes / GIFs / Cutaways", scope.Memes},
@@ -2777,7 +2690,7 @@ func buildEditorDirectorPromptFull(
 	skillPath string,
 	projectDir string,
 	outPath string,
-	kino editor.KinocutStatus,
+	driftStatus editor.DriftStatus,
 	targetVersion int,
 	userMsg string,
 	forceAction bool,
@@ -2794,37 +2707,30 @@ func buildEditorDirectorPromptFull(
 	}
 	b.WriteString("\n### Critical Rules (Do NOT Loop!)\n")
 	b.WriteString("- Read the conversation history carefully. NEVER repeat a question the user already answered.\n")
-	b.WriteString("- NEVER execute `kino`, `kino.exe`, `kinocut`, `hyperframes`, or `ffmpeg` directly via shell/terminal commands, and NEVER manually copy files into `versions/sources/`. Always rely on ShortFlow's built-in render pipeline.\n")
+	b.WriteString("- NEVER execute `drift`, `ffmpeg`, `kino`, or `hyperframes` directly via shell commands. Always return declarative JSON (`notes`, `captionUpdates`, `keepRanges`) and keep `shouldRender: false` — ShortFlow only renders MP4s when the user explicitly clicks Build / Re-render.\n")
 	if scope.Cuts {
-		b.WriteString("- You should bias strongly toward ACTION: inspect available clips/captions, design a concrete edit plan, place AI timeline markers in `notes` (respecting Active Edit Scope), and emit a Kinocut declarative workflow JSON in `workflowSpec`.\n")
+		b.WriteString("- Bias strongly toward ACTION: inspect available clips/captions, design a concrete edit plan, place timeline markers in `notes` (respecting Active Edit Scope), and emit kept intervals in `keepRanges` whenever trimming dead air or opening setup.\n")
 		if forceAction {
-			b.WriteString("- THE USER EXPLICITLY ASKED YOU TO START EDITING NOW. Do NOT ask more setup questions. Produce a concrete edit plan, enabled timeline notes, and `workflowSpec` (and set `shouldRender: true` if Kinocut is installed).\n")
+			b.WriteString("- THE USER EXPLICITLY ASKED YOU TO START EDITING NOW. Do NOT ask more setup questions. Produce a concrete edit plan, enabled timeline notes, and `keepRanges` (with `shouldRender: false` so the user can review and click Build when ready).\n")
 		} else {
 			b.WriteString("- Ask at most 1 concise clarifying question ONLY if critical info is genuinely missing; otherwise proceed immediately to planning/building.\n")
 		}
 	} else {
-		b.WriteString("- Cuts are OFF in Edit Scope — keep the clip(s) UNCUT, ALWAYS return `\"workflowSpec\": null`, and focus ONLY on the ENABLED Edit Scope categories.\n")
+		b.WriteString("- Cuts are OFF in Edit Scope — keep the clip(s) UNCUT, ALWAYS return `\"keepRanges\": []`, and focus ONLY on the ENABLED Edit Scope categories.\n")
 		if forceAction {
-			b.WriteString("- THE USER EXPLICITLY ASKED YOU TO START EDITING NOW. Do NOT ask more setup questions. Build the plan for ENABLED Edit Scope categories only (`\"workflowSpec\": null`, `shouldRender: true` to composite via HyperFrames).\n")
+			b.WriteString("- THE USER EXPLICITLY ASKED YOU TO START EDITING NOW. Do NOT ask more setup questions. Build the plan for ENABLED Edit Scope categories only (`\"keepRanges\": []`, `shouldRender: false`).\n")
 		} else {
 			b.WriteString("- Ask at most 1 concise clarifying question ONLY if critical info is genuinely missing; otherwise proceed immediately.\n")
 		}
 	}
 	fmt.Fprintf(&b, "- Project workspace dir: `%s`\n", projectDir)
-	fmt.Fprintf(&b, "- HyperFrames Studio workspace (local-only): `%s`\n", editor.HyperFramesDir(projectDir))
-	specPath := filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", targetVersion))
-	_, specErr := os.Stat(specPath)
+	driftPath := editor.DriftVersionFile(projectDir, targetVersion)
 	draftStatus := editor.InspectDraftStatus(projectDir, targetVersion)
 	tools := clips.DetectMediaTools(nil)
-	var rawDur, hfDur, firstCapStart, lastCapEnd float64
-	if scope.Cuts && draftStatus.RawPath != "" && tools.FFprobe != "" {
-		if m, mErr := editor.ProbeClipMeta(context.Background(), tools, draftStatus.RawPath); mErr == nil {
-			rawDur = m.DurationSec
-		}
-	}
-	if draftStatus.HFDraftPath != "" && tools.FFprobe != "" {
-		if m, mErr := editor.ProbeClipMeta(context.Background(), tools, draftStatus.HFDraftPath); mErr == nil {
-			hfDur = m.DurationSec
+	var draftDur, firstCapStart, lastCapEnd float64
+	if draftStatus.DraftPath != "" && tools.FFprobe != "" {
+		if m, mErr := editor.ProbeClipMeta(context.Background(), tools, draftStatus.DraftPath); mErr == nil {
+			draftDur = m.DurationSec
 		}
 	}
 	hasCapRange := false
@@ -2867,36 +2773,31 @@ func buildEditorDirectorPromptFull(
 	}
 	fmt.Fprintf(&b, "\n### Artifact State (Ground Truth for `v%d`)\n", targetVersion)
 	if !scope.Cuts {
-		b.WriteString("- Cuts: DISABLED in Edit Scope (keep clips uncut; `workflowSpec` must be `null`).\n")
+		b.WriteString("- Cuts: DISABLED in Edit Scope (keep clips uncut; `keepRanges` must stay empty).\n")
+	} else if len(p.KeepRanges) > 0 {
+		fmt.Fprintf(&b, "- Active KeepRanges: %d kept segment(s) configured.\n", len(p.KeepRanges))
 	} else {
-		fmt.Fprintf(&b, "- Workflow Spec: `%s` (exists=%v)\n", specPath, specErr == nil)
-		if draftStatus.RawPath != "" {
-			fmt.Fprintf(&b, "- Kinocut Raw Prep: `%s` (exists=true, probedDur=%.2fs)\n", draftStatus.RawPath, rawDur)
-		} else {
-			fmt.Fprintf(&b, "- Kinocut Raw Prep (`cache/v%d_raw.mp4`): exists=false\n", targetVersion)
-		}
+		b.WriteString("- Active KeepRanges: none (full source clip length unless `keepRanges` is specified).\n")
 	}
-	if draftStatus.HFDraftPath != "" {
-		fmt.Fprintf(&b, "- HyperFrames Composited Draft: `%s` (exists=true, probedDur=%.2fs, stale=%v)\n", draftStatus.HFDraftPath, hfDur, draftStatus.HFStale)
-		if draftStatus.HFStale && draftStatus.Reason != "" {
+	fmt.Fprintf(&b, "- Drift Project (`versions/v%d.drift`): exists=%v, editedManually=%v\n", targetVersion, draftStatus.DriftPath != "", draftStatus.EditedManually)
+	if draftStatus.DraftPath != "" {
+		fmt.Fprintf(&b, "- Rendered Draft MP4: `%s` (exists=true, probedDur=%.2fs, stale=%v)\n", draftStatus.DraftPath, draftDur, draftStatus.Stale)
+		if draftStatus.Stale && draftStatus.Reason != "" {
 			fmt.Fprintf(&b, "  - Stale reason: %s\n", draftStatus.Reason)
 		}
 	} else {
-		fmt.Fprintf(&b, "- HyperFrames Composited Draft: exists=false (stale=%v)\n", draftStatus.HFStale)
+		fmt.Fprintf(&b, "- Rendered Draft MP4: exists=false (stale=%v)\n", draftStatus.Stale)
 	}
 	if scope.Captions && hasCapRange {
 		fmt.Fprintf(&b, "- Captions Range: `%.2fs` – `%.2fs`", firstCapStart, lastCapEnd)
 		if hasSpeechStart && firstCapStart < firstSpeechStart-0.30 {
 			fmt.Fprintf(&b, " (**WARNING:** captions start at `%.2fs` inside opening silence `[0.00-%.2fs]` — shift via `captionOffsetMs` or `captionUpdates[]`!)", firstCapStart, firstSpeechStart)
 		}
-		if scope.Cuts && rawDur > 0 && lastCapEnd > rawDur+0.25 {
-			fmt.Fprintf(&b, " (**WARNING:** last caption ends at `%.2fs`, beyond raw prep duration `%.2fs`!)", lastCapEnd, rawDur)
-		}
 		b.WriteByte('\n')
 	}
-	fmt.Fprintf(&b, "- Kinocut CLI installed: %v", kino.Installed)
-	if kino.Command != "" {
-		fmt.Fprintf(&b, " (`%s`)", kino.Command)
+	fmt.Fprintf(&b, "- CutWire Drift installed: %v", driftStatus.Installed)
+	if driftStatus.Installed {
+		fmt.Fprintf(&b, " (v%s · %s · `%s`)", driftStatus.Version, driftStatus.PreferredCodec, driftPath)
 	}
 	b.WriteString("\n\n### 3-Layer Director Context (Wants -> Likes -> Might Like)\n")
 	b.WriteString(directorCtx)
@@ -2974,6 +2875,7 @@ func buildEditorDirectorPromptFull(
 			start = len(chat) - 8
 		}
 		b.WriteString("\n### Recent Conversation\n")
+		b.WriteString("- (Ignore any older chat messages referencing Kinocut/HyperFrames; ShortFlow now uses CutWire Drift exclusively.)\n")
 		for _, m := range chat[start:] {
 			text := strings.TrimSpace(m.Text)
 			if len(text) > 400 {
@@ -2984,7 +2886,7 @@ func buildEditorDirectorPromptFull(
 	}
 
 	if hasEditorLiveContext(liveCtx) {
-		b.WriteString("\n### Live Studio Context\n")
+		b.WriteString("\n### Live Preview Context\n")
 		if liveCtx.PlayheadSec > 0 || liveCtx.DurationSec > 0 {
 			if liveCtx.DurationSec > 0 {
 				fmt.Fprintf(&b, "- Playhead: `%.2fs` / `%.2fs`\n", liveCtx.PlayheadSec, liveCtx.DurationSec)
@@ -2992,38 +2894,8 @@ func buildEditorDirectorPromptFull(
 				fmt.Fprintf(&b, "- Playhead: `%.2fs`\n", liveCtx.PlayheadSec)
 			}
 		}
-		if comp := strings.TrimSpace(liveCtx.ActiveCompPath); comp != "" {
-			fmt.Fprintf(&b, "- Active Composition: `%s`\n", comp)
-		}
 		if clipID := strings.TrimSpace(liveCtx.SelectedTimelineClipID); clipID != "" {
-			fmt.Fprintf(&b, "- Selected Timeline Clip: `%s`\n", clipID)
-		}
-		if el := liveCtx.SelectedElement; el != nil {
-			b.WriteString("- Selected Element:\n")
-			if v := strings.TrimSpace(el.Label); v != "" {
-				fmt.Fprintf(&b, "  - label: %s\n", v)
-			}
-			if v := strings.TrimSpace(el.TagName); v != "" {
-				fmt.Fprintf(&b, "  - tagName: `%s`\n", v)
-			}
-			if v := strings.TrimSpace(el.ID); v != "" {
-				fmt.Fprintf(&b, "  - id: `%s`\n", v)
-			}
-			if v := strings.TrimSpace(el.HfID); v != "" {
-				fmt.Fprintf(&b, "  - hfId: `%s`\n", v)
-			}
-			if v := strings.TrimSpace(el.Selector); v != "" {
-				fmt.Fprintf(&b, "  - selector: `%s`\n", v)
-			}
-			if v := strings.TrimSpace(el.SourceFile); v != "" {
-				fmt.Fprintf(&b, "  - sourceFile: `%s`\n", v)
-			}
-			if v := strings.TrimSpace(el.TextContent); v != "" {
-				fmt.Fprintf(&b, "  - textContent: %q\n", v)
-			}
-			if bb := el.BoundingBox; bb != nil {
-				fmt.Fprintf(&b, "  - boundingBox: {x: %.1f, y: %.1f, width: %.1f, height: %.1f}\n", bb.X, bb.Y, bb.Width, bb.Height)
-			}
+			fmt.Fprintf(&b, "- Selected Clip / Version: `%s`\n", clipID)
 		}
 	}
 
@@ -3090,7 +2962,7 @@ func buildEditorDirectorPromptFull(
 	} else {
 		b.WriteString("- DISABLED: (none — Full Edit Mode)\n")
 	}
-	b.WriteString("- Respect DISABLED categories strictly: never emit notes, cues, `captionUpdates`, `bgmSuggestions`, or `workflowSpec` cuts for a disabled category. If the user explicitly asks in chat for a disabled feature (e.g., BGM while BGM is unchecked), politely remind them it is currently unchecked in Edit Scope (left pane) and ask them to enable it instead of emitting suggestions for it.\n")
+	b.WriteString("- Respect DISABLED categories strictly: never emit notes, cues, `captionUpdates`, `bgmSuggestions`, or `keepRanges` cuts for a disabled category. If the user explicitly asks in chat for a disabled feature (e.g., BGM while BGM is unchecked), politely remind them it is currently unchecked in Edit Scope (left pane) and ask them to enable it instead of emitting suggestions for it.\n")
 
 	fmt.Fprintf(&b, "\n### Current User Message\n%s\n", userMsg)
 	fmt.Fprintf(&b, `
@@ -3141,7 +3013,9 @@ Do NOT wrap the file contents in markdown fences.
   "cueSuggestions": [
     {"id": "cue-sug-1", "kind": "gif|meme|cutaway|sfx", "title": "Cue Title", "assetPath": "exact localPath from Vault if available", "timestampSec": 4.5, "durationSec": 2.0, "placement": "top-right", "reason": "why it fits", "suggestedQuery": "search query if no local file"}
   ],
-  "workflowSpec": null,
+  "keepRanges": [
+    {"startSec": 1.5, "endSec": 31.0}
+  ],
   "targetVersion": %d,
   "shouldRender": false,
   "options": [
@@ -3150,126 +3024,11 @@ Do NOT wrap the file contents in markdown fences.
 }
 `, outPath, targetVersion)
 	if scope.Cuts {
-		fmt.Fprintf(&b, `
-Kinocut 2.4.0 "workflowSpec" (schema_version:1, raw media prep ONLY — cuts/trims/reframe, NO burn_in captions and NO BGM; HyperFrames renders captions/GIFs/comments/zooms/SFX/BGM):
-ShortFlow automatically stages the project's primary clip as "sources/v<N>_base.mp4" inside versions/ whenever referenced in workflowSpec.sources.*.path (NEVER copy files into versions/sources/ manually via shell):
-{"schema_version":1,"name":"v1-draft","sources":{"base":{"path":"sources/v1_base.mp4"}},"outputs":{"final":{"path":"out/v1_draft.mp4"}},"steps":[{"id":"prep_cut","op":"trim","inputs":{"src":"@sources.base"},"params":{"start":1.0,"end":32.0},"output":"@outputs.final"}]}
-HyperFrames syncs automatically in Go from your rendered draft (or raw clips), captions/<clipId>.json, and notes — never emit HTML/CSS.
-`)
+		b.WriteString("\nJump-Cuts & Trimming: omit `keepRanges` (or return `[]`) to keep clips full-length, OR pass kept source segments `[{\"startSec\": s, \"endSec\": e}, ...]` in `keepRanges` to remove dead air/intros cleanly inside CutWire Drift. ShortFlow compiles Drift GPU projects (`versions/v<N>.drift`) deterministically from `keepRanges`, `captions/<clipId>.json`, `notes.json`, and `bgm.json`.\n")
 	} else {
-		b.WriteString("\nCuts are DISABLED in Edit Scope: ALWAYS set `\"workflowSpec\": null` (HyperFrames syncs the raw uncut clips directly without Kinocut trims/cuts).\n")
+		b.WriteString("\nCuts are DISABLED in Edit Scope: ALWAYS omit `keepRanges` / set `\"keepRanges\": []`.\n")
 	}
 	return b.String()
-}
-
-// stageWorkflowSources auto-stages missing relative sources/*.mp4 files referenced by workflowSpec
-// from matching project clips (or the primary clip for v<N>_base.mp4) inside versions/.
-func stageWorkflowSources(projectDir string, p editor.Project, rawSpec []byte) {
-	var spec struct {
-		Sources map[string]struct {
-			Path string `json:"path"`
-		} `json:"sources"`
-	}
-	if json.Unmarshal(rawSpec, &spec) != nil || len(spec.Sources) == 0 {
-		return
-	}
-	var allClips []editor.ClipItem
-	for _, sc := range p.Scenes {
-		for _, c := range sc.Clips {
-			if strings.TrimSpace(c.SourcePath) != "" {
-				allClips = append(allClips, c)
-			}
-		}
-	}
-	if len(allClips) == 0 {
-		return
-	}
-	vDir := filepath.Join(projectDir, "versions")
-	for _, entry := range spec.Sources {
-		rel := strings.TrimSpace(entry.Path)
-		if rel == "" || strings.Contains(rel, "..") || filepath.IsAbs(rel) {
-			continue
-		}
-		dest := filepath.Join(vDir, filepath.FromSlash(rel))
-		if st, err := os.Stat(dest); err == nil && !st.IsDir() && st.Size() > 0 {
-			continue
-		}
-		baseLow := strings.ToLower(strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)))
-		srcClipPath := allClips[0].SourcePath
-		for _, c := range allClips {
-			if strings.EqualFold(c.ID, baseLow) || strings.Contains(baseLow, strings.ToLower(c.ID)) {
-				srcClipPath = c.SourcePath
-				break
-			}
-		}
-		if st, err := os.Stat(srcClipPath); err == nil && !st.IsDir() && st.Size() > 0 {
-			_ = os.MkdirAll(filepath.Dir(dest), 0o755)
-			_ = editor.CopyFileAtomic(srcClipPath, dest)
-		}
-	}
-}
-
-// validateWorkflowSpecJSON guards against malformed LLM placeholder specs (such as literal "<key>")
-// and (when versionsDir is provided) missing/unsafe source files before saving versions/v<N>.workflow.json.
-func validateWorkflowSpecJSON(raw []byte, versionsDir ...string) error {
-	var spec map[string]any
-	if err := json.Unmarshal(raw, &spec); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
-	}
-	vDir := ""
-	if len(versionsDir) > 0 {
-		vDir = strings.TrimSpace(versionsDir[0])
-	}
-	for _, section := range []string{"sources", "outputs"} {
-		v, ok := spec[section]
-		if !ok {
-			return fmt.Errorf("missing %q object", section)
-		}
-		m, ok := v.(map[string]any)
-		if !ok || len(m) == 0 {
-			return fmt.Errorf("%q must be a non-empty object", section)
-		}
-		for k, entry := range m {
-			if strings.Contains(k, "<") || strings.Contains(k, ">") {
-				return fmt.Errorf("%s.%s contains placeholder key", section, k)
-			}
-			obj, isObj := entry.(map[string]any)
-			if !isObj {
-				return fmt.Errorf("%s.%s must be an object with a path", section, k)
-			}
-			if section == "sources" && vDir != "" {
-				pStr, _ := obj["path"].(string)
-				pStr = strings.TrimSpace(pStr)
-				if pStr == "" || strings.Contains(pStr, "..") || filepath.IsAbs(pStr) {
-					return fmt.Errorf("sources.%s.path %q must be a safe relative path inside versions/", k, pStr)
-				}
-				full := filepath.Join(vDir, filepath.FromSlash(pStr))
-				if st, sErr := os.Stat(full); sErr != nil || st.IsDir() {
-					return fmt.Errorf("sources.%s.path %q does not exist inside versions/", k, pStr)
-				}
-			}
-		}
-	}
-	stepsVal, ok := spec["steps"]
-	if !ok {
-		return fmt.Errorf("missing \"steps\" array")
-	}
-	steps, ok := stepsVal.([]any)
-	if !ok || len(steps) == 0 {
-		return fmt.Errorf("\"steps\" must be a non-empty array")
-	}
-	for i, s := range steps {
-		sm, ok := s.(map[string]any)
-		if !ok {
-			return fmt.Errorf("steps[%d] must be an object", i)
-		}
-		for k := range sm {
-			if strings.Contains(k, "<") || strings.Contains(k, ">") {
-				return fmt.Errorf("steps[%d].%s contains placeholder key", i, k)
-			}
-		}
-	}
-	return nil
 }
 
 // EditorBriefTurnResult wraps the updated chat messages, project, notes, and optional rendered preview URL.
@@ -3337,7 +3096,7 @@ func starterBriefPrompt(p editor.Project) EditorChatMessage {
 }
 
 // EditorSendBriefTurn runs a stateless per-turn AI Director agent turn via a.agentRunner,
-// streams live progress to AI Pulse, applies notes/brief/workflowSpec updates, and optionally renders the draft MP4.
+// streams live progress to AI Pulse, applies notes/brief/keepRanges updates, and optionally renders the Drift draft.
 func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue string, liveCtx *EditorLiveContext) (EditorBriefTurnResult, error) {
 	svc, err := a.editorSvcForProject(projectID)
 	if err != nil {
@@ -3430,7 +3189,7 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 		strings.Contains(lowMsg, "render")
 
 	directorCtx, _ := svc.BuildDirectorContext(p, notes)
-	kino := editor.CheckKinocut(a.baseCtx())
+	driftStatus := a.EditorGetDriftStatus()
 	skillPath, _ := a.skill.EffectiveSkillPath("shortflow-ai-editor")
 	projectDir := svc.ProjectDir(cleanID)
 	workDir := filepath.Join(projectDir, "cache", "ai_turns")
@@ -3465,7 +3224,7 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 	}
 
 	prompt := buildEditorDirectorPromptFull(
-		p, directorCtx, notes, msgs, skillPath, projectDir, outPath, kino,
+		p, directorCtx, notes, msgs, skillPath, projectDir, outPath, driftStatus,
 		targetVersion, effectiveUserMsg, forceAction, liveCtx, bpState, vaultItems, archiveTracks,
 	)
 
@@ -3650,63 +3409,23 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 		applyDirectorCaptionUpdates(a, cleanID, p, parsed.CaptionUpdates, parsed.CaptionOffsetMs)
 	}
 
-	// Persist Kinocut workflowSpec ONLY if Cuts are enabled in EditScope
+	// Persist KeepRanges when Cuts are enabled in EditScope
 	ver := targetVersion
 	if parsed.TargetVersion > 0 {
 		ver = parsed.TargetVersion
 	}
-	renderedURL := ""
-	trimmedSpec := strings.TrimSpace(string(parsed.WorkflowSpec))
-	wroteSpec := false
-	specValidationErr := ""
-	if scope.Cuts && trimmedSpec != "" && trimmedSpec != "null" && trimmedSpec != "{}" {
-		stageWorkflowSources(projectDir, p, []byte(trimmedSpec))
-		versionsDir := filepath.Join(projectDir, "versions")
-		if vErr := validateWorkflowSpecJSON([]byte(trimmedSpec), versionsDir); vErr != nil {
-			specValidationErr = vErr.Error()
-			a.emitEditorProgress(EditorProgressEvent{
-				ProjectID: cleanID,
-				TaskID:    taskID,
-				StepType:  "spec_error",
-				Detail:    fmt.Sprintf("Skipped invalid v%d workflowSpec: %s", ver, specValidationErr),
-			})
-		} else {
-			specPath := filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", ver))
-			if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err == nil {
-				tmp := specPath + ".tmp"
-				if os.WriteFile(tmp, []byte(trimmedSpec+"\n"), 0o644) == nil && os.Rename(tmp, specPath) == nil {
-					wroteSpec = true
-					p.ActiveVersion = ver
-					rec := editor.VersionRecord{
-						Version:     ver,
-						SpecFile:    fmt.Sprintf("versions/v%d.workflow.json", ver),
-						DraftMP4:    fmt.Sprintf("cache/v%d_draft.mp4", ver),
-						ReceiptFile: fmt.Sprintf("cache/v%d_receipt.json", ver),
-						Summary:     state.Doing,
-						CreatedAt:   time.Now().UTC(),
-					}
-					replaced := false
-					for i := range p.Versions {
-						if p.Versions[i].Version == ver {
-							p.Versions[i] = rec
-							replaced = true
-							break
-						}
-					}
-					if !replaced {
-						p.Versions = append(p.Versions, rec)
-					}
-					a.emitEditorProgress(EditorProgressEvent{
-						ProjectID: cleanID,
-						TaskID:    taskID,
-						StepType:  "spec",
-						Detail:    fmt.Sprintf("Saved %s", rec.SpecFile),
-						Doing:     fmt.Sprintf("Saved v%d workflow spec", ver),
-					})
-				}
+	if scope.Cuts && parsed.KeepRanges != nil {
+		validKeeps := make([]editor.TimeRange, 0, len(parsed.KeepRanges))
+		for _, kr := range parsed.KeepRanges {
+			if kr.EndSec > kr.StartSec+0.05 && kr.StartSec >= 0 {
+				kr.DurationSec = math.Round((kr.EndSec-kr.StartSec)*1000) / 1000
+				validKeeps = append(validKeeps, kr)
 			}
 		}
+		p.KeepRanges = validKeeps
+		p.ActiveVersion = ver
 	}
+	renderedURL := ""
 
 	_ = svc.SaveProject(p)
 
@@ -3714,98 +3433,21 @@ func (a *App) EditorSendBriefTurn(projectID, userText, optionKind, optionValue s
 	if replyText == "" {
 		replyText = "Updated your project plan."
 	}
-	if specValidationErr != "" {
-		replyText += fmt.Sprintf("\n\n*(Skipped saving `versions/v%d.workflow.json` because the generated workflow spec was invalid: %s)*", ver, specValidationErr)
-	}
 
-	// Render draft MP4 automatically if requested (even when workflowSpec was omitted/unchanged)
-	specFilePath := filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", ver))
-	_, specFileErr := os.Stat(specFilePath)
-	hasSpecOnDisk := scope.Cuts && specFileErr == nil
-	hasClipsOrHF := false
-	for _, sc := range p.Scenes {
-		if len(sc.Clips) > 0 {
-			hasClipsOrHF = true
-			break
-		}
+	// Render only on explicit user button click (Build / Re-render / Export), never automatically after AI edits.
+	doneIdx := int(stepCounter.Load())
+	if doneIdx < 1 {
+		doneIdx = 1
 	}
-	if !hasClipsOrHF {
-		if _, hfErr := os.Stat(filepath.Join(editor.HyperFramesDir(projectDir), "index.html")); hfErr == nil {
-			hasClipsOrHF = true
-		}
-	}
-	if parsed.ShouldRender && (wroteSpec || hasSpecOnDisk || hasClipsOrHF) {
-		if hasSpecOnDisk && !kino.Installed {
-			replyText += fmt.Sprintf("\n\n*(Saved `versions/v%d.workflow.json`. Install `uv` / `kinocut==%s` to render drafts inside ShortFlow.)*", ver, editor.KinocutVersion)
-			doneIdx := int(stepCounter.Load())
-			if doneIdx < 1 {
-				doneIdx = 1
-			}
-			a.emitEditorProgress(EditorProgressEvent{
-				ProjectID:  cleanID,
-				TaskID:     taskID,
-				StepType:   "complete",
-				Phase:      "done",
-				StepIndex:  doneIdx,
-				TotalSteps: doneIdx,
-				Detail:     "Plan updated (Kinocut unavailable).",
-			})
-		} else {
-			cur := int(stepCounter.Load())
-			a.emitEditorProgress(EditorProgressEvent{
-				ProjectID:  cleanID,
-				TaskID:     taskID,
-				StepType:   "render",
-				Phase:      "rendering",
-				StepIndex:  cur + 1,
-				TotalSteps: cur + 3,
-				Detail:     fmt.Sprintf("Rendering v%d draft via Kinocut & HyperFrames...", ver),
-				Doing:      fmt.Sprintf("Rendering v%d draft...", ver),
-			})
-			url, rErr := a.EditorRenderVersion(cleanID, ver, false)
-			if rErr != nil {
-				replyText += fmt.Sprintf("\n\n*(Render failed for `v%d`: %v)*", ver, rErr)
-				a.emitEditorProgress(EditorProgressEvent{
-					ProjectID: cleanID,
-					TaskID:    taskID,
-					StepType:  "render_error",
-					Phase:     "error",
-					Detail:    "Render failed: " + rErr.Error(),
-				})
-			} else {
-				renderedURL = url
-				replyText += fmt.Sprintf("\n\n**Draft `v%d` rendered** and loaded in the player.", ver)
-				doneIdx := int(stepCounter.Load()) + 3
-				a.emitEditorProgress(EditorProgressEvent{
-					ProjectID:  cleanID,
-					TaskID:     taskID,
-					StepType:   "render_done",
-					Phase:      "done",
-					StepIndex:  doneIdx,
-					TotalSteps: doneIdx,
-					Detail:     fmt.Sprintf("Draft v%d rendered and ready!", ver),
-				})
-			}
-		}
-	} else {
-		if len(parsed.Notes) > 0 {
-			a.resyncHyperFramesIfInitialized(svc, cleanID)
-		}
-		doneIdx := int(stepCounter.Load())
-		if doneIdx < 1 {
-			doneIdx = 1
-		}
-		a.emitEditorProgress(EditorProgressEvent{
-			ProjectID:  cleanID,
-			TaskID:     taskID,
-			StepType:   "complete",
-			Phase:      "done",
-			StepIndex:  doneIdx,
-			TotalSteps: doneIdx,
-			Detail:     "Plan updated.",
-		})
-	}
-	// Always detect an updated rendered MP4 (e.g. if the agent rendered directly via Kinocut CLI/MCP during this turn).
+	a.emitEditorProgress(EditorProgressEvent{
+		ProjectID:  cleanID,
+		TaskID:     taskID,
+		StepType:   "complete",
+		Phase:      "done",
+		StepIndex:  doneIdx,
+		TotalSteps: doneIdx,
+		Detail:     fmt.Sprintf("Plan updated — click Build v%d when ready to render.", ver),
+	})
 	if renderedURL == "" {
 		renderedURL = a.EditorGetDraftPreviewURL(cleanID, ver)
 	}
@@ -4180,45 +3822,30 @@ func computeExportDefaults(svc *editor.Service, cleanID string, version int) (*e
 			}
 		}
 	}
-	if !hasCaptions && editor.FindWorkflowASSPath(projectDir, version) != "" {
-		hasCaptions = true
-	}
-
-	specPath := filepath.Join(projectDir, "versions", fmt.Sprintf("v%d.workflow.json", version))
-	hasSpec := false
-	if st, sErr := os.Stat(specPath); sErr == nil && !st.IsDir() && st.Size() > 2 {
-		hasSpec = true
-	}
-
-	draftPath := editor.ResolveDraftPath(projectDir, version)
+	draftStatus := editor.InspectDraftStatus(projectDir, version)
 	hasDraft := false
 	var draftSize int64
-	if draftPath != "" {
-		if st, sErr := os.Stat(draftPath); sErr == nil && !st.IsDir() && st.Size() > 0 {
+	if draftStatus.DraftPath != "" {
+		if st, sErr := os.Stat(draftStatus.DraftPath); sErr == nil && !st.IsDir() && st.Size() > 0 {
 			hasDraft = true
 			draftSize = st.Size()
 		}
 	}
 
-	hfIndex := filepath.Join(editor.HyperFramesDir(projectDir), "index.html")
-	hasHF := false
-	if st, sErr := os.Stat(hfIndex); sErr == nil && !st.IsDir() && st.Size() > 0 {
-		hasHF = true
-	}
-
-	canExport := clipCount > 0 || hasDraft || hasHF
+	canExport := clipCount > 0 || hasDraft || draftStatus.DriftPath != ""
 	disabledReason := ""
 	if !canExport {
-		disabledReason = "Add a clip or build a draft before exporting"
+		disabledReason = "Add a clip or import a .drift project before exporting"
 	}
 
 	return &editor.ExportDefaults{
 		DefaultOutputPath: editor.DefaultExportPath(projectDir, &p, version),
 		HasDraft:          hasDraft,
-		DraftPath:         draftPath,
+		DraftPath:         draftStatus.DraftPath,
 		DraftSizeBytes:    draftSize,
-		HasWorkflowSpec:   hasSpec,
-		HasHFWorkspace:    hasHF,
+		HasDriftProject:   draftStatus.DriftPath != "",
+		DriftPath:         draftStatus.DriftPath,
+		EditedManually:    draftStatus.EditedManually,
 		HasCaptions:       hasCaptions,
 		CanExport:         canExport,
 		DisabledReason:    disabledReason,
@@ -4233,7 +3860,14 @@ func (a *App) EditorGetExportDefaults(projectID string, version int) (*editor.Ex
 	if err != nil {
 		return nil, err
 	}
-	return computeExportDefaults(svc, strings.TrimSpace(projectID), version)
+	defs, err := computeExportDefaults(svc, strings.TrimSpace(projectID), version)
+	if err != nil {
+		return nil, err
+	}
+	if ds := a.EditorGetDriftStatus(); ds.Installed {
+		defs.PreferredCodec = ds.PreferredCodec
+	}
+	return defs, nil
 }
 
 // EditorPickExportPath opens a native Save As dialog for choosing the exported MP4 destination.
@@ -4341,7 +3975,7 @@ func (a *App) EditorExportVideo(projectID string, opts editor.ExportOptions) (*e
 
 	engine := opts.Engine
 	if engine == "" {
-		engine = editor.EngineHyperFrames
+		engine = editor.EngineDrift
 	}
 	preset := opts.Preset
 	if preset == "" {
@@ -4394,16 +4028,52 @@ func (a *App) EditorExportVideo(projectID string, opts editor.ExportOptions) (*e
 				emitProg("Encoding...", 65, line, "running", "", 0, "")
 			})
 		}
-	case editor.EngineHyperFrames:
-		emitProg("Syncing HyperFrames composition...", 20, "", "running", "", 0, "")
-		if _, sErr := a.syncHyperFramesHybrid(svc, cleanID, projectDir, p); sErr != nil {
-			exportErr = fmt.Errorf("sync HyperFrames before export: %w", sErr)
+	case editor.EngineDrift:
+		driftStatus := a.EditorGetDriftStatus()
+		if !driftStatus.Installed {
+			exportErr = errors.New(driftStatus.Detail)
 			break
 		}
-		emitProg(fmt.Sprintf("Rendering %dx%d @ %dfps...", width, height, fps), 40, "", "running", "", 0, "")
-		exportErr = editor.RenderHyperFramesStreaming(exportCtx, projectDir, outPath, defs.Aspect, opts, func(line string) {
-			emitProg("Rendering HyperFrames...", 70, line, "running", "", 0, "")
-		})
+		client, cErr := editor.StartDriftMCP(exportCtx, driftStatus.BinaryPath, projectDir)
+		if cErr != nil {
+			exportErr = cErr
+			break
+		}
+		if _, iErr := client.Initialize(exportCtx); iErr != nil {
+			client.Close()
+			exportErr = iErr
+			break
+		}
+		driftPath := editor.DriftVersionFile(projectDir, ver)
+		st := editor.InspectDraftStatus(projectDir, ver)
+		if st.DriftPath != "" && st.EditedManually {
+			emitProg("Opening manually edited .drift timeline...", 22, "", "running", "", 0, "")
+			exportErr = client.OpenProject(exportCtx, driftPath)
+		} else {
+			emitProg("Compiling .drift project...", 22, "", "running", "", 0, "")
+			_, exportErr = a.buildDriftProjectFile(svc, cleanID, projectDir, p, ver, driftStatus, client)
+		}
+		if exportErr == nil {
+			crf := 20
+			switch quality {
+			case editor.QualityFast:
+				crf = 24
+			case editor.QualityHigh:
+				crf = 16
+			}
+			expFPS := fps
+			expH := height
+			if preset == editor.PresetSource {
+				expFPS = 0
+				expH = 0
+			}
+			emitProg(fmt.Sprintf("GPU rendering %dx%d @ %dfps (%s)...", width, height, fps, driftStatus.PreferredCodec), 35, "", "running", "", 0, "")
+			exportErr = client.ExportMP4(exportCtx, outPath, driftStatus.PreferredCodec, "", crf, expFPS, expH, func(pct int, line string) {
+				overall := 35 + int(float64(pct)*0.55)
+				emitProg(fmt.Sprintf("GPU Encoding (%s) %d%%", driftStatus.PreferredCodec, pct), overall, line, "running", "", 0, "")
+			})
+		}
+		client.Close()
 	default:
 		exportErr = fmt.Errorf("unsupported export engine: %s", engine)
 	}

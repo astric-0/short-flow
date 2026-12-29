@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -170,13 +169,6 @@ func (s *Service) LoadStyleProfile(id string) (StyleProfile, error) {
 		_ = s.SaveStyleProfile(sp)
 	}
 	return sp, err
-}
-
-func (s *Service) RenderVersion(ctx context.Context, projectID string, version int, resume bool) (string, error) {
-	dir := s.ProjectDir(projectID)
-	spec := filepath.Join(dir, "versions", fmt.Sprintf("v%d.workflow.json", version))
-	receipt := filepath.Join(dir, "cache", fmt.Sprintf("v%d_receipt.json", version))
-	return RunWorkflowRender(ctx, dir, spec, receipt, resume)
 }
 
 func writeJSONAtomic(path string, v any) error {

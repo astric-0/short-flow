@@ -7,98 +7,58 @@ import (
 	"time"
 )
 
-func TestResolveDraftPathPrefersHFDraftOverNewerRawAndStatus(t *testing.T) {
+func TestResolveDraftPathPrefersDriftDraftAndManualEditDetection(t *testing.T) {
 	projDir := t.TempDir()
 	cacheDir := filepath.Join(projDir, "cache")
-	versionsOut := filepath.Join(projDir, "versions", "out")
-	sourcesDir := filepath.Join(projDir, "versions", "sources")
+	versionsDir := filepath.Join(projDir, "versions")
 	_ = os.MkdirAll(cacheDir, 0o755)
-	_ = os.MkdirAll(versionsOut, 0o755)
-	_ = os.MkdirAll(sourcesDir, 0o755)
+	_ = os.MkdirAll(versionsDir, 0o755)
 
-	srcFile := filepath.Join(sourcesDir, "v1_base.mp4")
-	specFile := filepath.Join(projDir, "versions", "v1.workflow.json")
-	_ = os.WriteFile(srcFile, []byte("SRC"), 0o644)
-	_ = os.WriteFile(specFile, []byte(`{"schema_version":1,"sources":{"base":{"path":"sources/v1_base.mp4"}}}`), 0o644)
+	driftPath := DriftVersionFile(projDir, 1)
+	notesPath := filepath.Join(projDir, "notes.json")
+	draftOld := filepath.Join(cacheDir, "v1_drift_draft_1000.mp4")
+	draftLegacy := filepath.Join(cacheDir, "v1_hf_draft_9000.mp4")
 
-	rawPath := filepath.Join(cacheDir, "v1_raw.mp4")
-	hfOld := filepath.Join(cacheDir, "v1_hf_draft_1000.mp4")
-	_ = os.WriteFile(hfOld, []byte("HF_OLD"), 0o644)
-	_ = os.WriteFile(rawPath, []byte("RAW"), 0o644)
-
-	// Explicitly make raw newer than hfOld (simulating partial/failed HF rename after Kinocut run)
-	tOld := time.Now().Add(-10 * time.Minute)
-	tNew := time.Now().Add(-1 * time.Minute)
-	_ = os.Chtimes(hfOld, tOld, tOld)
-	_ = os.Chtimes(rawPath, tNew, tNew)
-
-	if got := ResolveDraftPath(projDir, 1); filepath.Clean(got) != filepath.Clean(hfOld) {
-		t.Fatalf("ResolveDraftPath must prefer HF draft even when raw is newer, got %q", got)
-	}
-	if got := ResolveRawDraftPath(projDir, 1); filepath.Clean(got) != filepath.Clean(rawPath) {
-		t.Fatalf("expected ResolveRawDraftPath=%q, got %q", rawPath, got)
-	}
-	st := InspectDraftStatus(projDir, 1)
-	if !st.HFStale || st.IsRawFallback {
-		t.Fatalf("expected HFStale=true and IsRawFallback=false when older HF draft exists, got %+v", st)
-	}
-
-	// Render a fresh HF draft -> staleness clears and pruning keeps the fresh draft
-	hfFresh := filepath.Join(cacheDir, "v1_hf_draft_2000.mp4")
-	_ = os.WriteFile(hfFresh, []byte("HF_FRESH"), 0o644)
-	PruneOldHFDrafts(projDir, 1, hfFresh)
-	if _, err := os.Stat(hfOld); !os.IsNotExist(err) {
-		t.Fatalf("expected old HF draft pruned, err=%v", err)
-	}
-	st2 := InspectDraftStatus(projDir, 1)
-	if st2.HFStale || filepath.Clean(st2.HFDraftPath) != filepath.Clean(hfFresh) {
-		t.Fatalf("expected fresh non-stale HF draft, got %+v", st2)
-	}
-
-	// Workflow hash determinism for Kinocut skip logic
-	h1 := ComputeRawWorkflowHash(projDir, 1)
-	h2 := ComputeRawWorkflowHash(projDir, 1)
-	if h1 == "" || h1 != h2 {
-		t.Fatalf("expected deterministic workflow hash, got %q vs %q", h1, h2)
-	}
-	_ = os.WriteFile(specFile, []byte(`{"schema_version":1,"sources":{"base":{"path":"sources/v1_base.mp4"}},"name":"changed"}`), 0o644)
-	h3 := ComputeRawWorkflowHash(projDir, 1)
-	if h3 == "" || h3 == h1 {
-		t.Fatalf("expected workflow hash to change when spec edits, got %q", h3)
-	}
-}
-
-func TestInspectDraftStatus_HFIndexNewerMarksStale(t *testing.T) {
-	projDir := t.TempDir()
-	cacheDir := filepath.Join(projDir, "cache")
-	hfDir := HyperFramesDir(projDir)
-	_ = os.MkdirAll(cacheDir, 0o755)
-	_ = os.MkdirAll(hfDir, 0o755)
-
-	hfDraft := filepath.Join(cacheDir, "v1_hf_draft_1000.mp4")
-	hfIndex := filepath.Join(hfDir, "index.html")
-	projJSON := filepath.Join(projDir, "project.json")
-	_ = os.WriteFile(hfDraft, []byte("HF_MP4"), 0o644)
-	_ = os.WriteFile(hfIndex, []byte("<html>old</html>"), 0o644)
-	_ = os.WriteFile(projJSON, []byte(`{"id":"p1"}`), 0o644)
+	_ = os.WriteFile(notesPath, []byte(`[]`), 0o644)
+	_ = os.WriteFile(driftPath, []byte(`{"version":1}`), 0o644)
+	_ = os.WriteFile(draftOld, []byte("DRIFT_OLD"), 0o644)
+	_ = os.WriteFile(draftLegacy, []byte("LEGACY_HF"), 0o644)
 
 	tOld := time.Now().Add(-10 * time.Minute)
 	tMid := time.Now().Add(-5 * time.Minute)
 	tNew := time.Now().Add(-1 * time.Minute)
-	_ = os.Chtimes(hfIndex, tOld, tOld)
-	_ = os.Chtimes(hfDraft, tMid, tMid)
-	// Newer project.json alone (e.g. chat save) must NOT cause false staleness.
-	_ = os.Chtimes(projJSON, tNew, tNew)
+	_ = os.Chtimes(notesPath, tOld, tOld)
+	_ = os.Chtimes(draftOld, tMid, tMid)
+	_ = os.Chtimes(driftPath, tNew, tNew)
 
-	stFresh := InspectDraftStatus(projDir, 1)
-	if stFresh.HFStale {
-		t.Fatalf("expected non-stale when index.html older than HF draft (even if project.json newer), got %+v", stFresh)
+	if got := ResolveDraftPath(projDir, 1); filepath.Clean(got) != filepath.Clean(draftOld) {
+		t.Fatalf("ResolveDraftPath must prefer Drift draft over legacy HF draft, got %q", got)
 	}
 
-	// Updating index.html (e.g. scope toggle re-sync) MUST mark HFStale=true.
-	_ = os.Chtimes(hfIndex, tNew, tNew)
-	stStale := InspectDraftStatus(projDir, 1)
-	if !stStale.HFStale {
-		t.Fatalf("expected HFStale=true when cache/hf/index.html newer than HF draft, got %+v", stStale)
+	st := InspectDraftStatus(projDir, 1)
+	if !st.Stale || !st.EditedManually {
+		t.Fatalf("expected Stale=true and EditedManually=true when .drift is newer than both notes.json and draft MP4, got %+v", st)
+	}
+
+	// Render fresh Drift draft after editing -> Stale clears while EditedManually stays true
+	draftFresh := DriftDraftOutPath(projDir, 1, 2000)
+	_ = os.WriteFile(draftFresh, []byte("DRIFT_FRESH"), 0o644)
+	_ = os.Chtimes(driftPath, tMid, tMid)
+	_ = os.Chtimes(draftFresh, tNew, tNew)
+	PruneOldDriftDrafts(projDir, 1, draftFresh)
+	if _, err := os.Stat(draftOld); !os.IsNotExist(err) {
+		t.Fatalf("expected old Drift draft pruned, err=%v", err)
+	}
+	st2 := InspectDraftStatus(projDir, 1)
+	if st2.Stale || filepath.Clean(st2.DraftPath) != filepath.Clean(draftFresh) {
+		t.Fatalf("expected fresh non-stale Drift draft, got %+v", st2)
+	}
+
+	// Updating notes.json AFTER .drift -> Stale=true and EditedManually=false (Blueprint is ahead!)
+	tNewest := time.Now().Add(-10 * time.Second)
+	_ = os.Chtimes(notesPath, tNewest, tNewest)
+	st3 := InspectDraftStatus(projDir, 1)
+	if !st3.Stale || st3.EditedManually {
+		t.Fatalf("expected Stale=true and EditedManually=false when notes.json is newer than .drift, got %+v", st3)
 	}
 }

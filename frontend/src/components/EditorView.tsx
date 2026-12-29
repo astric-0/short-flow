@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { liveTime, usePlayerStore } from '@hyperframes/studio';
-import '@hyperframes/studio/styles.css';
 import { api, onWailsEvent } from '../api';
 import type {
   AssetItem,
@@ -18,13 +16,12 @@ import type {
   EditorCueSuggestion,
   EditorDirectorState,
   EditorDraftStatus,
+  EditorDriftStatus,
   EditorEditScope,
   EditorExportDefaults,
   EditorFormatMode,
   EditorImportableClip,
-  EditorHyperFramesStatus,
   EditorIntelProgressEvent,
-  EditorKinocutStatus,
   EditorLiveContext,
   EditorNote,
   EditorProgressEvent,
@@ -54,6 +51,7 @@ import { AspectRatioModal, StyleMixModal } from './editor/EditorTopBar';
 import { EditorMediaBin } from './editor/EditorMediaBin';
 import { EditorPulse } from './editor/EditorPulse';
 import { EditorPreviewPane } from './editor/EditorPreviewPane';
+import { EditorProjectHub } from './editor/EditorProjectHub';
 import { EditorRightPane } from './editor/EditorRightPane';
 import { EditorStoryboard } from './editor/EditorStoryboard';
 import { NewProjectModal, SelectiveClipsImportModal } from './editor/EditorModals';
@@ -102,10 +100,8 @@ export function EditorView({
   const [chatBusy, setChatBusy] = useState(false);
 
   const [styles, setStyles] = useState<EditorStyleProfile[]>([]);
-  const [kinocut, setKinocut] = useState<EditorKinocutStatus | null>(null);
-  const [hfStatus, setHfStatus] = useState<EditorHyperFramesStatus | null>(null);
-  const [hfLaunching, setHfLaunching] = useState(false);
-  const [workspaceMode, setWorkspaceMode] = useState<'editor' | 'hyperframes'>('editor');
+  const [driftStatus, setDriftStatus] = useState<EditorDriftStatus | null>(null);
+  const [projectsLoading, setProjectsLoading] = useState(false);
   const [rightExpanded, setRightExpanded] = useState(false);
   const [ratioModalOpen, setRatioModalOpen] = useState(false);
   const [styleMixModalOpen, setStyleMixModalOpen] = useState(false);
@@ -116,9 +112,6 @@ export function EditorView({
   const audition = useAudioAudition(activeProject?.id);
   const [intelStageByClip, setIntelStageByClip] = useState<Record<string, EditorIntelProgressEvent>>({});
   const intelAutoTriggeredRef = useRef<string>('');
-  const [studioKey, setStudioKey] = useState(0);
-  const [syncingClips, setSyncingClips] = useState(false);
-  const lastSyncedSigRef = useRef('');
   const [activeVersion, setActiveVersion] = useState(1);
 
   const [playerTab, setPlayerTab] = useState<PlayerTab>('clip');
@@ -284,25 +277,11 @@ export function EditorView({
 
   const collectLiveContext = useCallback((): EditorLiveContext | null => {
     if (liveContextDismissed) return null;
-    let playheadSec = 0;
-    let durationSec = 0;
-    let selectedTimelineClipId: string | undefined;
-
-    if (workspaceMode === 'hyperframes') {
-      const ps = usePlayerStore.getState();
-      if (ps.duration > 0 || ps.selectedElementId) {
-        playheadSec = liveTime.latest() || ps.currentTime || 0;
-        durationSec = ps.duration || 0;
-        selectedTimelineClipId = ps.selectedElementId || undefined;
-      }
-    } else {
-      const el = videoRef.current;
-      playheadSec = el && Number.isFinite(el.currentTime) ? el.currentTime : currentTime || 0;
-      durationSec =
-        el && Number.isFinite(el.duration) ? el.duration : videoDuration || 0;
-      selectedTimelineClipId =
-        playerTab === 'draft' ? `v${activeVersion}` : activeClip?.id || undefined;
-    }
+    const el = videoRef.current;
+    let playheadSec = el && Number.isFinite(el.currentTime) ? el.currentTime : currentTime || 0;
+    let durationSec = el && Number.isFinite(el.duration) ? el.duration : videoDuration || 0;
+    const selectedTimelineClipId =
+      playerTab === 'draft' ? `v${activeVersion}` : activeClip?.id || undefined;
 
     if (playheadSec < 0) playheadSec = 0;
     if (durationSec < 0) durationSec = 0;
@@ -317,7 +296,6 @@ export function EditorView({
     return ctx;
   }, [
     liveContextDismissed,
-    workspaceMode,
     playerTab,
     activeVersion,
     currentTime,
@@ -550,29 +528,29 @@ export function EditorView({
   }, [pushPulseEvent]);
 
   const refreshAll = useCallback(async () => {
+    setProjectsLoading(true);
     try {
-      const [projList, styleList, kino, defDir, wst] = await Promise.all([
+      const [projList, styleList, dStatus, defDir, wst] = await Promise.all([
         api.editorListProjects(),
         api.editorListStyles(),
-        api.editorGetKinocutStatus(),
+        api.editorGetDriftStatus(),
         api.editorGetDefaultProjectsDir(),
         api.getWhisperStatus().catch(() => null),
       ]);
       setProjects(Array.isArray(projList) ? projList : []);
       setStyles(Array.isArray(styleList) ? styleList : []);
-      setKinocut(kino);
+      setDriftStatus(dStatus);
       if (wst) setWhisperStatus(wst);
       if (defDir) {
         setDefaultProjectsDir(defDir);
         setNewProjLocation((prev) => prev || defDir);
       }
-      if (projList?.length && !activeProject) {
-        await loadProjectDetails(projList[0].id);
-      }
     } catch (err: any) {
       setErrorMsg(err?.message || String(err));
+    } finally {
+      setProjectsLoading(false);
     }
-  }, [activeProject, loadProjectDetails]);
+  }, []);
 
   useEffect(() => {
     refreshAll();
@@ -646,24 +624,23 @@ export function EditorView({
     setCurrentTime(0);
   };
 
-  const handleRender = async (resume: boolean) => {
+  const handleRender = async (forceRebuild = false) => {
     if (!activeProject) return;
     setRendering(true);
     setErrorMsg('');
-    const actionLabel = resume ? `Resuming v${activeVersion} render...` : `Rendering v${activeVersion} draft via Kinocut...`;
+    const actionLabel = forceRebuild
+      ? `Rebuilding v${activeVersion} in Drift...`
+      : `Rendering v${activeVersion} draft via Drift GPU...`;
     setStatusMsg(actionLabel);
     pushPulseEvent(actionLabel, `Rendering v${activeVersion}`);
     try {
-      const url = await api.editorRenderVersion(activeProject.id, activeVersion, resume);
+      const url = await api.editorRenderVersion(activeProject.id, activeVersion, forceRebuild);
       setDraftPreviewUrl(url);
       const dStatus = await api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null);
       setDraftStatus(dStatus);
       setPlayerTab('draft');
-      setStatusMsg(`Draft v${activeVersion} ready (127.0.0.1 HTTP Range stream).`);
+      setStatusMsg(`Draft v${activeVersion} ready via Drift (${driftStatus?.preferredCodec || 'GPU'}).`);
       pushPulseEvent(`Draft v${activeVersion} rendered and mounted on loopback server`, 'Idle');
-      if (notes.length > 0 || bgm.enabled) {
-        void handleLaunchHyperFrames();
-      }
     } catch (err: any) {
       setErrorMsg(err?.message || String(err));
       setStatusMsg('');
@@ -673,135 +650,59 @@ export function EditorView({
     }
   };
 
-  const handleLaunchHyperFrames = async () => {
+  const handleOpenInDrift = async () => {
     if (!activeProject) return;
-    setHfLaunching(true);
     setErrorMsg('');
-    pushPulseEvent('Starting HyperFrames Studio preview server...', 'Launching HyperFrames');
     try {
-      const st = await api.editorStartHyperFramesPreview(activeProject.id);
-      setHfStatus(st);
-      if (st.previewUrl) {
-        setStudioKey((k) => k + 1);
-        pushPulseEvent(`HyperFrames Studio ready at ${st.previewUrl}`, 'Idle');
-      } else {
-        pushPulseEvent(st.detail || 'HyperFrames Studio did not return a preview URL', 'Idle');
-      }
+      await api.editorOpenInDrift(activeProject.id, activeVersion);
+      const dStatus = await api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null);
+      setDraftStatus(dStatus);
+      setStatusMsg(`Opened v${activeVersion}.drift in CutWire Drift.`);
+      pushPulseEvent(`Opened v${activeVersion}.drift in Drift desktop app`, 'Idle');
     } catch (err: any) {
       setErrorMsg(err?.message || String(err));
-      pushPulseEvent(`HyperFrames error: ${err?.message || String(err)}`, 'Error');
-    } finally {
-      setHfLaunching(false);
     }
   };
 
-  const handleOpenHyperFrames = () => {
-    setWorkspaceMode('hyperframes');
-    if (activeProject && !hfStatus?.previewUrl && !hfLaunching) {
-      void handleLaunchHyperFrames();
-    }
-  };
-
-  const handleSyncHyperFrames = useCallback(async (quiet = false) => {
+  const handlePullFromDrift = async () => {
     if (!activeProject) return;
-    setSyncingClips(true);
-    if (!quiet) setErrorMsg('');
+    setErrorMsg('');
     try {
-      const count = await api.editorSyncHyperFrames(activeProject.id);
-      setStudioKey((k) => k + 1);
-      if (!quiet) setStatusMsg(`Synced ${count} clip(s) + captions into HyperFrames Studio.`);
-      pushPulseEvent(
-        `${quiet ? 'Auto-synced' : 'Synced'} ${count} clip(s) + captions into HyperFrames Studio`,
-        'Idle'
-      );
-    } catch (err: any) {
-      setErrorMsg(err?.message || String(err));
-    } finally {
-      setSyncingClips(false);
-    }
-  }, [activeProject, pushPulseEvent]);
-
-  const hfClipSignature = useMemo(() => {
-    if (!activeProject) return '';
-    const clipsSig = (activeProject.scenes ?? [])
-      .map((sc) =>
-        (sc.clips ?? [])
-          .map((c) => `${c.id}:${c.sourcePath}:${c.trimStartSec ?? 0}:${c.trimEndSec ?? 0}`)
-          .join(',')
-      )
-      .join('|');
-    const notesSig = notes
-      .map(
-        (n) =>
-          `${n.id}:${n.kind}:${n.label || ''}:${n.text || ''}:${n.timestampSec}:${n.durationSec || 0}:${n.assetPath || ''}:${n.placement || ''}:${n.scalePct || 0}:${n.zoomScale || 0}:${n.volume ?? ''}:${n.muted ?? ''}:${n.removeBg ? 1 : 0}:${n.effect || ''}`
-      )
-      .join(',');
-    const capsSig = clipCaptions
-      .map((c) => `${c.id}:${c.startSec}-${c.endSec}:${c.effect || ''}:${c.placement || ''}:${c.text}`)
-      .join('|');
-    const bgmSegsSig = (bgm.segments ?? [])
-      .map((s) => `${s.startSec}-${s.endSec}:${s.path}:${s.volumeDb}:${s.startOffsetSec ?? 0}`)
-      .join(';');
-    const bgmSig = `${bgm.enabled ? 1 : 0}:${bgm.path || ''}:${bgm.volumeDb}:${bgm.autoDuck ?? true}:${bgm.cutOnPunchline ?? true}:${bgm.startOffsetSec ?? 0}:${bgmSegsSig}`;
-    return `${activeProject.id}::${activeProject.format}::${clipsSig}::${notesSig}::${capsSig}::${bgmSig}`;
-  }, [activeProject, notes, clipCaptions, bgm]);
-
-  // Auto-sync clips/captions into HyperFrames Studio when open and project clips/format/trims change.
-  useEffect(() => {
-    if (workspaceMode !== 'hyperframes' || !hfStatus?.previewUrl || !activeProject || !hfClipSignature) {
-      return;
-    }
-    if (hfClipSignature === lastSyncedSigRef.current) return;
-    const t = window.setTimeout(() => {
-      lastSyncedSigRef.current = hfClipSignature;
-      void handleSyncHyperFrames(true);
-    }, 350);
-    return () => window.clearTimeout(t);
-  }, [workspaceMode, hfStatus?.previewUrl, activeProject, hfClipSignature, handleSyncHyperFrames]);
-
-  const handlePullHyperFrames = useCallback(async (quiet = false) => {
-    if (!activeProject) return;
-    try {
-      const updated = await api.editorPullHyperFrames(activeProject.id);
+      const updated = await api.editorPullFromDrift(activeProject.id, activeVersion);
       if (updated > 0) {
         const refreshedNotes = await api.editorLoadNotes(activeProject.id);
         setNotes(Array.isArray(refreshedNotes) ? refreshedNotes : []);
-        setStatusMsg(`Pulled ${updated} edited note(s) from HyperFrames Studio.`);
-        pushPulseEvent(`Pulled ${updated} edited note(s) back from HyperFrames`, 'Idle');
-      } else if (!quiet) {
-        setStatusMsg('No note edits to pull from HyperFrames Studio.');
+        setStatusMsg(`Pulled ${updated} edited comment(s) from v${activeVersion}.drift.`);
+        pushPulseEvent(`Pulled ${updated} edit(s) from v${activeVersion}.drift`, 'Idle');
+      } else {
+        setStatusMsg(`No comment edits to pull from v${activeVersion}.drift.`);
       }
-    } catch (err: any) {
-      if (!quiet) setErrorMsg(err?.message || String(err));
-    }
-  }, [activeProject, pushPulseEvent]);
-
-  const handleExitHyperFrames = useCallback(() => {
-    void handlePullHyperFrames(true);
-    setWorkspaceMode('editor');
-  }, [handlePullHyperFrames]);
-
-  const handleRenderHyperFrames = async () => {
-    if (!activeProject) return;
-    setRendering(true);
-    setErrorMsg('');
-    pushPulseEvent(`Rendering HyperFrames v${activeVersion} MP4...`, 'Rendering MP4');
-    try {
-      const url = await api.editorRenderHyperFrames(activeProject.id, activeVersion);
-      if (url) {
-        setDraftPreviewUrl(url);
-        setPlayerTab('draft');
-        setWorkspaceMode('editor');
-      }
-      const dStatus = await api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null);
-      setDraftStatus(dStatus);
-      setStatusMsg(`Rendered HyperFrames v${activeVersion} MP4.`);
-      pushPulseEvent(`HyperFrames v${activeVersion} render complete`, 'Idle');
     } catch (err: any) {
       setErrorMsg(err?.message || String(err));
-      pushPulseEvent(`HyperFrames render error: ${err?.message || String(err)}`, 'Error');
-    } finally {
-      setRendering(false);
+    }
+  };
+
+  const handleOpenProjectFolder = async () => {
+    setErrorMsg('');
+    try {
+      const proj = await api.editorOpenProjectFolder();
+      if (!proj) return;
+      setProjects((prev) => [proj, ...prev.filter((p) => p.id !== proj.id)]);
+      await loadProjectDetails(proj.id);
+    } catch (err: any) {
+      setErrorMsg(err?.message || String(err));
+    }
+  };
+
+  const handleImportDriftFile = async () => {
+    setErrorMsg('');
+    try {
+      const proj = await api.editorImportDriftFile();
+      if (!proj) return;
+      setProjects((prev) => [proj, ...prev.filter((p) => p.id !== proj.id)]);
+      await loadProjectDetails(proj.id, 1);
+    } catch (err: any) {
+      setErrorMsg(err?.message || String(err));
     }
   };
 
@@ -1201,7 +1102,7 @@ export function EditorView({
       setClipCaptions(Array.isArray(reloaded) ? reloaded : lines);
       const dStatus = await api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null);
       setDraftStatus(dStatus);
-      setStatusMsg('Saved captions & synced HyperFrames');
+      setStatusMsg('Saved captions');
     } catch (err: any) {
       setErrorMsg(err?.message || String(err));
     }
@@ -1290,7 +1191,7 @@ export function EditorView({
       ]);
       if (fresh) setActiveProject(fresh);
       setDraftStatus(dStatus);
-      setStatusMsg(`Generated ${generated?.length ?? 0} caption line(s) & synced HyperFrames`);
+      setStatusMsg(`Generated ${generated?.length ?? 0} caption line(s)`);
     } catch (err: any) {
       const msg = err?.message || String(err);
       if (/cancel/i.test(msg)) {
@@ -1373,11 +1274,11 @@ export function EditorView({
         const rem = (updated ?? []).filter((ln) => ln.unclear).length;
         setStatusMsg(
           rem === 0
-            ? 'Repaired unclear captions & synced HyperFrames'
-            : `Repaired unclear captions (${rem} unclear remaining) & synced HyperFrames`
+            ? 'Repaired unclear captions'
+            : `Repaired unclear captions (${rem} unclear remaining)`
         );
       } else {
-        setStatusMsg(`Polished ${updated?.length ?? 0} caption line(s) & synced HyperFrames`);
+        setStatusMsg(`Polished ${updated?.length ?? 0} caption line(s)`);
       }
     } catch (err: any) {
       const msg = err?.message || String(err);
@@ -1731,47 +1632,67 @@ export function EditorView({
     };
   }, [activeProject?.id, activeProject?.updatedAt, activeVersion, rendering, chatBusy]);
 
-  const studioOpen = workspaceMode === 'hyperframes';
-  const hideLeft = studioOpen && rightExpanded;
-  const hideCenter = studioOpen || rightExpanded;
+  const hideLeft = rightExpanded;
+  const hideCenter = rightExpanded;
   const showStoryboard =
     totalClipCount > 1 || (activeProject?.scenes?.length ?? 0) > 1;
 
   return (
     <div className="h-full flex min-h-0 overflow-hidden select-none relative">
-      {/* LEFT COLUMN: Media / Assets + Bottom-Docked AI Pulse */}
-      {!hideLeft && (
-        <div
-          className="flex flex-col min-h-0 shrink-0 select-text"
-          style={{ width: layout.leftW }}
-        >
-          <div className="flex-1 min-h-0 overflow-hidden">
-            <EditorMediaBin
-              projects={projects}
-              activeProject={activeProject}
-              activeRatio={activeRatio}
-              activeSceneId={activeSceneId}
-              selectedClipId={selectedClipId}
-              assets={assets}
-              draftAssets={draftAssets}
-              bgm={bgm}
-              audition={audition}
-              scope={activeScope}
-              onUpdateScope={handleUpdateScope}
-              humorLevel={baseStyle?.pacing?.humorLevel ?? 2}
-              onSetHumorLevel={handleSetHumorLevel}
-              pulseState={pulseState}
-              chatBusy={chatBusy}
-              rightTab={rightTab}
-              noteAttachPath={noteAttachPath}
-              chatRefs={chatRefs}
-              stagedDecision={stagedDecision}
-              intelStageByClip={intelStageByClip}
-              loadProjectDetails={loadProjectDetails}
-              onOpenNewProject={() => {
-                setNewProjLocation((prev) => prev || defaultProjectsDir);
-                setNewProjOpen(true);
-              }}
+      {!activeProject ? (
+        <EditorProjectHub
+          projects={projects}
+          driftStatus={driftStatus}
+          loading={projectsLoading}
+          errorMsg={errorMsg}
+          onOpenProject={(id) => void loadProjectDetails(id)}
+          onNewProject={() => {
+            setNewProjLocation((prev) => prev || defaultProjectsDir);
+            setNewProjOpen(true);
+          }}
+          onOpenProjectFolder={() => void handleOpenProjectFolder()}
+          onImportDriftFile={() => void handleImportDriftFile()}
+          onRefresh={() => void refreshAll()}
+        />
+      ) : (
+        <>
+          {/* LEFT COLUMN: Media / Assets + Bottom-Docked AI Pulse */}
+          {!hideLeft && (
+            <div
+              className="flex flex-col min-h-0 shrink-0 select-text"
+              style={{ width: layout.leftW }}
+            >
+              <div className="flex-1 min-h-0 overflow-hidden">
+                <EditorMediaBin
+                  projects={projects}
+                  activeProject={activeProject}
+                  activeRatio={activeRatio}
+                  activeSceneId={activeSceneId}
+                  selectedClipId={selectedClipId}
+                  assets={assets}
+                  draftAssets={draftAssets}
+                  bgm={bgm}
+                  audition={audition}
+                  scope={activeScope}
+                  onUpdateScope={handleUpdateScope}
+                  humorLevel={baseStyle?.pacing?.humorLevel ?? 2}
+                  onSetHumorLevel={handleSetHumorLevel}
+                  pulseState={pulseState}
+                  chatBusy={chatBusy}
+                  rightTab={rightTab}
+                  noteAttachPath={noteAttachPath}
+                  chatRefs={chatRefs}
+                  stagedDecision={stagedDecision}
+                  intelStageByClip={intelStageByClip}
+                  loadProjectDetails={loadProjectDetails}
+                  onBackToProjects={() => {
+                    setActiveProject(null);
+                    setRightExpanded(false);
+                  }}
+                  onOpenNewProject={() => {
+                    setNewProjLocation((prev) => prev || defaultProjectsDir);
+                    setNewProjOpen(true);
+                  }}
               onOpenRatioModal={() => setRatioModalOpen(true)}
               setActiveSceneId={setActiveSceneId}
               setSelectedClipId={setSelectedClipId}
@@ -1838,7 +1759,6 @@ export function EditorView({
           <EditorRightPane
             rightTab={rightTab}
             setRightTab={setRightTab}
-            workspaceMode={workspaceMode}
             playerTab={playerTab}
             activeProject={activeProject}
             scope={activeScope}
@@ -1946,7 +1866,7 @@ export function EditorView({
         />
       )}
 
-      {/* RIGHT COLUMN: Monitor / HyperFrames Studio & Export */}
+      {/* RIGHT COLUMN: Monitor / Drift GPU Preview & Export */}
       <div
         className={`flex flex-col min-h-0 overflow-hidden select-text ${
           hideCenter ? 'flex-1 min-w-0' : 'shrink-0'
@@ -1959,27 +1879,16 @@ export function EditorView({
           activeVersion={activeVersion}
           activeRatio={activeRatio}
           isPortrait={isPortrait}
-          workspaceMode={workspaceMode}
           expanded={rightExpanded}
           onToggleExpanded={() => setRightExpanded((v) => !v)}
-          onToggleWorkspaceMode={(mode) => {
-            if (mode === 'hyperframes') void handleOpenHyperFrames();
-            else void handleExitHyperFrames();
-          }}
-          kinocut={kinocut}
+          driftStatus={driftStatus}
           rendering={rendering}
           exporting={exporting}
           exportDefaults={exportDefaults}
           handleRender={handleRender}
+          handleOpenInDrift={handleOpenInDrift}
+          handlePullFromDrift={handlePullFromDrift}
           onOpenExportModal={() => setExportModalOpen(true)}
-          hfStatus={hfStatus}
-          hfLaunching={hfLaunching}
-          studioKey={studioKey}
-          syncingClips={syncingClips}
-          handleSyncHyperFrames={handleSyncHyperFrames}
-          handlePullHyperFrames={handlePullHyperFrames}
-          handleRenderHyperFrames={handleRenderHyperFrames}
-          handleLaunchHyperFrames={handleLaunchHyperFrames}
           playerTab={playerTab}
           setPlayerTab={setPlayerTab}
           draftPreviewUrl={draftPreviewUrl}
@@ -2002,6 +1911,8 @@ export function EditorView({
           setErrorMsg={setErrorMsg}
         />
       </div>
+        </>
+      )}
 
       {/* Non-layout-shifting floating notice/error toast */}
       {(errorMsg || statusMsg) && (

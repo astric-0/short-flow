@@ -110,7 +110,6 @@ type App struct {
 	studio      *studio.Manager
 	photopea    *studio.PhotopeaManager
 	editorSvc   *editor.Service
-	hfStudio    *editor.StudioManager
 	updater     *updater.Manager
 	pipeline    *pipeline.Service
 	tasks       *tasks.Tracker
@@ -400,7 +399,6 @@ func newAppWithDeps(d appDeps) (*App, error) {
 	studioMgr.SetPhotopeaManager(ppMgr)
 	a.studio = studioMgr
 	a.photopea = ppMgr
-	a.ensureHFStudio()
 	_, _ = studioserver.EnsureExtracted(d.baseDir)
 	mediaSrv.SetQAGridHandler(func(rawPath string) (string, error) {
 		clean := filepath.Clean(rawPath)
@@ -521,9 +519,6 @@ func (a *App) shutdown(ctx context.Context) {
 	a.logs.Info("ShortFlow shutting down")
 	if a.photopea != nil {
 		a.photopea.Stop()
-	}
-	if a.hfStudio != nil {
-		a.hfStudio.Stop()
 	}
 	if a.media != nil {
 		_ = a.media.Close()

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
@@ -63,6 +64,7 @@ export interface EditorMediaBinProps {
   stagedDecision: Record<string, 'approved' | 'swapped'>;
   intelStageByClip: Record<string, EditorIntelProgressEvent>;
   loadProjectDetails: (projectId: string, preferredVersion?: number) => Promise<void>;
+  onBackToProjects?: () => void;
   onOpenNewProject: () => void;
   onOpenRatioModal: () => void;
   setActiveSceneId: React.Dispatch<React.SetStateAction<string>>;
@@ -109,6 +111,7 @@ export function EditorMediaBin({
   stagedDecision,
   intelStageByClip,
   loadProjectDetails,
+  onBackToProjects,
   onOpenNewProject,
   onOpenRatioModal,
   setActiveSceneId,
@@ -149,11 +152,23 @@ export function EditorMediaBin({
       className="h-full flex flex-col min-h-0 overflow-hidden"
       style={{ background: 'var(--bg-sidebar)' }}
     >
-      {/* Row 1 Header: Project Switcher + New (+) + Aspect Ratio */}
+      {/* Row 1 Header: Back to Projects + Project Switcher + New (+) + Aspect Ratio */}
       <div
         className="px-2 py-1.5 border-b flex items-center gap-1 shrink-0"
         style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)' }}
       >
+        {onBackToProjects && (
+          <button
+            type="button"
+            onClick={onBackToProjects}
+            className="p-1.5 rounded-md border hover:opacity-85 shrink-0 cursor-pointer"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+            title="Back to AI Editor Projects"
+          >
+            <ArrowLeft size={12} />
+          </button>
+        )}
+
         <select
           value={activeProject?.id ?? ''}
           onChange={(e) => {

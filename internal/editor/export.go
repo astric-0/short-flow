@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"short-flow/internal/clips"
 	"strconv"
@@ -38,8 +37,8 @@ const (
 type ExportEngine string
 
 const (
-	EngineHyperFrames ExportEngine = "hyperframes"
-	EngineDraftCopy   ExportEngine = "draft_copy"
+	EngineDrift     ExportEngine = "drift"
+	EngineDraftCopy ExportEngine = "draft_copy"
 )
 
 type ExportOptions struct {
@@ -56,8 +55,10 @@ type ExportDefaults struct {
 	HasDraft          bool   `json:"hasDraft"`
 	DraftPath         string `json:"draftPath,omitempty"`
 	DraftSizeBytes    int64  `json:"draftSizeBytes,omitempty"`
-	HasWorkflowSpec   bool   `json:"hasWorkflowSpec"`
-	HasHFWorkspace    bool   `json:"hasHfWorkspace"`
+	HasDriftProject   bool   `json:"hasDriftProject"`
+	DriftPath         string `json:"driftPath,omitempty"`
+	EditedManually    bool   `json:"editedManually"`
+	PreferredCodec    string `json:"preferredCodec,omitempty"`
 	HasCaptions       bool   `json:"hasCaptions"`
 	CanExport         bool   `json:"canExport"`
 	DisabledReason    string `json:"disabledReason,omitempty"`
@@ -135,63 +136,9 @@ func ResolveExportDims(aspect string, preset ExportPreset) (int, int, int) {
 	return 1080, 1920, fps
 }
 
-// HyperFramesResolutionFlag maps standard orientations to verified `hyperframes render --resolution` presets.
-// Returns "" for custom aspect ratios so HyperFrames uses the composition's authored dimensions.
-func HyperFramesResolutionFlag(aspect string, preset ExportPreset) string {
-	norm := NormalizeAspectRatio(aspect)
-	is1440 := preset == Preset1440p60
-	switch norm {
-	case "16:9":
-		if is1440 {
-			return "landscape-1440p"
-		}
-		return "landscape"
-	case "9:16":
-		if is1440 {
-			return "portrait-1440p"
-		}
-		return "portrait"
-	case "1:1":
-		if is1440 {
-			return "square-1440p"
-		}
-		return "square"
-	default:
-		return ""
-	}
-}
-
-// HyperFramesQualityFlag maps ExportQuality to verified `hyperframes render --quality` values.
-func HyperFramesQualityFlag(q ExportQuality) string {
-	switch q {
-	case QualityFast:
-		return "draft"
-	case QualityHigh:
-		return "delivery"
-	default:
-		return "looks"
-	}
-}
-
-// BuildProjectSRT builds a SubRip (.srt) string from .ass dialogues (preferred) or
-// sequentially offset per-clip captions/<clipId>.json files.
-func BuildProjectSRT(projectDir string, proj *Project, version int) (string, int, error) {
-	if assPath := FindWorkflowASSPath(projectDir, version); assPath != "" {
-		if assLines := ParseASSDialogues(assPath); len(assLines) > 0 {
-			lines := make([]clips.CaptionLine, len(assLines))
-			for i, a := range assLines {
-				lines[i] = clips.CaptionLine{
-					ID:       fmt.Sprintf("ass-%d", i+1),
-					StartSec: a.StartSec,
-					EndSec:   a.EndSec,
-					Text:     a.Text,
-				}
-			}
-			srt := clips.FormatSRT(lines, false)
-			return srt, len(lines), nil
-		}
-	}
-
+// BuildProjectSRT builds a SubRip (.srt) string from per-clip captions/<clipId>.json files,
+// honoring project.KeepRanges cuts when active.
+func BuildProjectSRT(projectDir string, proj *Project, _ int) (string, int, error) {
 	if proj == nil {
 		return "", 0, nil
 	}
@@ -225,6 +172,23 @@ func BuildProjectSRT(projectDir string, proj *Project, version int) (string, int
 			if dur > 0 {
 				cursor += dur
 			}
+		}
+	}
+	if len(allLines) == 0 {
+		return "", 0, nil
+	}
+	if proj.EffectiveScope().Cuts && len(proj.KeepRanges) > 0 {
+		cuts := CutsFromKeepRanges(proj.KeepRanges, cursor)
+		if len(cuts) > 0 {
+			mapped := make([]clips.CaptionLine, 0, len(allLines))
+			for _, ln := range allLines {
+				if ns, ne, ok := MapTimeRangeThroughCuts(ln.StartSec, ln.EndSec, cuts); ok {
+					ln.StartSec = ns
+					ln.EndSec = ne
+					mapped = append(mapped, ln)
+				}
+			}
+			allLines = mapped
 		}
 	}
 	if len(allLines) == 0 {
@@ -272,93 +236,6 @@ func CopyFileAtomic(src, dst string) error {
 		return closeErr
 	}
 	if err := os.Rename(partPath, cleanDst); err != nil {
-		_ = os.Remove(partPath)
-		return err
-	}
-	return nil
-}
-
-var (
-	reHFWidth  = regexp.MustCompile(`data-width="(\d+)"`)
-	reHFHeight = regexp.MustCompile(`data-height="(\d+)"`)
-)
-
-func readHyperFramesCanvasDims(wsDir string) (int, int) {
-	if strings.TrimSpace(wsDir) == "" {
-		return 0, 0
-	}
-	raw, err := os.ReadFile(filepath.Join(wsDir, "index.html"))
-	if err != nil {
-		return 0, 0
-	}
-	head := string(raw)
-	if len(head) > 4096 {
-		head = head[:4096]
-	}
-	wm := reHFWidth.FindStringSubmatch(head)
-	hm := reHFHeight.FindStringSubmatch(head)
-	if len(wm) != 2 || len(hm) != 2 {
-		return 0, 0
-	}
-	w, _ := strconv.Atoi(wm[1])
-	h, _ := strconv.Atoi(hm[1])
-	return w, h
-}
-
-// BuildHyperFramesRenderArgs builds the `hyperframes render` CLI arguments with hardware GPU
-// encoding enabled (--gpu, which automatically falls back to libx264 when unsupported) and
-// omits redundant --resolution flags when index.html already matches the target dimensions.
-func BuildHyperFramesRenderArgs(baseArgs []string, wsDir, outPath, aspect string, opts ExportOptions) []string {
-	targetW, targetH, fps := ResolveExportDims(aspect, opts.Preset)
-	args := append([]string{}, baseArgs...)
-	args = append(args, "render", "--output", outPath, "--gpu", "--quality", HyperFramesQualityFlag(opts.Quality))
-	if fps > 0 {
-		args = append(args, "--fps", strconv.Itoa(fps))
-	}
-	if opts.Preset != PresetSource {
-		compW, compH := readHyperFramesCanvasDims(wsDir)
-		if !(compW > 0 && compH > 0 && compW == targetW && compH == targetH) {
-			if resFlag := HyperFramesResolutionFlag(aspect, opts.Preset); resFlag != "" {
-				args = append(args, "--resolution", resFlag)
-			}
-		}
-	}
-	return args
-}
-
-// RenderHyperFramesStreaming runs `hyperframes render` with verified CLI flags, streams output lines,
-// writes atomically via <outPath>.part.mp4, and kills the full process tree on cancellation.
-func RenderHyperFramesStreaming(
-	ctx context.Context,
-	projectDir, outPath, aspect string,
-	opts ExportOptions,
-	onLine func(string),
-) error {
-	wsDir := HyperFramesDir(projectDir)
-	if _, err := os.Stat(filepath.Join(wsDir, "index.html")); err != nil {
-		return fmt.Errorf("HyperFrames workspace not initialized at %s", wsDir)
-	}
-	bin, baseArgs, err := resolveHyperFramesBinary()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-		return err
-	}
-	partPath := outPath + ".part.mp4"
-	_ = os.Remove(partPath)
-
-	args := BuildHyperFramesRenderArgs(baseArgs, wsDir, partPath, aspect, opts)
-
-	if err := runStreamingWithTreeKill(ctx, wsDir, bin, args, onLine); err != nil {
-		_ = os.Remove(partPath)
-		return err
-	}
-	if info, err := os.Stat(partPath); err != nil || info.Size() == 0 {
-		_ = os.Remove(partPath)
-		return errors.New("HyperFrames render produced an empty output file")
-	}
-	if err := os.Rename(partPath, outPath); err != nil {
 		_ = os.Remove(partPath)
 		return err
 	}

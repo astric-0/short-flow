@@ -213,7 +213,7 @@ func (s *SkillStore) BuiltinSkillSpecs() []BuiltinSkillSpec {
 			Key:            "shortflow-ai-editor",
 			AgentDirName:   "shortflow-ai-editor",
 			DisplayName:    "AI Editor & Style Grammar",
-			Description:    "Extracts creator editing grammar into Style Profiles and directs Kinocut MCP for Shorts & Long-Form edits.",
+			Description:    "Extracts creator editing grammar into Style Profiles and directs CutWire Drift GPU MCP for Shorts & Long-Form edits.",
 			LayoutID:       "none",
 			DefaultPath:    filepath.Join(s.baseDir, "ai-editor", "SKILL.md"),
 			DefaultContent: skills.AIEditorSkill,

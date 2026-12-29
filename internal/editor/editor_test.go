@@ -120,15 +120,14 @@ func TestAspectRatioAndIndexAndSidecars(t *testing.T) {
 	}
 }
 
-func TestHyperFramesDirAndProxyInactive(t *testing.T) {
+func TestDriftVersionFileAndCanvasDims(t *testing.T) {
 	dir := filepath.Join("C:", "proj")
-	want := filepath.Join(dir, "cache", "hf")
-	if got := HyperFramesDir(dir); got != want {
+	want := filepath.Join(dir, "versions", "v2.drift")
+	if got := DriftVersionFile(dir, 2); got != want {
 		t.Fatalf("expected %q, got %q", want, got)
 	}
-	mgr := NewStudioManager("")
-	st := mgr.Status(dir)
-	if st.Running {
-		t.Fatalf("expected studio manager not running initially")
+	w, h, fps := ResolveDriftCanvasDims("16:9", Preset1080p60, nil)
+	if w != 1920 || h != 1080 || fps != 60 {
+		t.Fatalf("unexpected 16:9 dims: %dx%d@%dfps", w, h, fps)
 	}
 }

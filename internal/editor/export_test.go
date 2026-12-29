@@ -80,17 +80,23 @@ func TestBuildProjectSRT(t *testing.T) {
 		}
 	})
 
-	t.Run("ass workflow captions take priority", func(t *testing.T) {
+	t.Run("keepRanges cuts shift SRT timestamps", func(t *testing.T) {
 		dir := t.TempDir()
-		versDir := filepath.Join(dir, "versions")
-		srcDir := filepath.Join(versDir, "sources")
-		_ = os.MkdirAll(srcDir, 0o755)
-		_ = os.WriteFile(filepath.Join(srcDir, "v1.ass"), []byte("[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,ASS line\n"), 0o644)
-		_ = os.WriteFile(filepath.Join(versDir, "v1.workflow.json"), []byte(`{"sources":{"cap":{"path":"sources/v1.ass"}}}`), 0o644)
-
-		srt, cnt, err := BuildProjectSRT(dir, &Project{}, 1)
-		if err != nil || cnt != 1 || !strings.Contains(srt, "ASS line") {
-			t.Fatalf("expected ASS line in SRT, got cnt=%d err=%v srt=%q", cnt, err, srt)
+		_ = os.MkdirAll(filepath.Join(dir, "captions"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "captions", "c1.json"), []byte(`[
+			{"id":"1","startSec":0.2,"endSec":1.2,"text":"Cut intro"},
+			{"id":"2","startSec":5.0,"endSec":7.0,"text":"Kept line"}
+		]`), 0o644)
+		proj := &Project{
+			KeepRanges: []TimeRange{{StartSec: 2.0, EndSec: 12.0}},
+			Scenes:     []Scene{{ID: "s1", Clips: []ClipItem{{ID: "c1", DurationSec: 12}}}},
+		}
+		srt, cnt, err := BuildProjectSRT(dir, proj, 1)
+		if err != nil || cnt != 1 || !strings.Contains(srt, "Kept line") || strings.Contains(srt, "Cut intro") {
+			t.Fatalf("expected only Kept line in SRT, got cnt=%d err=%v srt=%q", cnt, err, srt)
+		}
+		if !strings.Contains(srt, "00:00:03,000 --> 00:00:05,000") {
+			t.Fatalf("expected shifted timestamp 00:00:03,000 in SRT:\n%s", srt)
 		}
 	})
 }
@@ -120,41 +126,11 @@ func TestCopyFileAtomic(t *testing.T) {
 	}
 }
 
-func TestBuildHyperFramesRenderArgs(t *testing.T) {
-	t.Run("enables --gpu and omits redundant --resolution when canvas already matches 1080p", func(t *testing.T) {
-		wsDir := t.TempDir()
-		html := `<div id="root" data-composition-id="main" data-start="0" data-duration="10.00" data-width="1080" data-height="1920"></div>`
-		if err := os.WriteFile(filepath.Join(wsDir, "index.html"), []byte(html), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		args := BuildHyperFramesRenderArgs([]string{"--yes", "hyperframes"}, wsDir, "out.mp4", "9:16", ExportOptions{
-			Preset:  Preset1080p30,
-			Quality: QualityBalanced,
-		})
-		joined := strings.Join(args, " ")
-		if !strings.Contains(joined, " --gpu ") {
-			t.Fatalf("expected --gpu flag in args: %v", args)
-		}
-		if strings.Contains(joined, "--resolution") {
-			t.Fatalf("did not expect redundant --resolution when 1080p matches canvas dims: %v", args)
-		}
-	})
-
-	t.Run("includes --resolution when supersampling 1440p", func(t *testing.T) {
-		wsDir := t.TempDir()
-		html := `<div id="root" data-composition-id="main" data-width="1920" data-height="1080"></div>`
-		if err := os.WriteFile(filepath.Join(wsDir, "index.html"), []byte(html), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		args := BuildHyperFramesRenderArgs(nil, wsDir, "out.mp4", "16:9", ExportOptions{
-			Preset:  Preset1440p60,
-			Quality: QualityHigh,
-		})
-		joined := strings.Join(args, " ")
-		if !strings.Contains(joined, "--gpu") || !strings.Contains(joined, "--fps 60") || !strings.Contains(joined, "--resolution landscape-1440p") {
-			t.Fatalf("expected --gpu, --fps 60, and --resolution landscape-1440p, got: %v", args)
-		}
-	})
+func TestResolveDriftCanvasDimsSourceClamp(t *testing.T) {
+	w, h, fps := ResolveDriftCanvasDims("9:16", PresetSource, []ClipItem{{Width: 1081, Height: 1919, FPS: 59.94}})
+	if w != 1082 || h != 1920 || fps != 60 {
+		t.Fatalf("expected even rounded 1082x1920@60, got %dx%d@%d", w, h, fps)
+	}
 }
 
 func TestBuildFFmpegTranscodeArgs(t *testing.T) {

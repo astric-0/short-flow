@@ -98,8 +98,8 @@ func TestGenerateCaptionsForMediaFile_ChunkedAIOnlyAndPromptStripping(t *testing
 		{StartSec: 158.0, EndSec: 162.0},
 	}
 	runner := &stubMediaCapRunner{
-		handler: func(idx int, req ai.RunRequest) (ai.RawRunResult, error) {
-			if idx == 0 {
+		handler: func(_ int, req ai.RunRequest) (ai.RawRunResult, error) {
+			if strings.Contains(req.Prompt, "chunk 1/2") {
 				return ai.RawRunResult{
 					JSON: []byte(`{"clipId":"c1","lines":[{"startSec":1.5,"endSec":3.0,"speaker":"You","text":"Pehla chunk line","words":[{"word":"Pehla","startSec":1.5,"endSec":2.0},{"word":"chunk","startSec":2.0,"endSec":2.5},{"word":"line","startSec":2.5,"endSec":3.0}]}]}`),
 				}, nil
@@ -110,6 +110,7 @@ func TestGenerateCaptionsForMediaFile_ChunkedAIOnlyAndPromptStripping(t *testing
 		},
 	}
 
+	var slicedMu sync.Mutex
 	var slicedOffsets []float64
 	lines, meta, err := GenerateCaptionsForMediaFile(context.Background(), MediaCaptionOptions{
 		MediaPath:   "",
@@ -123,7 +124,9 @@ func TestGenerateCaptionsForMediaFile_ChunkedAIOnlyAndPromptStripping(t *testing
 		Runner:      runner,
 		Agent:       store.AgentConfig{ID: "claude"},
 		ExtractChunkWAV: func(_ context.Context, _ string, startSec, durSec float64, outWAVPath string) error {
+			slicedMu.Lock()
 			slicedOffsets = append(slicedOffsets, startSec)
+			slicedMu.Unlock()
 			return os.WriteFile(outWAVPath, make([]byte, 128), 0o644)
 		},
 		DetectSilences: func(context.Context, string) ([]AudioPeak, error) {
