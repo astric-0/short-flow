@@ -77,20 +77,55 @@ type VideoSource struct {
 	AnalyzedAt    string  `json:"analyzedAt,omitempty"`
 }
 
+// CaptionExpression holds declarative, Spider-Verse-inspired comic/editorial styling
+// for a single emotional hotspot caption line. Nil means use the project Static Baseline.
+type CaptionExpression struct {
+	Emotion        string  `json:"emotion,omitempty"`
+	Rationale      string  `json:"rationale,omitempty"`
+	FontFamily     string  `json:"fontFamily,omitempty"`
+	FontWeight     int     `json:"fontWeight,omitempty"`
+	Italic         bool    `json:"italic,omitempty"`
+	TextCase       string  `json:"textCase,omitempty"` // "none" | "upper" | "lower"
+	PixelSize      int     `json:"pixelSize,omitempty"`
+	LetterSpacing  float64 `json:"letterSpacing,omitempty"`
+	LineHeight     float64 `json:"lineHeight,omitempty"`
+	Color          string  `json:"color,omitempty"`
+	OutlineColor   string  `json:"outlineColor,omitempty"`
+	OutlineWidth   float64 `json:"outlineWidth,omitempty"`
+	ShadowStyle    string  `json:"shadowStyle,omitempty"` // "soft" | "comic_hard" | "none"
+	ShadowColor    string  `json:"shadowColor,omitempty"`
+	AccentRule     string  `json:"accentRule,omitempty"` // "karaoke" | "firstWord" | "longestWord" | "everyOther" | "none"
+	AccentColor    string  `json:"accentColor,omitempty"`
+	HighlightPill  bool    `json:"highlightPill,omitempty"`
+	HighlightColor string  `json:"highlightColor,omitempty"`
+	Rotation       float64 `json:"rotation,omitempty"`
+	ScalePeak      float64 `json:"scalePeak,omitempty"`
+	Opacity        float64 `json:"opacity,omitempty"`
+	YOffsetPct     float64 `json:"yOffsetPct,omitempty"`
+	AnimIn         string  `json:"animIn,omitempty"`  // "none" | "fade" | "wipe" | "rise" | "drop" | "snap-together" | "blur-in"
+	AnimOut        string  `json:"animOut,omitempty"` // "none" | "fade" | "fade-scale"
+	Multiline      bool    `json:"multiline,omitempty"`
+}
+
 // CaptionLine represents one timestamped dialogue entry.
 // Text MUST remain pure copy-safe dialogue with zero emojis; Emojis holds optional separate recommendations.
 type CaptionLine struct {
-	ID         string   `json:"id"`
-	StartSec   float64  `json:"startSec"`
-	EndSec     float64  `json:"endSec"`
-	Speaker    string   `json:"speaker"`
-	Text       string   `json:"text"`
-	Unclear    bool         `json:"unclear,omitempty"`
-	Emojis     []string     `json:"emojis,omitempty"`
-	Confidence float64      `json:"confidence,omitempty"`
-	Words      []WordTiming `json:"words,omitempty"`
-	Effect     string       `json:"effect,omitempty"`    // "" | "standard" | "countdown" | "scream_escalate" | "slam" | "whisper"
-	Placement  string       `json:"placement,omitempty"` // "" | "lower-center" | "lower-left" | "lower-right"
+	ID                string             `json:"id"`
+	StartSec          float64            `json:"startSec"`
+	EndSec            float64            `json:"endSec"`
+	Speaker           string             `json:"speaker"`
+	Text              string             `json:"text"`
+	Unclear           bool               `json:"unclear,omitempty"`
+	Emojis            []string           `json:"emojis,omitempty"`
+	Confidence        float64            `json:"confidence,omitempty"`
+	Words             []WordTiming       `json:"words,omitempty"`
+	Effect            string             `json:"effect,omitempty"`            // "" | "standard" | "countdown" | "scream_escalate" | "slam" | "whisper"
+	Placement         string             `json:"placement,omitempty"`         // "" | "lower-center" | "lower-left" | "lower-right"
+	Emotion           string             `json:"emotion,omitempty"`           // detected speaker emotion label
+	Multiline         bool               `json:"multiline,omitempty"`         // preserve explicit line breaks
+	StaticColor       string             `json:"staticColor,omitempty"`       // per-line color override when Static
+	StaticAccentColor string             `json:"staticAccentColor,omitempty"` // per-line highlight color override when Static
+	Expression        *CaptionExpression `json:"expression,omitempty"`        // non-nil for expressive hotspots; nil = Static baseline
 }
 
 // ClipItem represents one candidate, kept, or downloaded clip inside a project.

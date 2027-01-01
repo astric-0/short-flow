@@ -17,8 +17,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func (a *App) ensureEditorSvc() (*editor.Service, error) {
@@ -200,7 +198,22 @@ func (a *App) EditorImportDriftFile() (*editor.Project, error) {
 		return nil, errors.New("please choose a .drift project file")
 	}
 	title := strings.TrimSuffix(filepath.Base(cleanDrift), filepath.Ext(cleanDrift))
-	p, err := a.EditorCreateProject(title, editor.FormatLongForm, "Imported from "+filepath.Base(cleanDrift))
+
+	// Hydrate format & source clips from Drift inspect before saving project.json.
+	initFormat := editor.FormatLongForm
+	var hydratedClips []editor.ClipItem
+	driftStatus := a.EditorGetDriftStatus()
+	if driftStatus.Installed {
+		if doc, inspErr := editor.InspectDriftProject(a.baseCtx(), driftStatus.BinaryPath, cleanDrift); inspErr == nil {
+			fmtMode, clipsOut := editor.HydrateFromDriftInspect(doc)
+			if fmtMode != "" {
+				initFormat = fmtMode
+			}
+			hydratedClips = clipsOut
+		}
+	}
+
+	p, err := a.EditorCreateProject(title, initFormat, "Imported from "+filepath.Base(cleanDrift))
 	if err != nil {
 		return nil, err
 	}
@@ -208,9 +221,11 @@ func (a *App) EditorImportDriftFile() (*editor.Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	dstDrift := editor.DriftVersionFile(svc.ProjectDir(p.ID), 1)
-	if cErr := editor.CopyFileAtomic(cleanDrift, dstDrift); cErr != nil {
-		return nil, fmt.Errorf("copy .drift project: %w", cErr)
+	if len(hydratedClips) > 0 {
+		if len(p.Scenes) == 0 {
+			p.Scenes = []editor.Scene{{ID: "scene-1", Title: "Main"}}
+		}
+		p.Scenes[0].Clips = hydratedClips
 	}
 	p.ActiveVersion = 1
 	p.Versions = []editor.VersionRecord{{
@@ -220,6 +235,15 @@ func (a *App) EditorImportDriftFile() (*editor.Project, error) {
 		CreatedAt: time.Now().UTC(),
 	}}
 	_ = svc.SaveProject(p)
+
+	// Copy .drift AFTER SaveProject so versions/v1.drift modtime is newer than project.json
+	// (preserving imported manual Drift timeline until user explicitly rebuilds).
+	dstDrift := editor.DriftVersionFile(svc.ProjectDir(p.ID), 1)
+	if cErr := editor.CopyFileAtomic(cleanDrift, dstDrift); cErr != nil {
+		return nil, fmt.Errorf("copy .drift project: %w", cErr)
+	}
+	future := time.Now().Add(time.Second)
+	_ = os.Chtimes(dstDrift, future, future)
 	return &p, nil
 }
 
@@ -246,14 +270,19 @@ func (a *App) buildDriftProjectFile(
 			syncLines := make([]editor.SyncCaption, 0, len(lines))
 			for _, ln := range lines {
 				syncLines = append(syncLines, editor.SyncCaption{
-					ID:        ln.ID,
-					StartSec:  ln.StartSec,
-					EndSec:    ln.EndSec,
-					Text:      ln.Text,
-					Speaker:   ln.Speaker,
-					Words:     ln.Words,
-					Effect:    ln.Effect,
-					Placement: ln.Placement,
+					ID:                ln.ID,
+					StartSec:          ln.StartSec,
+					EndSec:            ln.EndSec,
+					Text:              ln.Text,
+					Speaker:           ln.Speaker,
+					Words:             ln.Words,
+					Effect:            ln.Effect,
+					Placement:         ln.Placement,
+					Emotion:           ln.Emotion,
+					Multiline:         ln.Multiline,
+					StaticColor:       ln.StaticColor,
+					StaticAccentColor: ln.StaticAccentColor,
+					Expression:        ln.Expression,
 				})
 			}
 			captionsByClip[c.ID] = syncLines
@@ -431,7 +460,9 @@ func (a *App) EditorLoadProject(projectID string) (editor.Project, error) {
 		}
 	}
 	if updated {
+		preserveManual := editor.ManualDriftVersions(projectDir, p)
 		_ = svc.SaveProject(p)
+		editor.PreserveManualDriftMtimes(projectDir, preserveManual)
 	}
 	return p, nil
 }
@@ -948,6 +979,7 @@ func (a *App) EditorAnalyzeProjectIntel(projectID string, force bool) error {
 							if clip.IntelStatus != "ready" {
 								a.projectSaveMu.Lock()
 								if latest, lErr := svc.LoadProject(cleanID); lErr == nil {
+									preserveManual := editor.ManualDriftVersions(projectDir, latest)
 									for sIdx := range latest.Scenes {
 										for cIdx := range latest.Scenes[sIdx].Clips {
 											if latest.Scenes[sIdx].Clips[cIdx].ID == clip.ID {
@@ -956,6 +988,7 @@ func (a *App) EditorAnalyzeProjectIntel(projectID string, force bool) error {
 										}
 									}
 									_ = svc.SaveProject(latest)
+									editor.PreserveManualDriftMtimes(projectDir, preserveManual)
 								}
 								a.projectSaveMu.Unlock()
 							}
@@ -969,6 +1002,15 @@ func (a *App) EditorAnalyzeProjectIntel(projectID string, force bool) error {
 						}
 					}
 				}
+				// Snapshot manual/imported .drift versions BEFORE AnalyzeClipIntel writes captions/*.json.
+				a.projectSaveMu.Lock()
+				snapProj := p
+				if latest, lErr := svc.LoadProject(cleanID); lErr == nil {
+					snapProj = latest
+				}
+				preserveManual := editor.ManualDriftVersions(projectDir, snapProj)
+				a.projectSaveMu.Unlock()
+
 				a.emit("editor:intel-progress", EditorIntelProgressEvent{
 					ProjectID: cleanID,
 					ClipID:    clip.ID,
@@ -1003,6 +1045,7 @@ func (a *App) EditorAnalyzeProjectIntel(projectID string, force bool) error {
 							}
 						}
 						_ = svc.SaveProject(latest)
+						editor.PreserveManualDriftMtimes(projectDir, preserveManual)
 					}
 					a.projectSaveMu.Unlock()
 					a.emit("editor:intel-progress", EditorIntelProgressEvent{
@@ -1049,6 +1092,7 @@ func (a *App) EditorAnalyzeProjectIntel(projectID string, force bool) error {
 					}
 				}
 				_ = svc.SaveProject(p)
+				editor.PreserveManualDriftMtimes(projectDir, preserveManual)
 				a.projectSaveMu.Unlock()
 				a.emit("editor:intel-progress", EditorIntelProgressEvent{
 					ProjectID: cleanID,
@@ -1238,887 +1282,7 @@ func maxFloat(a, b float64) float64 {
 	return b
 }
 
-// EditorSaveClipCaptions sanitizes edited caption lines (stripping meta-tags & rebuilding Words)
-// and writes captions/<clipID>.json atomically.
-func (a *App) EditorSaveClipCaptions(projectID, clipID string, lines []clips.CaptionLine) error {
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return err
-	}
-	cleanProj := strings.TrimSpace(projectID)
-	cleanClip := strings.TrimSpace(clipID)
-	if cleanProj == "" || cleanClip == "" {
-		return errors.New("projectID and clipID are required")
-	}
-	sanitized := clips.SanitizeCaptionLines(lines)
-	projectDir := svc.ProjectDir(cleanProj)
-	dir := filepath.Join(projectDir, "captions")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	safeClip := strings.NewReplacer("/", "_", "\\", "_", ":", "_", "..", "_").Replace(cleanClip)
-	data, err := json.MarshalIndent(sanitized, "", "  ")
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(dir, safeClip+".json")
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if p, pErr := svc.LoadProject(cleanProj); pErr == nil {
-		a.commitEditorCaptionSideEffects(svc, cleanProj, projectDir, cleanClip, 0, p, sanitized)
-	} else {
-		_ = editor.UpdateIntelSegments(projectDir, cleanClip, sanitized)
-	}
-	return nil
-}
-
-// EditorLoadClipCaptions reads saved caption lines for an imported clip, returning an empty slice if none exist.
-func (a *App) EditorLoadClipCaptions(projectID, clipID string) ([]clips.CaptionLine, error) {
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return nil, err
-	}
-	cleanProj := strings.TrimSpace(projectID)
-	cleanClip := strings.TrimSpace(clipID)
-	if cleanProj == "" || cleanClip == "" {
-		return []clips.CaptionLine{}, nil
-	}
-	safeClip := strings.NewReplacer("/", "_", "\\", "_", ":", "_", "..", "_").Replace(cleanClip)
-	path := filepath.Join(svc.ProjectDir(cleanProj), "captions", safeClip+".json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return []clips.CaptionLine{}, nil
-		}
-		return nil, err
-	}
-	var lines []clips.CaptionLine
-	if err := json.Unmarshal(raw, &lines); err != nil {
-		return nil, err
-	}
-	if lines == nil {
-		return []clips.CaptionLine{}, nil
-	}
-	return lines, nil
-}
-
-// EditorRealignClipCaptions extracts 16kHz audio for clipID, runs chunked vocal-leveled whisper-cli
-// with Silero VAD and -pp progress streaming, and aligns existing captions/<clipID>.json lines onto real speech timestamps.
-func (a *App) EditorRealignClipCaptions(projectID, clipID, language string) ([]clips.CaptionLine, error) {
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return nil, err
-	}
-	cleanProj := strings.TrimSpace(projectID)
-	cleanClip := strings.TrimSpace(clipID)
-	cleanLang := strings.TrimSpace(language)
-	if cleanLang == "" {
-		cleanLang = "hinglish"
-	}
-	if cleanProj == "" || cleanClip == "" {
-		return nil, errors.New("projectID and clipID are required")
-	}
-
-	capCtx, cancelCap, cleanupCap, err := a.registerCaptionRun(cleanProj, cleanClip)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanupCap()
-
-	p, err := svc.LoadProject(cleanProj)
-	if err != nil {
-		return nil, err
-	}
-	existing, err := a.EditorLoadClipCaptions(cleanProj, cleanClip)
-	if err != nil {
-		return nil, err
-	}
-	if len(existing) == 0 {
-		return nil, errors.New("no captions found for this clip to sync")
-	}
-	var targetClip *editor.ClipItem
-	for si := range p.Scenes {
-		for ci := range p.Scenes[si].Clips {
-			if p.Scenes[si].Clips[ci].ID == cleanClip {
-				cCopy := p.Scenes[si].Clips[ci]
-				targetClip = &cCopy
-				break
-			}
-		}
-		if targetClip != nil {
-			break
-		}
-	}
-	if targetClip == nil || strings.TrimSpace(targetClip.SourcePath) == "" {
-		return nil, fmt.Errorf("source video path missing for clip %s", cleanClip)
-	}
-	srcPath := strings.TrimSpace(targetClip.SourcePath)
-	tools := clips.DetectMediaTools(a.lookPath)
-	wst := a.GetWhisperStatus()
-	if !wst.Installed || wst.BinaryPath == "" {
-		return nil, errors.New("whisper-cli is not installed; install Whisper in Settings or Clips Studio")
-	}
-	_, modelPath := clips.ResolveWhisperModelForLanguage(wst, cleanLang)
-	if modelPath == "" {
-		return nil, errors.New("no Whisper GGML model downloaded")
-	}
-
-	startedAt := time.Now().UTC().Format(time.RFC3339)
-	taskID, taskCtx := a.tasks.Start(capCtx, tasks.KindAgent, "Sync Caption Timings", "Extracting 16kHz audio...", cleanProj, "editor", -1, true)
-	go func() {
-		<-taskCtx.Done()
-		cancelCap()
-	}()
-
-	projectDir := svc.ProjectDir(cleanProj)
-	safeClip := strings.NewReplacer("/", "_", "\\", "_", ":", "_", "..", "_").Replace(cleanClip)
-	wavPath := filepath.Join(projectDir, "cache", "intel", safeClip+"_16k.wav")
-	_ = os.MkdirAll(filepath.Dir(wavPath), 0o755)
-	a.emitCaptionProgress(EditorCaptionProgressEvent{
-		ProjectID:  cleanProj,
-		ClipID:     cleanClip,
-		Action:     "sync",
-		Phase:      "analyzing",
-		Stage:      "sync",
-		Percent:    3,
-		StartedAt:  startedAt,
-		StepIndex:  1,
-		TotalSteps: 3,
-		Detail:     "Extracting 16kHz WAV for Whisper timing sync...",
-	})
-	failRealign := func(rErr error) ([]clips.CaptionLine, error) {
-		if errors.Is(rErr, context.Canceled) || capCtx.Err() != nil {
-			a.tasks.Complete(taskID, "Caption timing sync canceled")
-			a.emitCaptionProgress(EditorCaptionProgressEvent{
-				ProjectID: cleanProj,
-				ClipID:    cleanClip,
-				Action:    "sync",
-				Phase:     "canceled",
-				Stage:     "sync",
-				StartedAt: startedAt,
-				Detail:    "Caption sync canceled.",
-			})
-			return nil, context.Canceled
-		}
-		a.tasks.Fail(taskID, rErr)
-		a.emitCaptionProgress(EditorCaptionProgressEvent{
-			ProjectID: cleanProj,
-			ClipID:    cleanClip,
-			Action:    "sync",
-			Phase:     "error",
-			Stage:     "sync",
-			StartedAt: startedAt,
-			Detail:    "Sync Timings failed: " + rErr.Error(),
-			Error:     rErr.Error(),
-		})
-		return nil, rErr
-	}
-	checkWAV := func() bool {
-		if st, sErr := os.Stat(wavPath); sErr == nil && !st.IsDir() && st.Size() >= 1024 {
-			if srcInfo, srcErr := os.Stat(srcPath); srcErr != nil || !st.ModTime().Before(srcInfo.ModTime()) {
-				return true
-			}
-		}
-		return false
-	}
-	if !checkWAV() {
-		if tools.FFmpeg == "" {
-			return failRealign(errors.New("ffmpeg is required to extract audio for timing sync"))
-		}
-		unlockWAV := a.lockClipWAV(cleanProj, cleanClip)
-		if capCtx.Err() != nil {
-			unlockWAV()
-			return failRealign(capCtx.Err())
-		}
-		if !checkWAV() {
-			if err := clips.ExtractAudioFile16kMonoWAV(capCtx, tools.FFmpeg, srcPath, wavPath); err != nil {
-				unlockWAV()
-				return failRealign(err)
-			}
-		}
-		unlockWAV()
-	}
-
-	clipDur := targetClip.DurationSec
-	if clipDur <= 0 && tools.FFprobe != "" {
-		if meta, mErr := editor.ProbeClipMeta(capCtx, tools, srcPath); mErr == nil && meta.DurationSec > 0.1 {
-			clipDur = meta.DurationSec
-		}
-	}
-	var silences []clips.AudioPeak
-	if cachedIntel, cErr := editor.LoadClipIntel(projectDir, cleanClip); cErr == nil {
-		if k, kErr := editor.BuildCacheKey(srcPath); kErr == nil && editor.IsIntelCacheValid(cachedIntel, k) && len(cachedIntel.Silences) > 0 {
-			for _, s := range cachedIntel.Silences {
-				silences = append(silences, clips.AudioPeak{StartSec: s.StartSec, EndSec: s.EndSec, Label: "silence"})
-			}
-		}
-	}
-	silences = clips.DetectAdaptiveSilenceWindows(capCtx, wavPath, clipDur, silences, a.lookPath)
-	if capCtx.Err() != nil {
-		return failRealign(capCtx.Err())
-	}
-
-	vadPath := clips.SileroVADPathIfInstalled(a.baseDir)
-	if vadPath == "" {
-		if vp, vErr := clips.EnsureSileroVADModel(capCtx, a.baseDir, nil); vErr == nil {
-			vadPath = vp
-		}
-	}
-
-	aiWorkDir := filepath.Join(projectDir, "cache", "ai_turns")
-	_ = os.MkdirAll(aiWorkDir, 0o755)
-	var wLines []clips.CaptionLine
-	var audioWords []clips.WordTiming
-	var alignErr error
-
-	if clipDur > 120.0 {
-		chunks := clips.PlanCaptionChunks(silences, clipDur, 85.0)
-		for ci, ch := range chunks {
-			if capCtx.Err() != nil {
-				return failRealign(capCtx.Err())
-			}
-			chunkIn := wavPath
-			tempVocal := filepath.Join(aiWorkDir, fmt.Sprintf("sync_%s_c%d_%d.wav", safeClip, ci+1, time.Now().UnixNano()))
-			if tools.FFmpeg != "" && clips.ExtractVocalChunk16kMonoWAV(capCtx, tools.FFmpeg, srcPath, ch.StartSec, ch.EndSec-ch.StartSec, tempVocal) == nil {
-				chunkIn = tempVocal
-			} else {
-				tempVocal = ""
-			}
-			segs, cErr := clips.RunWhisperWithOptions(capCtx, wst.BinaryPath, modelPath, chunkIn, clips.WhisperRunOptions{
-				Language:     cleanLang,
-				FastMode:     true,
-				VADModelPath: vadPath,
-				OnPercent: func(p int) {
-					pct := 6.0 + 84.0*((float64(ci)+float64(p)/100.0)/float64(len(chunks)))
-					a.tasks.UpdateProgress(taskID, int(math.Round(pct)), fmt.Sprintf("Syncing timings chunk %d/%d (%.0f%%)...", ci+1, len(chunks), pct))
-					a.emitCaptionProgress(EditorCaptionProgressEvent{
-						ProjectID:  cleanProj,
-						ClipID:     cleanClip,
-						Action:     "sync",
-						Phase:      "analyzing",
-						Stage:      "sync",
-						Percent:    pct,
-						StartedAt:  startedAt,
-						StepIndex:  ci + 1,
-						TotalSteps: len(chunks),
-						Detail:     fmt.Sprintf("Aligning chunk %d/%d (%.0f%%)...", ci+1, len(chunks), pct),
-					})
-				},
-			})
-			if tempVocal != "" {
-				_ = os.Remove(tempVocal)
-			}
-			if capCtx.Err() != nil {
-				return failRealign(capCtx.Err())
-			}
-			if cErr != nil {
-				alignErr = cErr
-				continue
-			}
-			for _, seg := range segs {
-				cl := seg.CaptionLine
-				cl.StartSec += ch.StartSec
-				cl.EndSec += ch.StartSec
-				for wi := range cl.Words {
-					cl.Words[wi].StartSec += ch.StartSec
-					cl.Words[wi].EndSec += ch.StartSec
-					audioWords = append(audioWords, cl.Words[wi])
-				}
-				wLines = append(wLines, cl)
-			}
-		}
-	} else {
-		a.emitCaptionProgress(EditorCaptionProgressEvent{
-			ProjectID:  cleanProj,
-			ClipID:     cleanClip,
-			Action:     "sync",
-			Phase:      "analyzing",
-			Stage:      "sync",
-			Percent:    8,
-			StartedAt:  startedAt,
-			StepIndex:  2,
-			TotalSteps: 3,
-			Detail:     "Running Whisper + VAD word-level alignment...",
-		})
-		whIn := wavPath
-		tempVocal := filepath.Join(aiWorkDir, fmt.Sprintf("sync_%s_%d.wav", safeClip, time.Now().UnixNano()))
-		if tools.FFmpeg != "" && clips.ExtractVocalFile16kMonoWAV(capCtx, tools.FFmpeg, srcPath, tempVocal) == nil {
-			whIn = tempVocal
-		} else {
-			tempVocal = ""
-		}
-		segs, wErr := clips.RunWhisperWithOptions(capCtx, wst.BinaryPath, modelPath, whIn, clips.WhisperRunOptions{
-			Language:     cleanLang,
-			VADModelPath: vadPath,
-			OnPercent: func(p int) {
-				pct := 8.0 + 82.0*(float64(p)/100.0)
-				a.tasks.UpdateProgress(taskID, int(math.Round(pct)), fmt.Sprintf("Syncing timings (%d%%)...", p))
-				a.emitCaptionProgress(EditorCaptionProgressEvent{
-					ProjectID:  cleanProj,
-					ClipID:     cleanClip,
-					Action:     "sync",
-					Phase:      "analyzing",
-					Stage:      "sync",
-					Percent:    pct,
-					StartedAt:  startedAt,
-					StepIndex:  p,
-					TotalSteps: 100,
-					Detail:     fmt.Sprintf("Aligning timings to Whisper + VAD (%d%%)...", p),
-				})
-			},
-		})
-		if tempVocal != "" {
-			_ = os.Remove(tempVocal)
-		}
-		alignErr = wErr
-		if wErr == nil {
-			for _, seg := range segs {
-				wLines = append(wLines, seg.CaptionLine)
-				audioWords = append(audioWords, seg.CaptionLine.Words...)
-			}
-		}
-	}
-	if capCtx.Err() != nil {
-		return failRealign(capCtx.Err())
-	}
-
-	var aligned []clips.CaptionLine
-	hallucinated := clips.IsHallucinatedWhisperOutput(wLines)
-	usedSpeechSnap := false
-	if len(audioWords) > 0 && !hallucinated {
-		aligned = clips.AlignCaptionLinesToWhisperWords(existing, audioWords)
-	} else {
-		aligned = append([]clips.CaptionLine(nil), existing...)
-	}
-
-	if len(silences) > 0 {
-		speechWindows := clips.ComputeSpeechWindows(silences, clipDur)
-		if len(speechWindows) > 0 {
-			if snapped, ok := clips.DetectAndSnapCaptionSilenceDrift(aligned, speechWindows); ok {
-				aligned = snapped
-				usedSpeechSnap = true
-			}
-		}
-	}
-	if !usedSpeechSnap && len(audioWords) == 0 {
-		if alignErr != nil {
-			return failRealign(alignErr)
-		}
-		return failRealign(errors.New("whisper produced no word timestamps"))
-	}
-	sanitized := clips.SanitizeCaptionLines(aligned)
-	unlockCaps := a.lockClipCaptions(cleanProj, cleanClip)
-	dir := filepath.Join(projectDir, "captions")
-	_ = os.MkdirAll(dir, 0o755)
-	data, mErr := json.MarshalIndent(sanitized, "", "  ")
-	if mErr != nil {
-		unlockCaps()
-		return failRealign(mErr)
-	}
-	path := filepath.Join(dir, safeClip+".json")
-	tmp := path + ".tmp"
-	if wErr := os.WriteFile(tmp, append(data, '\n'), 0o644); wErr != nil {
-		unlockCaps()
-		return failRealign(wErr)
-	}
-	if rErr := os.Rename(tmp, path); rErr != nil {
-		_ = os.Remove(tmp)
-		unlockCaps()
-		return failRealign(rErr)
-	}
-	unlockCaps()
-
-	a.tasks.Complete(taskID, fmt.Sprintf("Synced %d caption lines", len(sanitized)))
-	a.emitCaptionProgress(EditorCaptionProgressEvent{
-		ProjectID:  cleanProj,
-		ClipID:     cleanClip,
-		Action:     "sync",
-		Phase:      "done",
-		Stage:      "done",
-		Percent:    100,
-		StartedAt:  startedAt,
-		StepIndex:  3,
-		TotalSteps: 3,
-		LineCount:  len(sanitized),
-		Lines:      sanitized,
-		Detail:     fmt.Sprintf("Synced word timings across %d caption lines.", len(sanitized)),
-	})
-	return sanitized, nil
-}
-
-func (a *App) writeEditorCaptionsFile(cleanProj, cleanClip, capPath string, cleanLines []clips.CaptionLine) error {
-	unlockCaps := a.lockClipCaptions(cleanProj, cleanClip)
-	defer unlockCaps()
-	if err := os.MkdirAll(filepath.Dir(capPath), 0o755); err != nil {
-		return err
-	}
-	data, mErr := json.MarshalIndent(cleanLines, "", "  ")
-	if mErr != nil {
-		return mErr
-	}
-	tmpPath := capPath + ".tmp"
-	if wErr := os.WriteFile(tmpPath, append(data, '\n'), 0o644); wErr != nil {
-		return wErr
-	}
-	if rErr := os.Rename(tmpPath, capPath); rErr != nil {
-		_ = os.Remove(tmpPath)
-		return rErr
-	}
-	return nil
-}
-
-func (a *App) commitEditorCaptionSideEffects(svc *editor.Service, cleanProj, projectDir, cleanClip string, clipDur float64, p editor.Project, cleanLines []clips.CaptionLine) {
-	var tb strings.Builder
-	for _, ln := range cleanLines {
-		if t := strings.TrimSpace(ln.Text); t != "" {
-			if tb.Len() > 0 {
-				tb.WriteByte(' ')
-			}
-			tb.WriteString(t)
-		}
-	}
-	transcriptText := strings.TrimSpace(tb.String())
-
-	a.projectSaveMu.Lock()
-	if latest, lErr := svc.LoadProject(cleanProj); lErr == nil {
-		p = latest
-	}
-	for si := range p.Scenes {
-		for ci := range p.Scenes[si].Clips {
-			if p.Scenes[si].Clips[ci].ID == cleanClip {
-				if clipDur > 0 && p.Scenes[si].Clips[ci].DurationSec <= 0 {
-					p.Scenes[si].Clips[ci].DurationSec = clipDur
-				}
-				if transcriptText != "" {
-					p.Scenes[si].Clips[ci].Transcript = transcriptText
-				}
-			}
-		}
-	}
-	_ = svc.SaveProject(p)
-	a.projectSaveMu.Unlock()
-
-	_ = editor.UpdateIntelSegments(projectDir, cleanClip, cleanLines)
-}
-
-// EditorTriageClipCaptions runs fast Pass-2 triage on existing clip captions:
-//   - "polish_text": 1-shot text-only AI spelling & Romanization cleanup (0 audio upload)
-//   - "fix_unclear": surgical audio repair on ONLY Unclear=true caption windows (+-0.5s stitched WAV)
-func (a *App) EditorTriageClipCaptions(projectID, clipID, mode, language string) ([]clips.CaptionLine, error) {
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return nil, err
-	}
-	cleanProj := strings.TrimSpace(projectID)
-	cleanClip := strings.TrimSpace(clipID)
-	cleanMode := strings.ToLower(strings.TrimSpace(mode))
-	if cleanProj == "" || cleanClip == "" {
-		return nil, errors.New("projectID and clipID are required")
-	}
-	if cleanMode != "polish_text" && cleanMode != "fix_unclear" {
-		return nil, fmt.Errorf("unsupported triage mode %q", mode)
-	}
-
-	capCtx, cancelCap, cleanupCap, err := a.registerCaptionRun(cleanProj, cleanClip)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanupCap()
-
-	p, err := svc.LoadProject(cleanProj)
-	if err != nil {
-		return nil, err
-	}
-	existing, err := a.EditorLoadClipCaptions(cleanProj, cleanClip)
-	if err != nil {
-		return nil, err
-	}
-	if len(existing) == 0 {
-		return nil, errors.New("no captions found for this clip to triage")
-	}
-	var targetClip *editor.ClipItem
-	for si := range p.Scenes {
-		for ci := range p.Scenes[si].Clips {
-			if p.Scenes[si].Clips[ci].ID == cleanClip {
-				cCopy := p.Scenes[si].Clips[ci]
-				targetClip = &cCopy
-				break
-			}
-		}
-		if targetClip != nil {
-			break
-		}
-	}
-	if targetClip == nil {
-		return nil, fmt.Errorf("clip %q not found in project", cleanClip)
-	}
-
-	cfg := a.settings.Get()
-	ag, _ := a.agents.Find(cfg.ActiveAgentID)
-	projectDir := svc.ProjectDir(cleanProj)
-	safeClip := strings.NewReplacer("/", "_", "\\", "_", ":", "_", "..", "_").Replace(cleanClip)
-	wavPath := filepath.Join(projectDir, "cache", "intel", safeClip+"_16k.wav")
-	aiWorkDir := filepath.Join(projectDir, "cache", "ai_turns")
-	capPath := filepath.Join(projectDir, "captions", safeClip+".json")
-
-	taskLabel := "Polish Hinglish Captions"
-	initDetail := "Polishing Hinglish spelling (text-only)..."
-	if cleanMode == "fix_unclear" {
-		taskLabel = "Fix Unclear Captions"
-		initDetail = "Extracting unclear audio windows..."
-	}
-
-	taskID, taskCtx := a.tasks.Start(capCtx, tasks.KindAgent, taskLabel, initDetail, cleanProj, "editor", -1, true)
-	go func() {
-		<-taskCtx.Done()
-		cancelCap()
-	}()
-
-	failTriage := func(tErr error) ([]clips.CaptionLine, error) {
-		if errors.Is(tErr, context.Canceled) || capCtx.Err() != nil {
-			a.tasks.Complete(taskID, "Caption triage canceled")
-			a.emitCaptionProgress(EditorCaptionProgressEvent{
-				ProjectID: cleanProj,
-				ClipID:    cleanClip,
-				Action:    cleanMode,
-				Phase:     "canceled",
-				LineCount: len(existing),
-				Detail:    "Caption triage canceled.",
-			})
-			return nil, context.Canceled
-		}
-		a.tasks.Fail(taskID, tErr)
-		a.emitCaptionProgress(EditorCaptionProgressEvent{
-			ProjectID: cleanProj,
-			ClipID:    cleanClip,
-			Action:    cleanMode,
-			Phase:     "error",
-			Detail:    "Caption triage failed: " + tErr.Error(),
-			Error:     tErr.Error(),
-		})
-		return nil, tErr
-	}
-
-	a.emitCaptionProgress(EditorCaptionProgressEvent{
-		ProjectID: cleanProj,
-		ClipID:    cleanClip,
-		Action:    cleanMode,
-		Phase:     "planning",
-		Detail:    initDetail,
-	})
-
-	opts := clips.TriageCaptionsOptions{
-		Lines:       existing,
-		MediaPath:   strings.TrimSpace(targetClip.SourcePath),
-		WAVPath:     wavPath,
-		AIWorkDir:   aiWorkDir,
-		BundleDir:   projectDir,
-		ClipID:      cleanClip,
-		Title:       targetClip.Label,
-		DurationSec: targetClip.DurationSec,
-		Language:    language,
-		Runner:      a.agentRunner,
-		Agent:       ag,
-		Model:       cfg.AgentModels[ag.ID],
-		LookPath:    a.lookPath,
-		OnProgress: func(phase, detail string, step, total int) {
-			a.tasks.UpdateProgress(taskID, -1, detail)
-			a.emitCaptionProgress(EditorCaptionProgressEvent{
-				ProjectID:  cleanProj,
-				ClipID:     cleanClip,
-				Action:     cleanMode,
-				Phase:      phase,
-				StepIndex:  step,
-				TotalSteps: total,
-				Detail:     detail,
-			})
-		},
-	}
-
-	var updated []clips.CaptionLine
-	var tErr error
-	if cleanMode == "fix_unclear" {
-		updated, tErr = clips.FixUnclearCaptionsWithAudio(capCtx, opts)
-	} else {
-		updated, tErr = clips.PolishCaptionsTextOnly(capCtx, opts)
-	}
-	if tErr != nil {
-		return failTriage(tErr)
-	}
-
-	if wErr := a.writeEditorCaptionsFile(cleanProj, cleanClip, capPath, updated); wErr != nil {
-		return failTriage(wErr)
-	}
-	a.commitEditorCaptionSideEffects(svc, cleanProj, projectDir, cleanClip, targetClip.DurationSec, p, updated)
-
-	doneMsg := fmt.Sprintf("Polished %d caption line(s).", len(updated))
-	if cleanMode == "fix_unclear" {
-		remainingUnclear := 0
-		for _, ln := range updated {
-			if ln.Unclear {
-				remainingUnclear++
-			}
-		}
-		doneMsg = fmt.Sprintf("Repaired unclear lines (%d unclear remaining).", remainingUnclear)
-	}
-	a.tasks.Complete(taskID, doneMsg)
-	a.emitCaptionProgress(EditorCaptionProgressEvent{
-		ProjectID:  cleanProj,
-		ClipID:     cleanClip,
-		Action:     cleanMode,
-		Phase:      "done",
-		StepIndex:  1,
-		TotalSteps: 1,
-		LineCount:  len(updated),
-		Lines:      updated,
-		Detail:     doneMsg,
-	})
-	return updated, nil
-}
-
-// EditorGenerateClipCaptions generates speech-synced captions directly from any local AI Editor clip
-// using the shared clips pipeline (vocal-tuned Whisper+VAD, optional Stage-2 Hinglish polish, and resume support).
-func (a *App) EditorGenerateClipCaptions(projectID, clipID, mode, language string, resume bool) ([]clips.CaptionLine, error) {
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return nil, err
-	}
-	cleanProj := strings.TrimSpace(projectID)
-	cleanClip := strings.TrimSpace(clipID)
-	if cleanProj == "" || cleanClip == "" {
-		return nil, errors.New("projectID and clipID are required")
-	}
-
-	capCtx, cancelCap, cleanupCap, err := a.registerCaptionRun(cleanProj, cleanClip)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanupCap()
-
-	p, err := svc.LoadProject(cleanProj)
-	if err != nil {
-		return nil, err
-	}
-	var targetClip *editor.ClipItem
-	for si := range p.Scenes {
-		for ci := range p.Scenes[si].Clips {
-			if p.Scenes[si].Clips[ci].ID == cleanClip {
-				cCopy := p.Scenes[si].Clips[ci]
-				targetClip = &cCopy
-				break
-			}
-		}
-		if targetClip != nil {
-			break
-		}
-	}
-	if targetClip == nil {
-		return nil, fmt.Errorf("clip %q not found in project", cleanClip)
-	}
-	srcPath := strings.TrimSpace(targetClip.SourcePath)
-	if srcPath == "" {
-		return nil, fmt.Errorf("source video path missing for clip %s", cleanClip)
-	}
-
-	tools := clips.DetectMediaTools(a.lookPath)
-	clipDur := targetClip.DurationSec
-	if clipDur <= 0 && tools.FFprobe != "" {
-		if meta, mErr := editor.ProbeClipMeta(capCtx, tools, srcPath); mErr == nil && meta.DurationSec > 0.1 {
-			clipDur = meta.DurationSec
-		}
-	}
-
-	cfg := a.settings.Get()
-	ag, _ := a.agents.Find(cfg.ActiveAgentID)
-	wst := a.GetWhisperStatus()
-	projectDir := svc.ProjectDir(cleanProj)
-	safeClip := strings.NewReplacer("/", "_", "\\", "_", ":", "_", "..", "_").Replace(cleanClip)
-	wavPath := filepath.Join(projectDir, "cache", "intel", safeClip+"_16k.wav")
-	aiWorkDir := filepath.Join(projectDir, "cache", "ai_turns")
-	capPath := filepath.Join(projectDir, "captions", safeClip+".json")
-
-	var cachedSilences []clips.AudioPeak
-	if cachedIntel, cErr := editor.LoadClipIntel(projectDir, cleanClip); cErr == nil {
-		if k, kErr := editor.BuildCacheKey(srcPath); kErr == nil && editor.IsIntelCacheValid(cachedIntel, k) && len(cachedIntel.Silences) > 0 {
-			for _, s := range cachedIntel.Silences {
-				cachedSilences = append(cachedSilences, clips.AudioPeak{StartSec: s.StartSec, EndSec: s.EndSec, Label: "silence"})
-			}
-		}
-	}
-
-	taskID, taskCtx := a.tasks.Start(capCtx, tasks.KindAgent, "Generate Captions", "Preparing audio...", cleanProj, "editor", -1, true)
-	go func() {
-		<-taskCtx.Done()
-		cancelCap()
-	}()
-
-	writeCaptionsFile := func(cleanLines []clips.CaptionLine) error {
-		return a.writeEditorCaptionsFile(cleanProj, cleanClip, capPath, cleanLines)
-	}
-	commitSideEffects := func(cleanLines []clips.CaptionLine) {
-		a.commitEditorCaptionSideEffects(svc, cleanProj, projectDir, cleanClip, clipDur, p, cleanLines)
-	}
-
-	failGen := func(gErr error, partial []clips.CaptionLine) ([]clips.CaptionLine, error) {
-		if errors.Is(gErr, context.Canceled) || capCtx.Err() != nil {
-			if len(partial) > 0 {
-				commitSideEffects(partial)
-			}
-			detail := "Caption generation canceled."
-			if len(partial) > 0 {
-				detail = fmt.Sprintf("Canceled (kept %d caption lines).", len(partial))
-			}
-			a.tasks.Complete(taskID, detail)
-			a.emitCaptionProgress(EditorCaptionProgressEvent{
-				ProjectID: cleanProj,
-				ClipID:    cleanClip,
-				Action:    "generate",
-				Phase:     "canceled",
-				LineCount: len(partial),
-				Lines:     partial,
-				Detail:    detail,
-			})
-			return partial, context.Canceled
-		}
-		a.tasks.Fail(taskID, gErr)
-		a.emitCaptionProgress(EditorCaptionProgressEvent{
-			ProjectID: cleanProj,
-			ClipID:    cleanClip,
-			Action:    "generate",
-			Phase:     "error",
-			Detail:    "Caption generation failed: " + gErr.Error(),
-			Error:     gErr.Error(),
-		})
-		return nil, gErr
-	}
-
-	var existingCaps []clips.CaptionLine
-	var resumeFromSec float64
-	if resume {
-		if loaded, lErr := a.EditorLoadClipCaptions(cleanProj, cleanClip); lErr == nil && len(loaded) > 0 {
-			lastEnd := loaded[len(loaded)-1].EndSec
-			if lastEnd > 0 && (clipDur <= 0 || lastEnd < clipDur-2.0) {
-				existingCaps = loaded
-				resumeFromSec = lastEnd
-			}
-		}
-	}
-
-	startedAt := time.Now().UTC().Format(time.RFC3339)
-	a.emitCaptionProgress(EditorCaptionProgressEvent{
-		ProjectID: cleanProj,
-		ClipID:    cleanClip,
-		Action:    "generate",
-		Phase:     "analyzing",
-		Stage:     "stage1",
-		Percent:   1,
-		StartedAt: startedAt,
-		Detail:    "Preparing audio...",
-	})
-
-	cleanMode := strings.ToLower(strings.TrimSpace(mode))
-	if cleanMode == "" {
-		cleanMode = "ai_only"
-	}
-	maxConc := 2
-	if cleanMode == "ai_only" {
-		maxConc = 0 // auto-size from runtime CPU/RAM capacity inside GenerateCaptionsForMediaFile
-	}
-
-	lines, meta, genErr := clips.GenerateCaptionsForMediaFile(capCtx, clips.MediaCaptionOptions{
-		MediaPath:           srcPath,
-		BaseDir:             a.baseDir,
-		WAVPath:             wavPath,
-		AIWorkDir:           aiWorkDir,
-		BundleDir:           projectDir,
-		ClipID:              cleanClip,
-		Title:               targetClip.Label,
-		DurationSec:         clipDur,
-		Mode:                cleanMode,
-		Language:            language,
-		WhisperStatus:       wst,
-		Runner:              a.agentRunner,
-		Agent:               ag,
-		Model:               cfg.AgentModels[ag.ID],
-		Effort:              cfg.AgentEffort,
-		IncludeVerification: false,
-		MaxConcurrency:      maxConc,
-		CachedSilences:      cachedSilences,
-		ResumeFromSec:       resumeFromSec,
-		ExistingLines:       existingCaps,
-		LookPath:            a.lookPath,
-		LockWAV:             func() func() { return a.lockClipWAV(cleanProj, cleanClip) },
-		OnPercent: func(pct float64, stage, phase, detail string, step, total int) {
-			if phase == "" {
-				phase = "analyzing"
-			}
-			a.tasks.UpdateProgress(taskID, int(math.Round(pct)), detail)
-			a.emitCaptionProgress(EditorCaptionProgressEvent{
-				ProjectID:  cleanProj,
-				ClipID:     cleanClip,
-				Action:     "generate",
-				Phase:      phase,
-				Stage:      stage,
-				Percent:    pct,
-				StartedAt:  startedAt,
-				StepIndex:  step,
-				TotalSteps: total,
-				Detail:     detail,
-			})
-		},
-		OnChunkReady: func(partialLines []clips.CaptionLine, doneChunks, totalChunks int) {
-			if len(partialLines) == 0 || capCtx.Err() != nil {
-				return
-			}
-			_ = writeCaptionsFile(partialLines)
-			a.emitCaptionProgress(EditorCaptionProgressEvent{
-				ProjectID:  cleanProj,
-				ClipID:     cleanClip,
-				Action:     "generate",
-				Phase:      "planning",
-				Stage:      "stage1",
-				StartedAt:  startedAt,
-				StepIndex:  doneChunks,
-				TotalSteps: totalChunks,
-				LineCount:  len(partialLines),
-				Lines:      partialLines,
-				Detail:     fmt.Sprintf("Chunk %d/%d ready (%d lines)...", doneChunks, totalChunks, len(partialLines)),
-			})
-		},
-	})
-	if genErr != nil {
-		return failGen(genErr, meta.PartialLines)
-	}
-
-	sanitized := clips.SanitizeCaptionLines(lines)
-	if err := writeCaptionsFile(sanitized); err != nil {
-		return failGen(err, meta.PartialLines)
-	}
-	commitSideEffects(sanitized)
-
-	a.tasks.Complete(taskID, fmt.Sprintf("Generated %d caption lines", len(sanitized)))
-	a.emitCaptionProgress(EditorCaptionProgressEvent{
-		ProjectID:  cleanProj,
-		ClipID:     cleanClip,
-		Action:     "generate",
-		Phase:      "done",
-		Stage:      "done",
-		Percent:    100,
-		StartedAt:  startedAt,
-		StepIndex:  meta.ChunkCount,
-		TotalSteps: meta.ChunkCount,
-		LineCount:  len(sanitized),
-		Lines:      sanitized,
-		Detail:     fmt.Sprintf("Generated %d caption lines.", len(sanitized)),
-	})
-	return sanitized, nil
-}
+// Caption CRUD, Whisper realignment, triage, and generation live in app_editor_captions_sync.go and app_editor_captions.go.
 
 // EditorProgressEvent streams live AI Director execution steps into the AI Pulse box.
 type EditorProgressEvent struct {
@@ -2804,11 +1968,19 @@ func buildEditorDirectorPromptFull(
 
 	b.WriteString("\n### Source Clips On Disk\n")
 	clipCount := 0
+	seqCursor := 0.0
 	for _, sc := range p.Scenes {
 		for _, c := range sc.Clips {
 			clipCount++
-			fmt.Fprintf(&b, "- Scene `%s` | Clip `%s` (%s) | origin=%s | dur=%.1fs | trim=%.1f-%.1fs | path=`%s`\n",
-				sc.Title, c.ID, c.Label, c.SourceOrigin, c.DurationSec, c.TrimStartSec, c.TrimEndSec, c.SourcePath)
+			trimS := math.Max(0, c.TrimStartSec)
+			trimE := c.TrimEndSec
+			if trimE <= trimS {
+				trimE = c.DurationSec
+			}
+			spanDur := math.Max(0, trimE-trimS)
+			fmt.Fprintf(&b, "- Scene `%s` | Clip #%d `%s` (%s) | origin=%s | tl=%.1fs-%.1fs | dur=%.1fs | trim=%.1f-%.1fs | path=`%s`\n",
+				sc.Title, clipCount, c.ID, c.Label, c.SourceOrigin, seqCursor, seqCursor+spanDur, c.DurationSec, c.TrimStartSec, c.TrimEndSec, c.SourcePath)
+			seqCursor += spanDur
 			capPath := filepath.Join(projectDir, "captions", c.ID+".json")
 			hasCapFile := false
 			if st, err := os.Stat(capPath); err == nil && st.Size() > 2 {
@@ -3039,31 +2211,6 @@ type EditorBriefTurnResult struct {
 	RenderedURL string              `json:"renderedUrl,omitempty"`
 	TaskID      string              `json:"taskId,omitempty"`
 	Pulse       EditorDirectorState `json:"pulse"`
-}
-
-// EditorCaptionProgressEvent streams decoupled live caption progress into the CC tab only.
-type EditorCaptionProgressEvent struct {
-	ProjectID  string              `json:"projectId"`
-	ClipID     string              `json:"clipId"`
-	Action     string              `json:"action"` // "generate" | "sync" | "polish_text" | "fix_unclear"
-	Phase      string              `json:"phase"`  // "analyzing" | "planning" | "done" | "error" | "canceled"
-	Stage      string              `json:"stage,omitempty"`
-	Percent    float64             `json:"percent,omitempty"`
-	StartedAt  string              `json:"startedAt,omitempty"`
-	Detail     string              `json:"detail"`
-	StepIndex  int                 `json:"stepIndex,omitempty"`
-	TotalSteps int                 `json:"totalSteps,omitempty"`
-	LineCount  int                 `json:"lineCount,omitempty"`
-	Lines      []clips.CaptionLine `json:"lines,omitempty"`
-	Error      string              `json:"error,omitempty"`
-	Timestamp  string              `json:"timestamp"`
-}
-
-func (a *App) emitCaptionProgress(ev EditorCaptionProgressEvent) {
-	if ev.Timestamp == "" {
-		ev.Timestamp = time.Now().UTC().Format(time.RFC3339)
-	}
-	a.emit("editor:caption-progress", ev)
 }
 
 func (a *App) emitEditorProgress(ev EditorProgressEvent) {
@@ -3786,340 +2933,4 @@ func (a *App) EditorLoadDirectorState(projectID string) EditorDirectorState {
 	return loadEditorDirectorState(svc, strings.TrimSpace(projectID))
 }
 
-// EditorExportProgressEvent streams live export progress to the frontend.
-type EditorExportProgressEvent struct {
-	ProjectID  string `json:"projectId"`
-	Stage      string `json:"stage"`
-	Percent    int    `json:"percent"`
-	Line       string `json:"line,omitempty"`
-	Status     string `json:"status"` // "running" | "done" | "error" | "canceled"
-	OutputPath string `json:"outputPath,omitempty"`
-	SRTPath    string `json:"srtPath,omitempty"`
-	FileSize   int64  `json:"fileSize,omitempty"`
-	Error      string `json:"error,omitempty"`
-}
-
-func computeExportDefaults(svc *editor.Service, cleanID string, version int) (*editor.ExportDefaults, error) {
-	p, err := svc.LoadProject(cleanID)
-	if err != nil {
-		return nil, err
-	}
-	if version <= 0 {
-		version = p.ActiveVersion
-	}
-	if version <= 0 {
-		version = 1
-	}
-	projectDir := svc.ProjectDir(cleanID)
-	clipCount := 0
-	hasCaptions := false
-	for _, sc := range p.Scenes {
-		for _, c := range sc.Clips {
-			clipCount++
-			capPath := filepath.Join(projectDir, "captions", c.ID+".json")
-			if st, sErr := os.Stat(capPath); sErr == nil && st.Size() > 2 {
-				hasCaptions = true
-			}
-		}
-	}
-	draftStatus := editor.InspectDraftStatus(projectDir, version)
-	hasDraft := false
-	var draftSize int64
-	if draftStatus.DraftPath != "" {
-		if st, sErr := os.Stat(draftStatus.DraftPath); sErr == nil && !st.IsDir() && st.Size() > 0 {
-			hasDraft = true
-			draftSize = st.Size()
-		}
-	}
-
-	canExport := clipCount > 0 || hasDraft || draftStatus.DriftPath != ""
-	disabledReason := ""
-	if !canExport {
-		disabledReason = "Add a clip or import a .drift project before exporting"
-	}
-
-	return &editor.ExportDefaults{
-		DefaultOutputPath: editor.DefaultExportPath(projectDir, &p, version),
-		HasDraft:          hasDraft,
-		DraftPath:         draftStatus.DraftPath,
-		DraftSizeBytes:    draftSize,
-		HasDriftProject:   draftStatus.DriftPath != "",
-		DriftPath:         draftStatus.DriftPath,
-		EditedManually:    draftStatus.EditedManually,
-		HasCaptions:       hasCaptions,
-		CanExport:         canExport,
-		DisabledReason:    disabledReason,
-		Aspect:            editor.NormalizeAspectRatio(string(p.Format)),
-		ClipCount:         clipCount,
-	}, nil
-}
-
-// EditorGetExportDefaults returns export readiness, default path, and caption/draft status for projectID.
-func (a *App) EditorGetExportDefaults(projectID string, version int) (*editor.ExportDefaults, error) {
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return nil, err
-	}
-	defs, err := computeExportDefaults(svc, strings.TrimSpace(projectID), version)
-	if err != nil {
-		return nil, err
-	}
-	if ds := a.EditorGetDriftStatus(); ds.Installed {
-		defs.PreferredCodec = ds.PreferredCodec
-	}
-	return defs, nil
-}
-
-// EditorPickExportPath opens a native Save As dialog for choosing the exported MP4 destination.
-func (a *App) EditorPickExportPath(projectID, currentPath string) (string, error) {
-	if a.saveFile == nil {
-		return "", errors.New("save dialog unavailable")
-	}
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return "", err
-	}
-	cleanID := strings.TrimSpace(projectID)
-	p, err := svc.LoadProject(cleanID)
-	if err != nil {
-		return "", err
-	}
-	defPath := strings.TrimSpace(currentPath)
-	if defPath == "" {
-		defPath = editor.DefaultExportPath(svc.ProjectDir(cleanID), &p, p.ActiveVersion)
-	}
-	defDir := filepath.Dir(defPath)
-	_ = os.MkdirAll(defDir, 0o755)
-	defName := filepath.Base(defPath)
-	chosen, err := a.saveFile("Export Video MP4", defDir, defName, []runtime.FileFilter{
-		{DisplayName: "MP4 Video (*.mp4)", Pattern: "*.mp4"},
-	})
-	if err != nil || strings.TrimSpace(chosen) == "" {
-		return "", err
-	}
-	clean := filepath.Clean(chosen)
-	if !strings.EqualFold(filepath.Ext(clean), ".mp4") {
-		clean += ".mp4"
-	}
-	return clean, nil
-}
-
-// EditorCancelExport cancels an in-progress export for projectID.
-func (a *App) EditorCancelExport(projectID string) error {
-	cleanID := strings.TrimSpace(projectID)
-	a.exportMu.Lock()
-	cancel := a.exportCancels[cleanID]
-	a.exportMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	return nil
-}
-
-// EditorExportVideo renders or copies the project video to opts.OutputPath with optional .srt captions.
-func (a *App) EditorExportVideo(projectID string, opts editor.ExportOptions) (*editor.ExportResult, error) {
-	svc, err := a.editorSvcForProject(projectID)
-	if err != nil {
-		return nil, err
-	}
-	cleanID := strings.TrimSpace(projectID)
-	p, err := svc.LoadProject(cleanID)
-	if err != nil {
-		return nil, err
-	}
-	ver := opts.Version
-	if ver <= 0 {
-		ver = p.ActiveVersion
-	}
-	if ver <= 0 {
-		ver = 1
-	}
-
-	defs, err := computeExportDefaults(svc, cleanID, ver)
-	if err != nil {
-		return nil, err
-	}
-	if !defs.CanExport {
-		return nil, errors.New(defs.DisabledReason)
-	}
-
-	// Guard against concurrent exports on the same project.
-	a.exportMu.Lock()
-	if a.exportCancels == nil {
-		a.exportCancels = make(map[string]context.CancelFunc)
-	}
-	if _, busy := a.exportCancels[cleanID]; busy {
-		a.exportMu.Unlock()
-		return nil, errors.New("an export is already in progress for this project")
-	}
-	exportCtx, cancelExport := context.WithCancel(a.baseCtx())
-	a.exportCancels[cleanID] = cancelExport
-	a.exportMu.Unlock()
-
-	defer func() {
-		cancelExport()
-		a.exportMu.Lock()
-		delete(a.exportCancels, cleanID)
-		a.exportMu.Unlock()
-	}()
-
-	projectDir := svc.ProjectDir(cleanID)
-	outPath := strings.TrimSpace(opts.OutputPath)
-	if outPath == "" {
-		outPath = defs.DefaultOutputPath
-	}
-	outPath = filepath.Clean(outPath)
-	if !strings.EqualFold(filepath.Ext(outPath), ".mp4") {
-		outPath += ".mp4"
-	}
-
-	engine := opts.Engine
-	if engine == "" {
-		engine = editor.EngineDrift
-	}
-	preset := opts.Preset
-	if preset == "" {
-		preset = editor.Preset1080p30
-	}
-	quality := opts.Quality
-	if quality == "" {
-		quality = editor.QualityBalanced
-	}
-
-	taskID, taskCtx := a.tasks.Start(exportCtx, tasks.KindAgent, "Exporting video", filepath.Base(outPath), cleanID, "editor", 5, true)
-	go func() {
-		<-taskCtx.Done()
-		cancelExport()
-	}()
-
-	emitProg := func(stage string, pct int, line, status, srtPath string, size int64, errStr string) {
-		a.tasks.UpdateProgress(taskID, pct, stage)
-		a.emit("editor:export-progress", EditorExportProgressEvent{
-			ProjectID:  cleanID,
-			Stage:      stage,
-			Percent:    pct,
-			Line:       line,
-			Status:     status,
-			OutputPath: outPath,
-			SRTPath:    srtPath,
-			FileSize:   size,
-			Error:      errStr,
-		})
-	}
-
-	emitProg("Preparing export...", 10, "", "running", "", 0, "")
-
-	width, height, fps := editor.ResolveExportDims(defs.Aspect, preset)
-
-	var exportErr error
-	switch engine {
-	case editor.EngineDraftCopy:
-		if !defs.HasDraft {
-			exportErr = errors.New("no rendered draft MP4 found for this version — build draft first")
-			break
-		}
-		if preset == editor.PresetSource {
-			emitProg("Copying draft MP4...", 60, "", "running", "", 0, "")
-			exportErr = editor.CopyFileAtomic(defs.DraftPath, outPath)
-		} else {
-			tools := clips.DetectMediaTools(a.lookPath)
-			emitProg(fmt.Sprintf("Transcoding %dx%d @ %dfps...", width, height, fps), 40, "", "running", "", 0, "")
-			exportErr = editor.TranscodeDraftFFmpeg(exportCtx, tools.FFmpeg, defs.DraftPath, outPath, width, height, fps, quality, func(line string) {
-				emitProg("Encoding...", 65, line, "running", "", 0, "")
-			})
-		}
-	case editor.EngineDrift:
-		driftStatus := a.EditorGetDriftStatus()
-		if !driftStatus.Installed {
-			exportErr = errors.New(driftStatus.Detail)
-			break
-		}
-		client, cErr := editor.StartDriftMCP(exportCtx, driftStatus.BinaryPath, projectDir)
-		if cErr != nil {
-			exportErr = cErr
-			break
-		}
-		if _, iErr := client.Initialize(exportCtx); iErr != nil {
-			client.Close()
-			exportErr = iErr
-			break
-		}
-		driftPath := editor.DriftVersionFile(projectDir, ver)
-		st := editor.InspectDraftStatus(projectDir, ver)
-		if st.DriftPath != "" && st.EditedManually {
-			emitProg("Opening manually edited .drift timeline...", 22, "", "running", "", 0, "")
-			exportErr = client.OpenProject(exportCtx, driftPath)
-		} else {
-			emitProg("Compiling .drift project...", 22, "", "running", "", 0, "")
-			_, exportErr = a.buildDriftProjectFile(svc, cleanID, projectDir, p, ver, driftStatus, client)
-		}
-		if exportErr == nil {
-			crf := 20
-			switch quality {
-			case editor.QualityFast:
-				crf = 24
-			case editor.QualityHigh:
-				crf = 16
-			}
-			expFPS := fps
-			expH := height
-			if preset == editor.PresetSource {
-				expFPS = 0
-				expH = 0
-			}
-			emitProg(fmt.Sprintf("GPU rendering %dx%d @ %dfps (%s)...", width, height, fps, driftStatus.PreferredCodec), 35, "", "running", "", 0, "")
-			exportErr = client.ExportMP4(exportCtx, outPath, driftStatus.PreferredCodec, "", crf, expFPS, expH, func(pct int, line string) {
-				overall := 35 + int(float64(pct)*0.55)
-				emitProg(fmt.Sprintf("GPU Encoding (%s) %d%%", driftStatus.PreferredCodec, pct), overall, line, "running", "", 0, "")
-			})
-		}
-		client.Close()
-	default:
-		exportErr = fmt.Errorf("unsupported export engine: %s", engine)
-	}
-
-	if exportErr != nil {
-		status := "error"
-		if errors.Is(exportErr, context.Canceled) {
-			status = "canceled"
-		}
-		a.tasks.Fail(taskID, exportErr)
-		emitProg("Export failed", -1, "", status, "", 0, exportErr.Error())
-		return nil, exportErr
-	}
-
-	var srtPath string
-	var srtLines int
-	if opts.ExportSRT {
-		emitProg("Writing .srt captions...", 92, "", "running", "", 0, "")
-		if srtText, cnt, sErr := editor.BuildProjectSRT(projectDir, &p, ver); sErr == nil && cnt > 0 && srtText != "" {
-			candSRT := strings.TrimSuffix(outPath, filepath.Ext(outPath)) + ".srt"
-			tmpSRT := candSRT + ".tmp"
-			if os.WriteFile(tmpSRT, []byte(srtText), 0o644) == nil && os.Rename(tmpSRT, candSRT) == nil {
-				srtPath = candSRT
-				srtLines = cnt
-			}
-		}
-	}
-
-	var sizeBytes int64
-	if info, stErr := os.Stat(outPath); stErr == nil {
-		sizeBytes = info.Size()
-	}
-
-	a.tasks.Complete(taskID, "Exported "+filepath.Base(outPath))
-	emitProg("Export complete", 100, "", "done", srtPath, sizeBytes, "")
-
-	return &editor.ExportResult{
-		OutputPath:    outPath,
-		FileSizeBytes: sizeBytes,
-		Width:         width,
-		Height:        height,
-		FPS:           fps,
-		Preset:        preset,
-		Quality:       quality,
-		SRTPath:       srtPath,
-		SRTLineCount:  srtLines,
-		Engine:        engine,
-	}, nil
-}
+// Export defaults, path picker, cancel, and MP4/SRT export live in app_editor_export.go.

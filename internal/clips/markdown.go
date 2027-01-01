@@ -157,7 +157,22 @@ func SanitizeCaptionLines(lines []CaptionLine) []CaptionLine {
 			cl.Speaker = strings.TrimSpace(cl.Speaker)
 		}
 		origText := strings.TrimSpace(cl.Text)
-		cl.Text = StripCaptionMetaTags(StripEmojisFromDialogue(cl.Text))
+		if cl.Multiline || (cl.Expression != nil && cl.Expression.Multiline) || strings.Contains(origText, "\n") {
+			rawParts := strings.Split(strings.ReplaceAll(origText, "\r\n", "\n"), "\n")
+			var cleanParts []string
+			for _, part := range rawParts {
+				cp := StripCaptionMetaTags(StripEmojisFromDialogue(part))
+				if cp != "" {
+					cleanParts = append(cleanParts, cp)
+				}
+			}
+			cl.Text = strings.Join(cleanParts, "\n")
+			if len(cleanParts) > 1 {
+				cl.Multiline = true
+			}
+		} else {
+			cl.Text = StripCaptionMetaTags(StripEmojisFromDialogue(cl.Text))
+		}
 		if cl.Text == "" {
 			continue
 		}

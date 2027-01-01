@@ -81,3 +81,43 @@ func InspectDraftStatus(projectDir string, version int) DraftStatus {
 	}
 	return st
 }
+
+// ManualDriftVersions returns the version numbers in p whose .drift file currently has EditedManually=true.
+func ManualDriftVersions(projectDir string, p Project) []int {
+	seen := map[int]bool{}
+	var out []int
+	add := func(ver int) {
+		if ver <= 0 {
+			ver = 1
+		}
+		if seen[ver] {
+			return
+		}
+		seen[ver] = true
+		if InspectDraftStatus(projectDir, ver).EditedManually {
+			out = append(out, ver)
+		}
+	}
+	if p.ActiveVersion > 0 {
+		add(p.ActiveVersion)
+	}
+	for _, vr := range p.Versions {
+		add(vr.Version)
+	}
+	return out
+}
+
+// PreserveManualDriftMtimes bumps the mtime of listed versions/v<N>.drift past any newly written metadata files
+// so background metadata saves (e.g. probed duration or intelStatus) do not clear EditedManually.
+func PreserveManualDriftMtimes(projectDir string, versions []int) {
+	if len(versions) == 0 {
+		return
+	}
+	future := time.Now().Add(time.Second)
+	for _, ver := range versions {
+		df := DriftVersionFile(projectDir, ver)
+		if info, err := os.Stat(df); err == nil && !info.IsDir() {
+			_ = os.Chtimes(df, future, future)
+		}
+	}
+}

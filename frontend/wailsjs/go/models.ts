@@ -799,6 +799,66 @@ export namespace clips {
 		    return a;
 		}
 	}
+	export class CaptionExpression {
+	    emotion?: string;
+	    rationale?: string;
+	    fontFamily?: string;
+	    fontWeight?: number;
+	    italic?: boolean;
+	    textCase?: string;
+	    pixelSize?: number;
+	    letterSpacing?: number;
+	    lineHeight?: number;
+	    color?: string;
+	    outlineColor?: string;
+	    outlineWidth?: number;
+	    shadowStyle?: string;
+	    shadowColor?: string;
+	    accentRule?: string;
+	    accentColor?: string;
+	    highlightPill?: boolean;
+	    highlightColor?: string;
+	    rotation?: number;
+	    scalePeak?: number;
+	    opacity?: number;
+	    yOffsetPct?: number;
+	    animIn?: string;
+	    animOut?: string;
+	    multiline?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CaptionExpression(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.emotion = source["emotion"];
+	        this.rationale = source["rationale"];
+	        this.fontFamily = source["fontFamily"];
+	        this.fontWeight = source["fontWeight"];
+	        this.italic = source["italic"];
+	        this.textCase = source["textCase"];
+	        this.pixelSize = source["pixelSize"];
+	        this.letterSpacing = source["letterSpacing"];
+	        this.lineHeight = source["lineHeight"];
+	        this.color = source["color"];
+	        this.outlineColor = source["outlineColor"];
+	        this.outlineWidth = source["outlineWidth"];
+	        this.shadowStyle = source["shadowStyle"];
+	        this.shadowColor = source["shadowColor"];
+	        this.accentRule = source["accentRule"];
+	        this.accentColor = source["accentColor"];
+	        this.highlightPill = source["highlightPill"];
+	        this.highlightColor = source["highlightColor"];
+	        this.rotation = source["rotation"];
+	        this.scalePeak = source["scalePeak"];
+	        this.opacity = source["opacity"];
+	        this.yOffsetPct = source["yOffsetPct"];
+	        this.animIn = source["animIn"];
+	        this.animOut = source["animOut"];
+	        this.multiline = source["multiline"];
+	    }
+	}
 	export class WordTiming {
 	    word: string;
 	    startSec: number;
@@ -829,6 +889,11 @@ export namespace clips {
 	    words?: WordTiming[];
 	    effect?: string;
 	    placement?: string;
+	    emotion?: string;
+	    multiline?: boolean;
+	    staticColor?: string;
+	    staticAccentColor?: string;
+	    expression?: CaptionExpression;
 	
 	    static createFrom(source: any = {}) {
 	        return new CaptionLine(source);
@@ -847,6 +912,11 @@ export namespace clips {
 	        this.words = this.convertValues(source["words"], WordTiming);
 	        this.effect = source["effect"];
 	        this.placement = source["placement"];
+	        this.emotion = source["emotion"];
+	        this.multiline = source["multiline"];
+	        this.staticColor = source["staticColor"];
+	        this.staticAccentColor = source["staticAccentColor"];
+	        this.expression = this.convertValues(source["expression"], CaptionExpression);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1635,6 +1705,32 @@ export namespace editor {
 		}
 	}
 	
+	export class CaptionBaseline {
+	    font?: string;
+	    primaryColor?: string;
+	    accentColor?: string;
+	    highlightRule?: string;
+	    highlightPill?: boolean;
+	    mainYPositionPct?: number;
+	    teammateColor?: string;
+	    teammateSide?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CaptionBaseline(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.font = source["font"];
+	        this.primaryColor = source["primaryColor"];
+	        this.accentColor = source["accentColor"];
+	        this.highlightRule = source["highlightRule"];
+	        this.highlightPill = source["highlightPill"];
+	        this.mainYPositionPct = source["mainYPositionPct"];
+	        this.teammateColor = source["teammateColor"];
+	        this.teammateSide = source["teammateSide"];
+	    }
+	}
 	export class CaptionStyle {
 	    font: string;
 	    wordsPerChunk: number[];
@@ -2150,6 +2246,7 @@ export namespace editor {
 	}
 	export class Note {
 	    id: string;
+	    clipId?: string;
 	    timestampSec: number;
 	    durationSec?: number;
 	    author: string;
@@ -2179,6 +2276,7 @@ export namespace editor {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
+	        this.clipId = source["clipId"];
 	        this.timestampSec = source["timestampSec"];
 	        this.durationSec = source["durationSec"];
 	        this.author = source["author"];
@@ -2352,6 +2450,7 @@ export namespace editor {
 	    brief: string;
 	    vibe: string;
 	    scope?: EditScope;
+	    captionBaseline?: CaptionBaseline;
 	    keepRanges?: TimeRange[];
 	    scenes: Scene[];
 	    styleMix: StyleMix;
@@ -2375,6 +2474,7 @@ export namespace editor {
 	        this.brief = source["brief"];
 	        this.vibe = source["vibe"];
 	        this.scope = this.convertValues(source["scope"], EditScope);
+	        this.captionBaseline = this.convertValues(source["captionBaseline"], CaptionBaseline);
 	        this.keepRanges = this.convertValues(source["keepRanges"], TimeRange);
 	        this.scenes = this.convertValues(source["scenes"], Scene);
 	        this.styleMix = this.convertValues(source["styleMix"], StyleMix);

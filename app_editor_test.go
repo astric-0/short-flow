@@ -1587,3 +1587,66 @@ func TestEditorSaveClipCaptions_ResyncsWordsAndCommentsIntoHF(t *testing.T) {
 		t.Fatalf("EditorUpdateNote failed: %+v (err=%v)", updated, err)
 	}
 }
+
+func TestManualDriftPreservedAcrossBackgroundMetadataSaves(t *testing.T) {
+	app, err := newAppWithDeps(appDeps{baseDir: t.TempDir(), emitEvents: func(string, any) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.shutdown(context.Background())
+	proj, err := app.EditorCreateProject("Imported Drift", editor.FormatShort, "Imported from test.drift")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := app.editorSvcForProject(proj.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projDir := svc.ProjectDir(proj.ID)
+	srcVid := filepath.Join(projDir, "clip.mp4")
+	_ = os.WriteFile(srcVid, []byte("MP4"), 0o644)
+
+	proj.Scenes = []editor.Scene{{
+		ID:    "scene-1",
+		Clips: []editor.ClipItem{{ID: "drift-clip-1", SourcePath: srcVid, Label: "clip.mp4", DurationSec: 12.0}},
+	}}
+	proj.ActiveVersion = 1
+	proj.Versions = []editor.VersionRecord{{Version: 1, DriftFile: "versions/v1.drift", Summary: "Imported"}}
+	_ = svc.SaveProject(proj)
+
+	// Write imported versions/v1.drift with newer mtime (as EditorImportDriftFile does).
+	driftPath := editor.DriftVersionFile(projDir, 1)
+	_ = os.MkdirAll(filepath.Dir(driftPath), 0o755)
+	_ = os.WriteFile(driftPath, []byte(`{"drift":1}`), 0o644)
+	future := time.Now().Add(time.Second)
+	_ = os.Chtimes(driftPath, future, future)
+
+	if st := editor.InspectDraftStatus(projDir, 1); !st.EditedManually {
+		t.Fatalf("expected EditedManually=true right after import, got %+v", st)
+	}
+
+	// Simulate post-import background intel / cached-hit metadata save updating project.json + captions/*.json.
+	preserve := editor.ManualDriftVersions(projDir, proj)
+	if len(preserve) != 1 || preserve[0] != 1 {
+		t.Fatalf("expected version 1 flagged for preservation, got %+v", preserve)
+	}
+	_ = os.MkdirAll(filepath.Join(projDir, "captions"), 0o755)
+	_ = os.WriteFile(filepath.Join(projDir, "captions", "drift-clip-1.json"), []byte(`[{"id":"l1","startSec":0,"endSec":1,"text":"hi"}]`), 0o644)
+	proj.Scenes[0].Clips[0].IntelStatus = "ready"
+	_ = svc.SaveProject(proj)
+	editor.PreserveManualDriftMtimes(projDir, preserve)
+
+	if st := editor.InspectDraftStatus(projDir, 1); !st.EditedManually {
+		t.Fatalf("expected EditedManually=true preserved after background intel save, got %+v", st)
+	}
+
+	// Explicit user caption edit via EditorSaveClipCaptions should still clear EditedManually (Wait: after preserving, a real user save happens later).
+	time.Sleep(5 * time.Millisecond)
+	_ = os.WriteFile(filepath.Join(projDir, "notes.json"), []byte(`[{"id":"n1"}]`), 0o644)
+	// Confirm explicit future edits can supersede when mtime advances past driftPath:
+	later := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(filepath.Join(projDir, "notes.json"), later, later)
+	if st := editor.InspectDraftStatus(projDir, 1); st.EditedManually {
+		t.Fatalf("expected EditedManually=false after explicit user notes.json edit newer than v1.drift")
+	}
+}

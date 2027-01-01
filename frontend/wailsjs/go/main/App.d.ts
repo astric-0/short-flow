@@ -113,6 +113,10 @@ export function EditorExportVideo(arg1:string,arg2:editor.ExportOptions):Promise
 
 export function EditorGenerateClipCaptions(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean):Promise<Array<clips.CaptionLine>>;
 
+export function EditorGenerateClipCaptionsEx(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean,arg6:boolean,arg7:boolean):Promise<Array<clips.CaptionLine>>;
+
+export function EditorGenerateCommentsForClip(arg1:string,arg2:string):Promise<Array<editor.Note>>;
+
 export function EditorGetAssetVault(arg1:boolean):Promise<Array<editor.VaultAsset>>;
 
 export function EditorGetBGM(arg1:string):Promise<editor.BGMConfig>;
@@ -174,6 +178,8 @@ export function EditorPullFromDrift(arg1:string,arg2:number):Promise<number>;
 export function EditorRealignClipCaptions(arg1:string,arg2:string,arg3:string):Promise<Array<clips.CaptionLine>>;
 
 export function EditorRecordLearning(arg1:editor.LearningEntry):Promise<void>;
+
+export function EditorRegenerateLineExpression(arg1:string,arg2:string,arg3:string):Promise<Array<clips.CaptionLine>>;
 
 export function EditorRegisterLocalMedia(arg1:string):Promise<string>;
 

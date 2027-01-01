@@ -10,30 +10,39 @@ import (
 
 // SyncCaption is a normalized caption cue backed by captions/<clipId>.json.
 type SyncCaption struct {
-	ID        string             `json:"id,omitempty"`
-	StartSec  float64            `json:"startSec"`
-	EndSec    float64            `json:"endSec"`
-	Text      string             `json:"text"`
-	Speaker   string             `json:"speaker,omitempty"`
-	Words     []clips.WordTiming `json:"words,omitempty"`
-	Effect    string             `json:"effect,omitempty"`
-	Placement string             `json:"placement,omitempty"`
+	ID                string                   `json:"id,omitempty"`
+	StartSec          float64                  `json:"startSec"`
+	EndSec            float64                  `json:"endSec"`
+	Text              string                   `json:"text"`
+	Speaker           string                   `json:"speaker,omitempty"`
+	Words             []clips.WordTiming       `json:"words,omitempty"`
+	Effect            string                   `json:"effect,omitempty"`
+	Placement         string                   `json:"placement,omitempty"`
+	Emotion           string                   `json:"emotion,omitempty"`
+	Multiline         bool                     `json:"multiline,omitempty"`
+	StaticColor       string                   `json:"staticColor,omitempty"`
+	StaticAccentColor string                   `json:"staticAccentColor,omitempty"`
+	Expression        *clips.CaptionExpression `json:"expression,omitempty"`
 }
 
 // CaptionChunk represents one compact 2-4 word display chunk derived from a SyncCaption.
 type CaptionChunk struct {
-	LineID    string
-	Speaker   string
-	Effect    string
-	Placement string
-	StartSec  float64
-	EndSec    float64
-	Text      string
-	Tier      int
-	TotalTier int
-	CenterX   *float64
-	CenterY   *float64
-	Rotation  *float64
+	LineID            string
+	Speaker           string
+	Effect            string
+	Placement         string
+	StaticColor       string
+	StaticAccentColor string
+	Multiline         bool
+	Expression        *clips.CaptionExpression
+	StartSec          float64
+	EndSec            float64
+	Text              string
+	Tier              int
+	TotalTier         int
+	CenterX           *float64
+	CenterY           *float64
+	Rotation          *float64
 }
 
 var (
@@ -164,29 +173,8 @@ func MapCaptionsToAppliedCuts(lines []SyncCaption, cuts []TimeRange) []SyncCapti
 	return out
 }
 
-func hasRepeatedLetterRun(s string, minRun int) bool {
-	var prev rune
-	run := 0
-	for _, r := range strings.ToLower(s) {
-		if r >= 'a' && r <= 'z' {
-			if r == prev {
-				run++
-				if run >= minRun {
-					return true
-				}
-			} else {
-				prev = r
-				run = 1
-			}
-		} else {
-			prev = 0
-			run = 0
-		}
-	}
-	return false
-}
-
-// DetectAutoCaptionEffect deterministically detects dramatic kinetic effects when Effect is empty.
+// DetectAutoCaptionEffect deterministically detects explicit countdown cues when Effect is empty.
+// Emotional emphasis effects (whisper, slam, scream_escalate) should be driven by AI/audio energy rather than punctuation guesses.
 func DetectAutoCaptionEffect(text string) string {
 	clean := strings.TrimSpace(text)
 	if clean == "" {
@@ -195,20 +183,62 @@ func DetectAutoCaptionEffect(text string) string {
 	if countdownSeqRe.MatchString(clean) {
 		return "countdown"
 	}
-	counts := map[string]int{}
-	for _, raw := range strings.Fields(strings.ToLower(clean)) {
-		tok := strings.Trim(raw, ".,!?;:\"'()-")
-		if len(tok) >= 3 {
-			counts[tok]++
-			if counts[tok] >= 3 {
-				return "repeat_scatter"
-			}
-		}
-	}
-	if len([]rune(clean)) <= 22 && (hasRepeatedLetterRun(clean, 3) || strings.Contains(clean, "?!") || (clean == strings.ToUpper(clean) && strings.Contains(clean, "!"))) {
-		return "scream_escalate"
-	}
 	return ""
+}
+
+// ShiftCaptionsToTimeline shifts clip-local captions [trimStart..trimEnd] onto sequential timeline [seqStart..].
+func ShiftCaptionsToTimeline(lines []SyncCaption, seqStart, trimStart, trimEnd float64) []SyncCaption {
+	if len(lines) == 0 {
+		return nil
+	}
+	clipDur := trimEnd - trimStart
+	if clipDur <= 0 {
+		return nil
+	}
+	seqEnd := seqStart + clipDur
+	out := make([]SyncCaption, 0, len(lines))
+	for _, ln := range lines {
+		ns := seqStart + (ln.StartSec - trimStart)
+		ne := seqStart + (ln.EndSec - trimStart)
+		if ne <= seqStart+0.02 || ns >= seqEnd-0.02 {
+			continue
+		}
+		if ns < seqStart {
+			ns = seqStart
+		}
+		if ne > seqEnd {
+			ne = seqEnd
+		}
+		if ne <= ns+0.02 {
+			continue
+		}
+		cp := ln
+		cp.StartSec = math.Round(ns*1000) / 1000
+		cp.EndSec = math.Round(ne*1000) / 1000
+		if len(ln.Words) > 0 {
+			mw := make([]clips.WordTiming, 0, len(ln.Words))
+			for _, w := range ln.Words {
+				ws := seqStart + (w.StartSec - trimStart)
+				we := seqStart + (w.EndSec - trimStart)
+				if we <= seqStart+0.01 || ws >= seqEnd-0.01 {
+					continue
+				}
+				if ws < seqStart {
+					ws = seqStart
+				}
+				if we > seqEnd {
+					we = seqEnd
+				}
+				cw := w
+				cw.StartSec = math.Round(ws*1000) / 1000
+				cw.EndSec = math.Round(we*1000) / 1000
+				mw = append(mw, cw)
+			}
+			cp.Words = mw
+		}
+		out = append(out, cp)
+	}
+	return out
 }
 
 // ChunkCaptionWords splits a caption line into snappy minWords..maxWords chunks using word-level timings,
@@ -248,23 +278,33 @@ func ChunkCaptionWords(ln SyncCaption, minWords, maxWords int, leadSec float64) 
 		speaker = "You"
 	}
 	effect := strings.TrimSpace(ln.Effect)
-	if effect == "" {
+	if effect == "" && ln.Expression == nil {
 		effect = DetectAutoCaptionEffect(cleanText)
 	}
 
-	if len(words) <= maxWords {
+	// Preserve intentional multiline or expressive hotspot lines intact rather than flattening newlines.
+	isMultiline := ln.Multiline || strings.Contains(cleanText, "\n") || (ln.Expression != nil && ln.Expression.Multiline)
+	if isMultiline || (ln.Expression != nil && len(words) <= maxWords+2) || len(words) <= maxWords {
 		s := math.Max(0, words[0].StartSec-leadSec)
 		e := math.Max(s+0.20, words[len(words)-1].EndSec)
+		txt := strings.Join(joinWords(words), " ")
+		if isMultiline {
+			txt = cleanText
+		}
 		return []CaptionChunk{{
-			LineID:    ln.ID,
-			Speaker:   speaker,
-			Effect:    effect,
-			Placement: ln.Placement,
-			StartSec:  math.Round(s*1000) / 1000,
-			EndSec:    math.Round(e*1000) / 1000,
-			Text:      strings.Join(joinWords(words), " "),
-			Tier:      0,
-			TotalTier: 1,
+			LineID:            ln.ID,
+			Speaker:           speaker,
+			Effect:            effect,
+			Placement:         ln.Placement,
+			StaticColor:       ln.StaticColor,
+			StaticAccentColor: ln.StaticAccentColor,
+			Multiline:         isMultiline,
+			Expression:        ln.Expression,
+			StartSec:          math.Round(s*1000) / 1000,
+			EndSec:            math.Round(e*1000) / 1000,
+			Text:              txt,
+			Tier:              0,
+			TotalTier:         1,
 		}}
 	}
 
@@ -298,15 +338,18 @@ func ChunkCaptionWords(ln SyncCaption, minWords, maxWords int, leadSec float64) 
 		s := math.Max(0, ch[0].StartSec-leadSec)
 		e := math.Max(s+0.20, ch[len(ch)-1].EndSec)
 		out = append(out, CaptionChunk{
-			LineID:    ln.ID,
-			Speaker:   speaker,
-			Effect:    effect,
-			Placement: ln.Placement,
-			StartSec:  math.Round(s*1000) / 1000,
-			EndSec:    math.Round(e*1000) / 1000,
-			Text:      strings.Join(joinWords(ch), " "),
-			Tier:      idx,
-			TotalTier: len(rawChunks),
+			LineID:            ln.ID,
+			Speaker:           speaker,
+			Effect:            effect,
+			Placement:         ln.Placement,
+			StaticColor:       ln.StaticColor,
+			StaticAccentColor: ln.StaticAccentColor,
+			Expression:        ln.Expression,
+			StartSec:          math.Round(s*1000) / 1000,
+			EndSec:            math.Round(e*1000) / 1000,
+			Text:              strings.Join(joinWords(ch), " "),
+			Tier:              idx,
+			TotalTier:         len(rawChunks),
 		})
 	}
 	return out
