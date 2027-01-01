@@ -1525,6 +1525,34 @@ export interface ClipWordTiming {
   confidence?: number;
 }
 
+export interface CaptionExpression {
+  emotion?: string;
+  rationale?: string;
+  fontFamily?: string;
+  fontWeight?: number;
+  italic?: boolean;
+  textCase?: string;
+  pixelSize?: number;
+  letterSpacing?: number;
+  lineHeight?: number;
+  color?: string;
+  outlineColor?: string;
+  outlineWidth?: number;
+  shadowStyle?: string;
+  shadowColor?: string;
+  accentRule?: string;
+  accentColor?: string;
+  highlightPill?: boolean;
+  highlightColor?: string;
+  rotation?: number;
+  scalePeak?: number;
+  opacity?: number;
+  yOffsetPct?: number;
+  animIn?: string;
+  animOut?: string;
+  multiline?: boolean;
+}
+
 export interface ClipCaptionLine {
   id: string;
   startSec: number;
@@ -1537,6 +1565,11 @@ export interface ClipCaptionLine {
   words?: ClipWordTiming[];
   effect?: string;
   placement?: string;
+  emotion?: string;
+  multiline?: boolean;
+  staticColor?: string;
+  staticAccentColor?: string;
+  expression?: CaptionExpression | null;
 }
 
 export interface ClipItem {
@@ -1861,6 +1894,7 @@ export interface EditorScene {
 
 export interface EditorNote {
   id: string;
+  clipId?: string;
   timestampSec: number;
   durationSec?: number;
   author: string;
@@ -1976,6 +2010,17 @@ export interface EditorEditScope {
   bgm: boolean;
 }
 
+export interface EditorCaptionBaseline {
+  font?: string;
+  primaryColor?: string;
+  accentColor?: string;
+  highlightRule?: string; // 'karaoke' | 'firstWord' | 'none'
+  highlightPill?: boolean;
+  mainYPositionPct?: number;
+  teammateColor?: string;
+  teammateSide?: string; // 'sides' | 'off'
+}
+
 export interface EditorProject {
   id: string;
   title: string;
@@ -1984,6 +2029,7 @@ export interface EditorProject {
   brief: string;
   vibe: string;
   scope?: EditorEditScope;
+  captionBaseline?: EditorCaptionBaseline;
   scenes: EditorScene[];
   styleMix: EditorStyleMix;
   activeVersion: number;

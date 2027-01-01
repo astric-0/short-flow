@@ -725,6 +725,35 @@ export const api = {
     resume = false
   ): Promise<ClipCaptionLine[]> =>
     getApp().EditorGenerateClipCaptions(projectId, clipId, mode, language, resume),
+  editorGenerateClipCaptionsEx: (
+    projectId: string,
+    clipId: string,
+    mode: string,
+    language: string,
+    resume = false,
+    expressive = true,
+    generateComments = true
+  ): Promise<ClipCaptionLine[]> =>
+    getApp().EditorGenerateClipCaptionsEx(
+      projectId,
+      clipId,
+      mode,
+      language,
+      resume,
+      expressive,
+      generateComments
+    ),
+  editorGenerateCommentsForClip: (
+    projectId: string,
+    clipId: string
+  ): Promise<EditorNote[]> =>
+    getApp().EditorGenerateCommentsForClip(projectId, clipId),
+  editorRegenerateLineExpression: (
+    projectId: string,
+    clipId: string,
+    lineId: string
+  ): Promise<ClipCaptionLine[]> =>
+    getApp().EditorRegenerateLineExpression(projectId, clipId, lineId),
   editorCancelClipCaptions: (projectId: string, clipId: string): Promise<void> =>
     getApp().EditorCancelClipCaptions(projectId, clipId),
   editorTriageClipCaptions: (

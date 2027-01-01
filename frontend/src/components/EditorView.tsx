@@ -4,12 +4,11 @@ import { api, onWailsEvent } from '../api';
 import type {
   AssetItem,
   AssetsScanState,
-  ClipCaptionLine,
   ClipsScanState,
   EditorBGMConfig,
   EditorBGMHistoryItem,
   EditorBGMSuggestion,
-  EditorCaptionProgressEvent,
+  EditorCaptionBaseline,
   EditorChatMessage,
   EditorChatOption,
   EditorClipItem,
@@ -58,8 +57,10 @@ import { NewProjectModal, SelectiveClipsImportModal } from './editor/EditorModal
 import { EditorExportModal } from './editor/EditorExportModal';
 import { EditorAssetSwapModal } from './editor/EditorAssetSwapModal';
 import { useAudioAudition } from './editor/useAudioAudition';
+import { useEditorCaptions } from './editor/useEditorCaptions';
 
 interface EditorViewProps {
+  isActive?: boolean;
   assets?: AssetsScanState;
   clipsScan?: ClipsScanState;
   onRefreshMergedAssets: () => Promise<void>;
@@ -73,6 +74,7 @@ interface EditorViewProps {
 }
 
 export function EditorView({
+  isActive = true,
   assets,
   clipsScan,
   onRefreshMergedAssets,
@@ -119,8 +121,6 @@ export function EditorView({
   const [draftStatus, setDraftStatus] = useState<EditorDraftStatus | null>(null);
   const [clipPreviewUrl, setClipPreviewUrl] = useState('');
   const [clipPreviewErr, setClipPreviewErr] = useState('');
-  const [clipCaptions, setClipCaptions] = useState<ClipCaptionLine[]>([]);
-  const [captionProgressByClip, setCaptionProgressByClip] = useState<Record<string, EditorCaptionProgressEvent>>({});
   const [whisperStatus, setWhisperStatus] = useState<WhisperStatus | null>(null);
 
   const [videoDuration, setVideoDuration] = useState(0);
@@ -196,10 +196,29 @@ export function EditorView({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const prevChatLenRef = useRef(0);
+  const prevChatProjRef = useRef<string | undefined>(undefined);
+  const { stop: stopAudition } = audition;
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatMsgs.length]);
+    if (isActive) return;
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+    stopAudition();
+  }, [isActive, stopAudition]);
+
+  useEffect(() => {
+    const projId = activeProject?.id;
+    const projChanged = prevChatProjRef.current !== projId;
+    const appended = chatMsgs.length > prevChatLenRef.current;
+    prevChatProjRef.current = projId;
+    prevChatLenRef.current = chatMsgs.length;
+    if (!isActive || rightTab !== 'chat') return;
+    if (projChanged || appended) {
+      chatEndRef.current?.scrollIntoView({ behavior: projChanged ? 'auto' : 'smooth' });
+    }
+  }, [chatMsgs.length, activeProject?.id, isActive, rightTab]);
 
   useEffect(() => {
     return onWailsEvent<EditorProgressEvent>('shortflow:editor-progress', (ev) => {
@@ -269,6 +288,29 @@ export function EditorView({
     }
     return activeProject.scenes?.[0]?.clips?.[0];
   }, [activeProject, selectedClipId]);
+
+  const {
+    clipCaptions,
+    setClipCaptions,
+    captionProgressByClip,
+    setCaptionProgressByClip,
+    handleSaveClipCaptions,
+    handleRealignClipCaptions,
+    handleGenerateClipCaptions,
+    handleCancelClipCaptions,
+    handleGenerateCommentsForClip,
+    handleRegenerateLineExpression,
+    handleTriageClipCaptions,
+  } = useEditorCaptions({
+    activeProject,
+    activeClip,
+    activeVersion,
+    setActiveProject,
+    setDraftStatus,
+    setNotes,
+    setStatusMsg,
+    setErrorMsg,
+  });
 
   // Auto-reset live context dismissal when the selected clip changes.
   useEffect(() => {
@@ -410,21 +452,6 @@ export function EditorView({
       cancelled = true;
     };
   }, [activeProject?.id, activeClip?.id, activeClip?.sourcePath]);
-
-  // Subscribe to decoupled CC progress stream (`editor:caption-progress`) and stream partial chunks live
-  useEffect(() => {
-    return onWailsEvent<EditorCaptionProgressEvent>('editor:caption-progress', (ev) => {
-      if (!ev || !ev.clipId) return;
-      if (activeProject?.id && ev.projectId && ev.projectId !== activeProject.id) return;
-      setCaptionProgressByClip((prev) => ({ ...prev, [ev.clipId]: ev }));
-      if (ev.clipId === activeClip?.id && Array.isArray(ev.lines)) {
-        setClipCaptions(ev.lines);
-      }
-      if (ev.phase === 'canceled' && ev.clipId === activeClip?.id) {
-        setStatusMsg(ev.detail || 'Caption generation canceled');
-      }
-    });
-  }, [activeProject?.id, activeClip?.id]);
 
   // Resolve loopback preview URLs for any image/GIF attachments in notes + pending note attachment
   useEffect(() => {
@@ -891,6 +918,12 @@ export function EditorView({
   }, [activeClip?.id]);
 
   useEffect(() => {
+    if (isActive) return;
+    auditionRangeRef.current = null;
+    setAuditionLineKey('');
+  }, [isActive]);
+
+  useEffect(() => {
     if (!auditionLineKey) return undefined;
     let raf = 0;
     const poll = () => {
@@ -1084,6 +1117,16 @@ export function EditorView({
     setDraftStatus(dStatus);
   };
 
+  const handleUpdateCaptionBaseline = async (nextBaseline: EditorCaptionBaseline) => {
+    if (!activeProject) return;
+    await saveProject(
+      { ...activeProject, captionBaseline: nextBaseline },
+      'Updated Static Caption Baseline'
+    );
+    const dStatus = await api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null);
+    setDraftStatus(dStatus);
+  };
+
   const handleRemoveBGMHistoryItem = async (id: string) => {
     if (!activeProject) return;
     try {
@@ -1091,216 +1134,6 @@ export function EditorView({
       setBgmHistory(Array.isArray(next) ? next : []);
     } catch (err: any) {
       setErrorMsg(err?.message || String(err));
-    }
-  };
-
-  const handleSaveClipCaptions = async (lines: ClipCaptionLine[]) => {
-    if (!activeProject || !activeClip) return;
-    try {
-      await api.editorSaveClipCaptions(activeProject.id, activeClip.id, lines);
-      const reloaded = await api.editorLoadClipCaptions(activeProject.id, activeClip.id);
-      setClipCaptions(Array.isArray(reloaded) ? reloaded : lines);
-      const dStatus = await api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null);
-      setDraftStatus(dStatus);
-      setStatusMsg('Saved captions');
-    } catch (err: any) {
-      setErrorMsg(err?.message || String(err));
-    }
-  };
-
-  const handleRealignClipCaptions = async (language = 'hinglish') => {
-    if (!activeProject || !activeClip) return;
-    const clipId = activeClip.id;
-    setErrorMsg('');
-    setCaptionProgressByClip((prev) => ({
-      ...prev,
-      [clipId]: {
-        projectId: activeProject.id,
-        clipId,
-        action: 'sync',
-        phase: 'analyzing',
-        stage: 'sync',
-        percent: 2,
-        startedAt: new Date().toISOString(),
-        detail: 'Extracting audio for timing sync...',
-        timestamp: new Date().toISOString(),
-      },
-    }));
-    try {
-      const aligned = await api.editorRealignClipCaptions(activeProject.id, clipId, language);
-      if (Array.isArray(aligned)) {
-        setClipCaptions(aligned);
-      }
-      const dStatus = await api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null);
-      setDraftStatus(dStatus);
-      setStatusMsg('Synced caption word timings to Whisper audio.');
-    } catch (err: any) {
-      const msg = err?.message || String(err);
-      if (/cancel/i.test(msg)) {
-        setStatusMsg('Caption timing sync canceled');
-      } else {
-        setErrorMsg(msg);
-        setCaptionProgressByClip((prev) => ({
-          ...prev,
-          [clipId]: {
-            projectId: activeProject.id,
-            clipId,
-            action: 'sync',
-            phase: 'error',
-            detail: msg,
-            error: msg,
-            timestamp: new Date().toISOString(),
-          },
-        }));
-      }
-    }
-  };
-
-  const handleGenerateClipCaptions = async (mode: string, language: string, resume = false) => {
-    if (!activeProject || !activeClip) return;
-    const clipId = activeClip.id;
-    setErrorMsg('');
-    setCaptionProgressByClip((prev) => ({
-      ...prev,
-      [clipId]: {
-        projectId: activeProject.id,
-        clipId,
-        action: 'generate',
-        phase: 'analyzing',
-        stage: 'stage1',
-        percent: 1,
-        startedAt: new Date().toISOString(),
-        detail: resume ? 'Resuming remaining captions...' : 'Starting caption generation...',
-        timestamp: new Date().toISOString(),
-      },
-    }));
-    try {
-      const generated = await api.editorGenerateClipCaptions(
-        activeProject.id,
-        clipId,
-        mode,
-        language,
-        resume
-      );
-      if (Array.isArray(generated)) {
-        setClipCaptions(generated);
-      }
-      const [fresh, dStatus] = await Promise.all([
-        api.editorLoadProject(activeProject.id).catch(() => null),
-        api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null),
-      ]);
-      if (fresh) setActiveProject(fresh);
-      setDraftStatus(dStatus);
-      setStatusMsg(`Generated ${generated?.length ?? 0} caption line(s)`);
-    } catch (err: any) {
-      const msg = err?.message || String(err);
-      if (/cancel/i.test(msg)) {
-        const [reloaded, fresh, dStatus] = await Promise.all([
-          api.editorLoadClipCaptions(activeProject.id, clipId).catch(() => null),
-          api.editorLoadProject(activeProject.id).catch(() => null),
-          api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null),
-        ]);
-        if (Array.isArray(reloaded)) setClipCaptions(reloaded);
-        if (fresh) setActiveProject(fresh);
-        setDraftStatus(dStatus);
-        const keptCount = Array.isArray(reloaded) ? reloaded.length : 0;
-        setStatusMsg(
-          keptCount > 0
-            ? `Caption generation canceled (kept ${keptCount} lines)`
-            : 'Caption generation canceled'
-        );
-      } else {
-        setErrorMsg(msg);
-        setCaptionProgressByClip((prev) => ({
-          ...prev,
-          [clipId]: {
-            projectId: activeProject.id,
-            clipId,
-            action: 'generate',
-            phase: 'error',
-            detail: msg,
-            error: msg,
-            timestamp: new Date().toISOString(),
-          },
-        }));
-      }
-    }
-  };
-
-  const handleCancelClipCaptions = async () => {
-    if (!activeProject || !activeClip) return;
-    try {
-      await api.editorCancelClipCaptions(activeProject.id, activeClip.id);
-    } catch (err: any) {
-      setErrorMsg(err?.message || String(err));
-    }
-  };
-
-  const handleTriageClipCaptions = async (mode: string, language: string) => {
-    if (!activeProject || !activeClip) return;
-    const clipId = activeClip.id;
-    setErrorMsg('');
-    setCaptionProgressByClip((prev) => ({
-      ...prev,
-      [clipId]: {
-        projectId: activeProject.id,
-        clipId,
-        action: mode,
-        phase: 'planning',
-        detail:
-          mode === 'fix_unclear'
-            ? 'Extracting unclear audio windows...'
-            : 'Polishing Hinglish spelling (text-only)...',
-        timestamp: new Date().toISOString(),
-      },
-    }));
-    try {
-      const updated = await api.editorTriageClipCaptions(
-        activeProject.id,
-        clipId,
-        mode,
-        language
-      );
-      if (Array.isArray(updated)) {
-        setClipCaptions(updated);
-      }
-      const [fresh, dStatus] = await Promise.all([
-        api.editorLoadProject(activeProject.id).catch(() => null),
-        api.editorGetDraftStatus(activeProject.id, activeVersion).catch(() => null),
-      ]);
-      if (fresh) setActiveProject(fresh);
-      setDraftStatus(dStatus);
-      if (mode === 'fix_unclear') {
-        const rem = (updated ?? []).filter((ln) => ln.unclear).length;
-        setStatusMsg(
-          rem === 0
-            ? 'Repaired unclear captions'
-            : `Repaired unclear captions (${rem} unclear remaining)`
-        );
-      } else {
-        setStatusMsg(`Polished ${updated?.length ?? 0} caption line(s)`);
-      }
-    } catch (err: any) {
-      const msg = err?.message || String(err);
-      if (/cancel/i.test(msg)) {
-        const reloaded = await api.editorLoadClipCaptions(activeProject.id, clipId).catch(() => null);
-        if (Array.isArray(reloaded)) setClipCaptions(reloaded);
-        setStatusMsg('Caption triage canceled');
-      } else {
-        setErrorMsg(msg);
-        setCaptionProgressByClip((prev) => ({
-          ...prev,
-          [clipId]: {
-            projectId: activeProject.id,
-            clipId,
-            action: mode,
-            phase: 'error',
-            detail: msg,
-            error: msg,
-            timestamp: new Date().toISOString(),
-          },
-        }));
-      }
     }
   };
 
@@ -1763,6 +1596,7 @@ export function EditorView({
             activeProject={activeProject}
             scope={activeScope}
             onUpdateScope={handleUpdateScope}
+            onUpdateCaptionBaseline={handleUpdateCaptionBaseline}
             activeClip={activeClip}
             activeVersion={activeVersion}
             versionNumbers={versionNumbers}
@@ -1811,6 +1645,8 @@ export function EditorView({
             onSaveClipCaptions={handleSaveClipCaptions}
             onRealignClipCaptions={handleRealignClipCaptions}
             onGenerateClipCaptions={handleGenerateClipCaptions}
+            onGenerateCommentsForClip={handleGenerateCommentsForClip}
+            onRegenerateLineExpression={handleRegenerateLineExpression}
             onCancelClipCaptions={handleCancelClipCaptions}
             onTriageClipCaptions={handleTriageClipCaptions}
             auditionLineKey={auditionLineKey}
@@ -1874,6 +1710,7 @@ export function EditorView({
         style={hideCenter ? undefined : { width: layout.rightW }}
       >
         <EditorPreviewPane
+          isActive={isActive}
           activeProject={activeProject}
           activeClip={activeClip}
           activeVersion={activeVersion}

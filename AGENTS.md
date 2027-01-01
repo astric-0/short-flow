@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Authoritative engineering guide for AI coding agents and developers working on **ShortFlow (`SHOW`)**.  
-Reflects the architecture, conventions, boundaries, UI design language, and hard-won lessons through **`v0.12.0` (`SHOW-13`)**.
+Reflects the architecture, conventions, boundaries, UI design language, and hard-won lessons through **`v0.12.3` + `SHOW-17` (CutWire Drift migration)** on `main`.
 
 ---
 
@@ -14,12 +14,12 @@ Reflects the architecture, conventions, boundaries, UI design language, and hard
 3. **Assets Library 2-Way Sync:** Recursive nested category sync with quiet `drafts/` gateway, cascading modes + explicit `2-Way` child overrides, batch categorization, and Universal Preview.
 4. **Clips Studio:** `yt-dlp` / `ffmpeg` / `ffprobe` / `whisper.cpp` local clip extraction, emoji-free spoken dialogue captions (`CaptionLine.Emojis` separated), downloads tab, and AI scout turns.
 5. **AI Studio (3-Pane):** Runtime protocol (`shortflow-studio`) with live AI Pulse (`understands` / `doing` / `next`), asset explorer, blueprint canvas, and dedicated workflow skills (`go-live-prep`, `packaging-only`, `thumbnail-only`).
-6. **AI Editor v1 → v2 (Kinocut 2.4.0 + HyperFrames Studio + Video Understanding & Blueprint):**
+6. **AI Editor v2 (CutWire Drift GPU MCP + Video Understanding & Blueprint + Project Hub):**
+   - Lands on **Project Hub** (`EditorProjectHub.tsx`: `New Project`, `Open .drift`, Open Project Folder, recent projects) instead of auto-opening the previous conversation.
    - Modular 3-pane + collapsible bottom Storyboard editor with dual-profile (`landscape`/`portrait`) resizable handles, aspect ratio presets (`16:9`, `9:16`, `4:3`, `3:4`, `1:1`, Custom), **Edit Scope** category toggles (`Cuts`, `Captions`, `Comments`, `Memes`, `Zooms`, `SFX`, `BGM`), and 4-level Humor Dial (`4=Roast`).
    - Video understanding & **Blueprint Board** (`EditorBlueprintBoard.tsx`, `blueprint.go`): automated FFmpeg audio peaks/silence + contact sheets (`intel.go`), `Vault` meme/GIF matching + transparent cutout caching (`vault.go`, `gif_cutout.go`), non-overlapping comment lanes (`comment_layout.go`), Incompetech BGM catalog + envelope mixing (`bgm_*.go`), and disabled-by-scope Blueprint state.
    - Speech-synced captions (`internal/clips/`): `ai_only` (`AI Audio (Hinglish)`) default with runtime CPU/RAM capacity scaling (`hwcap*.go`), vocal-conditioned Whisper + Silero VAD (`-vt 0.30`, `-mc 64`, `-pp`, `#4046` token-rebase guard), adaptive silence alignment (`align.go`), surgical unclear repair (`captions_triage.go`), 1-click line audition, `Continue from MM:SS` resume, and collapsible CC Search & Replace.
-   - Declarative **Kinocut 2.4.0** rendering (`versions/v<N>.workflow.json`) and **HyperFrames Studio** (`@hyperframes/studio` + `@hyperframes/studio-server` proxy + `export.go` presets).
-   - Zero-token **hybrid two-way sync** between JSON project state (`project.json`, `captions/*.json`, `notes.json`, `bgm.json`) and HyperFrames (`cache/hf/index.html`).
+   - Deterministic **CutWire Drift** compilation (`drift_compiler.go`, `cuts.go` → `versions/v<N>.drift`) rendered on demand via headless isolated Drift MCP (`drift.go`, `export.go`) with hardware GPU codec selection (`h264_nvenc` / `h264_amf` / `h264_qsv`), **Open in Drift** desktop handoff, and two-way `Pull` (`EditorPullFromDrift`).
 7. **Notes, Skills Sync & Skill Studio:** Local/Drive creator notes, cross-agent skill pack maintenance, and in-app skill authoring.
 8. **GitHub Releases Self-Updater:** Verified PE `MZ` + `SHA-256` binary updates respecting Windows `SingleInstanceLock`.
 
@@ -30,10 +30,10 @@ Reflects the architecture, conventions, boundaries, UI design language, and hard
 ### Root Go Entry & Wails Bindings
 | File | Purpose |
 |---|---|
-| `main.go` | Wails v2 frameless window (`1180x760`, min `900x600`), `SingleInstanceLock` (`short-flow-astric-0-single-instance`), `//go:embed all:frontend/dist` (`var assets embed.FS`), `AssetServer.Handler: app.studioProxyHandler()` |
-| `app.go` | `var AppVersion = "0.12.0"` (bumped per release), core `App` struct, lifecycle (`startup`/`shutdown`), bootstrap, Shorts pipeline, OBS, Assets (`assetsync` alias), updater, window controls |
+| `main.go` | Wails v2 frameless window (`1180x760`, min `900x600`), `SingleInstanceLock` (`short-flow-astric-0-single-instance`), `//go:embed all:frontend/dist` (`var assets embed.FS`) |
+| `app.go` | `var AppVersion = "0.12.3"` (bumped per release), core `App` struct, lifecycle (`startup`/`shutdown`), bootstrap, Shorts pipeline, OBS, Assets (`assetsync` alias), updater, window controls |
 | `app_clips.go` | Clips Studio bindings (scout, download, transcribe, Whisper install, local clips) |
-| `app_editor.go` | AI Editor bindings (`Editor*Project*`, `EditorRenderVersion`, `EditorSendBriefTurn`, `Editor*HyperFrames*`, `EditorSyncHyperFrames`, `EditorPullHyperFrames`, BGM, notes, styles, Kinocut status) |
+| `app_editor.go`, `app_editor_captions.go`, `app_editor_captions_sync.go`, `app_editor_export.go` | AI Editor bindings (`Editor*Project*`, `EditorGetDefaultProjectsDir`, `EditorCreateProjectAt`, `EditorOpenProjectFolder`, `EditorImportDriftFile`, `EditorGetDriftStatus`, `EditorPickDriftBinary`, `EditorOpenInDrift`, `EditorPullFromDrift`, `EditorRenderVersion`, `EditorSendBriefTurn`, BGM, notes, styles), caption sync/triage/generation/expressive passes (`app_editor_captions*.go`), and MP4/SRT export (`app_editor_export.go`) |
 | `app_notes.go` | Notes bindings |
 | `app_skills.go` | Skills Sync bindings |
 | `app_skillstudio.go` | Skill Studio authoring bindings |
@@ -46,9 +46,9 @@ Reflects the architecture, conventions, boundaries, UI design language, and hard
 | `internal/ai/` | Agent-agnostic CLI/ACP runner (`stdin` prompt, `CREATE_NO_WINDOW`, process-tree kill, live NDJSON step events, passive watcher) |
 | `internal/assets/` | Recursive Assets scan, `drafts/` inbox, cascading pins + `PinTwoWay` (`"2way"`), `MoveItemsToCategory`, `PreparePreview` |
 | `internal/cache/` | Bounded LRU cache (`cache/<short-slug>/` & `cache/assets_preview/`) keyed on `(fileId, modTime, sizeBytes)` |
-| `internal/clips/` | `yt-dlp` auth/downloads, `ffmpeg`/`ffprobe`, `whisper.cpp` + Silero VAD installer & vocal prep, pure-dialogue captions (`captions_gen.go`, `captions_triage.go`, `align.go`), runtime CPU/RAM capacity scaling (`hwcap*.go`), downloads tab, and AI scout turns |
+| `internal/clips/` | `yt-dlp` auth/downloads, `ffmpeg`/`ffprobe`, `whisper.cpp` + Silero VAD installer & vocal prep, pure-dialogue captions (`captions_gen.go`, `captions_triage.go`, `align.go`, `caption_expr_json.go`), runtime CPU/RAM capacity scaling (`hwcap*.go`), downloads tab, and AI scout turns |
 | `internal/drive/` | `Client` interface, Google Drive v3 client, loopback PKCE OAuth (`client_secret.json`) |
-| `internal/editor/` | Modular AI Editor backend: `types.go`, `service.go`, `drafts.go`, `index.go`, `state_files.go`, `styles.go`, `kinocut.go`, `hyperframes.go`, `intel.go`, `blueprint.go`, `vault.go`, `gif_cutout.go`, `comment_layout.go`, `bgm_catalog.go`, `bgm_envelope.go`, `bgm_history.go`, `export.go`, `hidecmd_*.go` |
+| `internal/editor/` | Modular AI Editor backend: `types.go`, `service.go`, `drafts.go`, `index.go`, `state_files.go`, `styles.go`, `drift.go`, `drift_compiler.go`, `drift_overlays.go`, `drift_pull.go`, `drift_bgm.go`, `drift_captions.go`, `caption_expressive.go`, `moment_clip.go`, `cuts.go`, `intel.go`, `blueprint.go`, `vault.go`, `gif_cutout.go`, `comment_layout.go`, `bgm_catalog.go`, `bgm_envelope.go`, `bgm_history.go`, `export.go`, `hidecmd_*.go` |
 | `internal/logs/` | Daily file logger |
 | `internal/media/` | Loopback `127.0.0.1:0` HTTP `206` Range server (`http.ServeContent`), per-launch token, MIME fallbacks (`RegisterSafe("editor", key, outPath)`) |
 | `internal/notes/` | Local/Drive creator notes cards, sections, copy blocks, images |
@@ -66,10 +66,9 @@ Reflects the architecture, conventions, boundaries, UI design language, and hard
 ### Sidecar, Skills & Frontend
 | Path | Purpose |
 |---|---|
-| `studio-server/server.mjs` | Local Node.js (`@hono/node-server` + `hono` + `@hyperframes/studio-server` + `@hyperframes/core/compiler`) sidecar serving embedded `<StudioApp />` API routes, `/api/runtime.js`, bare `GET /api/projects/:id/files`, and `studio-http.log` diagnostics. **Loaded from disk at runtime** (JS-only changes require restarting the app, not recompiling Go). |
-| `studio-server/photopea.mjs`, `photopea-shim.mjs` | Persistent Photopea HTTP/WebSocket + StreamableHTTP `/mcp` daemon (`photopea.mjs`) and `agy` stdio-to-HTTP shim (`photopea-shim.mjs`). **Loaded from disk at runtime.** |
+| `studio-server/photopea.mjs`, `photopea-shim.mjs` | Persistent Photopea HTTP/WebSocket + StreamableHTTP `/mcp` daemon (`photopea.mjs`) and `agy` stdio-to-HTTP shim (`photopea-shim.mjs`). `package.json` currently has zero npm dependencies; embedded via `studio-server/embed.go` and **loaded from disk at runtime** (JS-only edits require restarting the app, not recompiling Go). |
 | `skills/` | `embed.go` (`//go:embed`) bundles updater-managed `SKILL.md` files for `short-flow`, `short-flow-channel-audit`, `short-flow-skill-maintainer`, `short-flow-asset-organizer`, `shortflow-studio`, `shortflow-go-live-prep`, `shortflow-packaging-only`, `shortflow-thumbnail-only`, and `shortflow-ai-editor`, plus seed-once `short-flow/channel-profile.md`. |
-| `frontend/src/` | React 19 + TypeScript + Tailwind v4 UI: `api.ts`, `types.ts`, `style.css`, `hooks/useVideoScrubKeys.ts`, `wailsjs/` (generated by `wails generate module`), and modular `components/` (including `StudioPhotopeaHost.tsx`, `studioRoles.ts`, and `components/editor/{EditorAssetSwapModal,EditorBlueprintBoard,EditorExportModal,EditorMediaBin,EditorModals,EditorPreviewPane,EditorPulse,EditorRightPane,EditorStoryboard,EditorTopBar,helpers,useAudioAudition,useEditorLayout}`) |
+| `frontend/src/` | React 19 + TypeScript + Tailwind v4 UI: `api.ts`, `types.ts`, `style.css`, `hooks/useVideoScrubKeys.ts`, `wailsjs/` (generated by `wails generate module`), and modular `components/` (including `StudioPhotopeaHost.tsx`, `studioRoles.ts`, and `components/editor/{EditorAssetSwapModal,EditorBlueprintBoard,EditorCaptionBaselineBar,EditorCaptionGenPanel,EditorCaptionLineCard,EditorCaptionSearchBar,EditorCaptionTab,EditorChatTab,EditorExportModal,EditorMediaBin,EditorModals,EditorMusicTab,EditorPreviewPane,EditorProjectHub,EditorPulse,EditorRightPane,EditorStoryboard,EditorTopBar,EditorTweaksTab,helpers,useAudioAudition,useEditorCaptions,useEditorLayout}`) |
 | `SPEC.md` | Authoritative technical architecture & persistence specification |
 
 ---
@@ -92,9 +91,10 @@ Always use **Windows PowerShell 5.1 syntax**: use **`npm.cmd`** (not `npm`) and 
   ```
 - **Build production Windows executable** (bump `AppVersion` in `app.go` and match `-ldflags`):
   ```powershell
-  Set-Location C:\Code\short-flow; wails build -s -trimpath -ldflags "-X main.AppVersion=0.12.0"
+  Set-Location C:\Code\short-flow; wails build -s -trimpath -ldflags "-X main.AppVersion=0.12.3"
   ```
-- **Install/update `studio-server` dependencies** (if `studio-server/package.json` changes):
+- **CutWire Drift local runtime:** `EditorGetDriftStatus` resolves `DriftBinaryPath` from `settings.json`, `PATH`, or standard Windows install directories (`Program Files\Drift\drift.exe`, `%LOCALAPPDATA%\Programs\Drift\drift.exe`, `Program Files (x86)\Drift\drift.exe`).
+- **Update `studio-server` dependencies** (only if `studio-server/package.json` adds npm dependencies; currently empty):
   ```powershell
   Set-Location C:\Code\short-flow\studio-server; npm.cmd install
   ```
@@ -111,15 +111,14 @@ Always use **Windows PowerShell 5.1 syntax**: use **`npm.cmd`** (not `npm`) and 
 ### Process & Transport Boundaries
 - **Wails IPC:** Strictly for small JSON RPC metadata, state updates, and commands (`Editor*`, `Studio*`, `Clips*`, etc.). **Never** stream video/audio/image blobs over Wails IPC.
 - **Loopback Media Server (`internal/media`):** Streams all draft `.mp4`, source clips, audio, fonts, and PDFs via `127.0.0.1:0` HTTP `206` Range requests (`a.media.RegisterSafe("editor", key, outPath)`).
-- **Wails `AssetServer.Handler` Proxy (`/api/*`):** `StudioManager.ProxyHandler()` reverse-proxies `/api/*` same-origin from `http://wails.localhost` to the active local `@hyperframes/studio-server` Node sidecar (`127.0.0.1:<ephemeral-port>`).
-  - **Why not `<iframe>` to `hyperframes preview`?** `hyperframes preview` enforces `SameSite=Strict`, `CSP: frame-ancestors 'self'`, and `X-Frame-Options: SAMEORIGIN`, which blocks cross-site embedding inside `http://wails.localhost`. Never try to strip or bypass those security headers — use the embedded `@hyperframes/studio` + `/api/*` proxy architecture.
+- **CutWire Drift MCP Bridge (`internal/editor/drift.go`):** Spawns headless isolated `drift --headless --mcp-stdio --isolated-session` subprocesses over JSON-RPC stdio (no HTTP/WebView iframe proxy; `main.go` serves `frontend/dist` directly).
 
 ### Local Persistence vs Google Drive Sync
 - **Never store secrets in Drive:** `client_secret.json` and `token.json` live strictly under `%LOCALAPPDATA%\short-flow\oauth\`.
 - **Never sync cache directories to Drive:**
   - `<ShortsProject>/cache/`
   - `<ClipsProject>/cache/`
-  - `<EditorProject>/cache/` (including `cache/hf/`, `cache/hf/media/`, `cache/v*_draft.mp4`, `cache/ai_turns/`)
+  - `<EditorProject>/cache/` (including `cache/v*_draft.mp4`, `cache/ai_turns/`)
 - **Updater-managed vs User-owned files:**
   - App updates **may** overwrite bundled `SKILL.md` files under `%LOCALAPPDATA%\short-flow\skill\`.
   - App updates **must never** overwrite user-owned state:
@@ -144,53 +143,32 @@ Always use **Windows PowerShell 5.1 syntax**: use **`npm.cmd`** (not `npm`) and 
 - **Route destructive file removals safely** through `sync2way.MoveToRecycleBin` (Windows Recycle Bin) or Drive Trash; check `sync2way.IsFileWriteLocked` before mutating local files; roll back local moves if the remote Drive op fails.
 - **Reuse shared components (DRY):** Extend `internal/sync2way`, `FolderMappingCard.tsx`, `FolderPinPill.tsx`, and `OBSModals.tsx` rather than duplicating sync UI/logic.
 - **Keep spoken dialogue emoji-free** in Clips Studio (`clips.SanitizeCaptionLines` / `StripEmojisFromDialogue`); keep emojis in `CaptionLine.Emojis`.
-- **Validate AI-generated JSON before overwriting files** (e.g., `validateWorkflowSpecJSON` in `app_editor.go`).
-- **Keep AI Director prompts token-efficient:** trim chat history window, use compact single-line schema examples, and never ask the LLM to write HTML/CSS that Go can generate deterministically.
+- **Keep AI Editor JSON as the single source of truth (`project.json`, `captions/*.json`, `notes.json`, `bgm.json`):** Compile deterministically to `versions/v<N>.drift` via `CompileToDrift`, and only build/render `.drift` drafts on explicit user action (`Build` / `Export` — AI chat turns must never auto-trigger renders).
+- **Keep AI Director prompts token-efficient:** trim chat history window and let Go handle deterministic Drift timeline/caption/cut compilation (`drift_compiler.go`, `cuts.go`).
 
 ### Don't
 - **Never** hard-delete user files in sync workflows or run destructive shell commands against user data.
 - **Never** render `.svg` assets via `dangerouslySetInnerHTML` — always use `<img src={...} />`.
 - **Never** render raw AI chat text with `dangerouslySetInnerHTML` — use pure-React `<ChatMarkdown />`.
-- **Never** mount standalone `@hyperframes/studio` components (`Timeline`, `TimelineToolbar`, `PropertyPanel`) outside `<StudioApp />` (`StudioShellProvider` is not exported by `@hyperframes/studio`).
+- **Never** drop the base video track when AI notes/captions are edited — always resolve timeline source segments through `cuts.go` / `buildCutPlan`.
 - **Never** break the `SingleInstanceLock` mutex (`short-flow-astric-0-single-instance`) during self-updates (`apply-update.ps1` must wait for PID exit before swapping).
-- **Never** pass Kinocut receipt paths outside `versions/` (e.g. `..\cache\...` fails with `unsafe_workflow_source`).
-- **Never** assume `cmd.Process != nil` in Go means a sidecar is alive — always track process exit with a `cmd.Wait()` goroutine and actively probe the port.
+- **Never** assume `cmd.Process != nil` in Go means a subprocess is alive — always track process exit with a `cmd.Wait()` goroutine (`doneCh` in `drift.go`, Photopea manager) and drain pipes cleanly.
 
 ---
 
-## 6. AI Editor, Kinocut 2.4.0 & HyperFrames Studio Details
+## 6. AI Editor & CutWire Drift Architecture (`SHOW-17`)
 
-### Kinocut 2.4.0 Rules (`internal/editor/kinocut.go` & `app_editor.go`)
-- Runs in compact 18-tool MCP mode: `uvx --from kinocut==2.4.0 kino --mcp`.
-- Always invoke `workflow-render` with:
-  - `cwd = <projectDir>/versions`
-  - Global `--overwrite` placed **before** `workflow-render` (prevents `output_exists` on re-render)
-  - Explicit `--spec <file>` and `--resume <receiptPath>` (not positional / bare `--resume`)
-  - Relative `--save-receipt v<N>.receipt.json` strictly inside `versions/` (never `..\cache\...`)
-- Parse failures via `ReadReceiptFailure(receiptAbs)`.
-- Always include a compact valid `schema_version: 1` `workflowSpec` example in `buildEditorDirectorPrompt` and validate with `validateWorkflowSpecJSON` (rejects literal `"<key>"` placeholders and malformed objects before overwriting `versions/v<N>.workflow.json`).
-
-### HyperFrames Studio (`internal/editor/hyperframes.go` & `studio-server/server.mjs`)
-- **Full-viewport tab only:** `<StudioApp />` lives in `EditorView.tsx` under `workspaceMode === 'hyperframes'`, hiding `EditorMediaBin`, `EditorRightPane`, `EditorStoryboard`, and their drag handles. `EditorPreviewPane.tsx`'s button switches to the full workspace tab instead of rendering Studio in a cramped aspect-ratio box.
-- **Exact package alignment:** Keep `@hyperframes/core`, `@hyperframes/studio`, and `@hyperframes/studio-server` on matching versions (`0.10.68`).
-- **Critical `/api/*` prefix stripping in `studio-server/server.mjs`:**
-  - Do **NOT** use `app.route('/api', studioApi)`. Inside `@hyperframes/studio-server`, `serveTokenPreviewPaths` splits `url.pathname` and checks **`segments[4]`** for `~<token>`. An extra `/api` prefix shifts it to `segments[5]` and breaks every preview iframe with **`404`**, leaving Preview at `00:00 / 00:00` and Timeline empty.
-  - Always use `app.all('/api/*', ...)` and strip `/api` from `url.pathname` before calling `studioApi.fetch(req)`.
-- **Runtime & files routes in `server.mjs`:**
-  - Serve `node_modules/@hyperframes/core/dist/hyperframe.runtime.iife.js` at `GET /api/runtime.js` (otherwise `window.__timelines` is `undefined` and preview throws `TypeError: cannot set properties of undefined (setting 'main')`).
-  - Expose bare `GET /api/projects/:id/files` returning `{ files: [...] }` (excluding `node_modules`, `.git`, `.hyperframes`, `.thumbnails`).
-  - Import `bundleToSingleHtml` from `@hyperframes/core/compiler` (not `@hyperframes/core`), and spread `options` after defaults so `stampHfIds` is preserved.
-- **`StudioManager` liveness (`internal/editor/hyperframes.go`):**
-  - `waitDone` goroutine clears `m.cmd`, `m.activeDir`, `m.activePort` on exit and prevents double `cmd.Wait()`.
-  - Keep draining `stdout` after reading `HF_STUDIO_PORT=` so the pipe never fills/blocks.
-  - `Start()` polls `probeStudioPort(port)` (`GET /api/projects` returning HTTP `200`) before returning `previewUrl: "/api"`; `Status()` and reuse checks verify liveness.
-- **Zero-token Hybrid Two-Way Sync (`SyncHyperFramesHybrid` / `PullHyperFramesNotes`):**
-  - **Forward (Go):** Runs on `EditorSyncHyperFrames`, auto-sync (debounced 350 ms on `hfClipSignature` change while Studio tab is open), and automatically after every successful `EditorRenderVersion`.
-    - Track 0 (`data-sf-kind="draft"` or `"clip"`): stages rendered `draft_v<N>.mp4` if available, else raw clips with trims. **Always include `data-has-audio="true"`** on `<video>` tags (required by `hyperframes lint`).
-    - Track 1 (`data-sf-kind="caption"`): parses `.ass` `Dialogue:` lines referenced by `versions/v<N>.workflow.json` (`FindWorkflowASSPath` / `ParseASSDialogues`), else falls back to `captions/<clipId>.json`.
-    - Track 2 (`data-sf-kind="note"`): **only** renders intentional visual overlay kinds (`overlay`, `hook`, `meme`). Never dump AI status/debug notes onto the canvas.
-  - **Reverse (Go):** `EditorPullHyperFrames` reads edited `data-sf-kind="note"` text and `data-start` from `cache/hf/index.html` back into `notes.json` (`Service.SaveNotes`). Triggered manually via **`Pull Edits`** and silently when exiting Studio back to AI Editor.
-- **Diagnostics:** `studio-server/server.mjs` appends HTTP status, method, path, timing, `Host`, and `Sec-Fetch-Site` to `<projectDir>/cache/hf/studio-http.log`. Check this first whenever WebView2 shows a blank preview (`Devtools: false` in production builds).
+### Headless Drift MCP & Compiler (`internal/editor/drift.go`, `drift_compiler.go`, `drift_pull.go`, `drift_bgm.go`, `drift_captions.go`, `cuts.go`)
+- **Subprocess contract:** `StartDriftMCP` launches `drift --headless --mcp-stdio --isolated-session` with `applyHideWindow(cmd)` and a single `cmd.Wait()` goroutine closing `doneCh` + failing pending RPCs on exit.
+- **Capability probing:** `DetectDrift` (`DriftRecommendedVersion = "0.9.4"`) caches `(binPath, size, modTime)` for 5 minutes and calls `list_export_options` to pick hardware H.264 encoders first: `h264_nvenc` → `h264_amf` → `h264_qsv` → fallback `h264`.
+- **Deterministic `.drift` build (`CompileToDrift`):**
+  - Resolves aspect ratio & even canvas dimensions (`ResolveDriftCanvasDims`) and groups timeline mutations via `MCPClient.Apply(ctx, ops, atomic, history)`.
+  - Uses `cuts.go` caption chunking (`SyncCaption` → compact 2–4 word `CaptionChunk` cues), sequential multi-clip `buildCutPlan` (`KeepRanges` mapped across combined sequential clip spans), `drift_captions.go` (static baseline with color-only word highlight + dedicated `whisper`/`countdown`/non-jitter emphasis), and `drift_bgm.go` (multi-act `BGM.Segments` + `StartOffsetSec` trims).
+  - Compiles scoped `Vault` GIF/meme overlays, transparent cutout assets (`gif_cutout.go`), non-overlapping comment lanes (`comment_layout.go`), and ducked BGM (`bgm_envelope.go`).
+- **Manual render & two-way Pull:**
+  - `EditorSendBriefTurn` updates project JSON state (`project.json`, `captions/*.json`, `notes.json`, `bgm.json`) without auto-rendering; users click **Build** (`EditorRenderVersion`) or **Export** (`EditorExportVideo`) when ready.
+  - **Open in Drift** (`EditorOpenInDrift`) launches `versions/v<N>.drift` in the CutWire Drift desktop app; **Pull** (`EditorPullFromDrift`) extracts user edits back into ShortFlow.
+- **Project Hub landing (`EditorProjectHub.tsx`):** Entering AI Editor lands on the Project Hub (`New Project`, `Open .drift`, `Open Project Folder`, recent projects) rather than reopening the last chat session automatically.
 
 ---
 
@@ -240,10 +218,10 @@ Apply these patterns across all studio panes so dense workflows stay calm, scann
 ## 8. Known Gotchas & Verification Checklist
 
 ### Known Gotchas
+- **CutWire Drift `0.9.4` `inspect()` schema:** `inspect({clips:true, detail:true})` reports `tracks[].clips` as an integer count and stores clip objects in `tracks[].items[]` (using `duration`, `textContent`, `inPoint`, `outPoint`, `path`, `sourceDuration`). Both `PullDriftEdits` and `EditorImportDriftFile` decode `tracks[].items[]` via `internal/editor/drift_pull.go`.
 - **`whisper.cpp` installer (`internal/clips/whisper.go`):** Always `defer cancel()` (never call `cancel()` before decoding `resp.Body`). `ggml-org/whisper.cpp` now publishes prebuilt Windows zips only on `bXXXX` prereleases, so scan `/releases?per_page=15` via `pickWhisperReleaseAsset`.
-- **Production WebView2 DevTools:** `wails build` runs with `Devtools: false`. Diagnose frontend/proxy issues via `studio-http.log`, Wails logs, or temporary `wails dev` rather than guessing.
-- **PowerShell `Invoke-WebRequest`:** Doesn't allow `Range` in `-Headers` and doesn't send `Referer` by default (`studio-server` returns `forbidden: requested by another site` without `Referer: http://wails.localhost/`).
-- **Distribution:** `studio-server/` core scripts (`server.mjs`, `package.json`, `package-lock.json`, `photopea.mjs`, `photopea-shim.mjs`) are embedded via `//go:embed` (`studio-server/embed.go`) and auto-extracted to `%LOCALAPPDATA%\short-flow\studio-server\` (with automatic `npm ci --omit=dev` when `node_modules` is absent) so standalone `short-flow.exe` works without the repo folder, while dev repo `studio-server/` paths still take precedence when present.
+- **Production WebView2 DevTools:** `wails build` runs with `Devtools: false`. Diagnose frontend issues via Wails/daily logs or temporary `wails dev` rather than guessing.
+- **Distribution:** `studio-server/` Photopea scripts (`package.json`, `photopea.mjs`, `photopea-shim.mjs`) are embedded via `//go:embed` (`studio-server/embed.go`) and auto-extracted to `%LOCALAPPDATA%\short-flow\studio-server\` so standalone `short-flow.exe` works without the repo folder, while dev repo `studio-server/` paths still take precedence when present.
 - **Photopea MCP pre-initialize probes (`studio-server/photopea-shim.mjs`):** `agy` sends `server/discover` and `notifications/roots/list_changed` before `initialize`. The shim must reply `-32601` (`Method not found`) to pre-init requests with an `id` and ignore pre-init notifications instead of forwarding them to `/mcp` before `http.sessionId` exists, otherwise `agy` stalls indefinitely waiting for a response.
 - **Photopea iframe handshake (`StudioPhotopeaHost.tsx`):** Attach `window.addEventListener('message', ...)` as soon as `mounted === true` (independent of `wsUrl`) with a fallback `app.echoToOE("sf_ready")` probe so Photopea's initial `"done"` message is never missed while `startStudioPhotopea()` is resolving.
 - **CRLF warnings:** Git on Windows may warn about LF→CRLF on `frontend/wailsjs/` and touched TS/Go files; this is harmless.
@@ -253,5 +231,5 @@ Apply these patterns across all studio panes so dense workflows stay calm, scann
 2. Exported `App` methods or structs changed → `wails generate module`
 3. Frontend changed → `Set-Location C:\Code\short-flow\frontend; npm.cmd run build`
 4. Rebuilding desktop app → `Set-Location C:\Code\short-flow; wails build -s -trimpath -ldflags "-X main.AppVersion=<ver>"`
-5. `studio-server/server.mjs` changed → verify routes with Node and restart `short-flow.exe` so the sidecar reloads it.
+5. `studio-server/photopea*.mjs` changed → restart `short-flow.exe` so the runtime daemon reloads the updated script.
 6. Keep changes strictly scoped; verify behavior directly from command output/logs and explicitly call out anything not interactively clicked through.

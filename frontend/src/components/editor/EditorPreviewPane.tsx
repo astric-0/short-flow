@@ -27,6 +27,7 @@ import type {
 import { AspectRatioIcon, fmtTime, type PlayerTab } from './helpers';
 
 export interface EditorPreviewPaneProps {
+  isActive?: boolean;
   activeProject: EditorProject | null;
   activeClip?: EditorClipItem;
   activeVersion: number;
@@ -65,6 +66,7 @@ export interface EditorPreviewPaneProps {
 }
 
 export function EditorPreviewPane({
+  isActive = true,
   activeProject,
   activeClip,
   activeVersion,
@@ -119,7 +121,7 @@ export function EditorPreviewPane({
   }, [expanded]);
 
   const activePreviewUrl = playerTab === 'draft' ? draftPreviewUrl : clipPreviewUrl;
-  useVideoScrubKeys(videoRef, Boolean(activePreviewUrl));
+  useVideoScrubKeys(videoRef, isActive && Boolean(activePreviewUrl));
 
   const activeCaptionLine = useMemo<ClipCaptionLine | undefined>(() => {
     if (!ccEnabled || playerTab !== 'clip' || clipCaptions.length === 0) return undefined;
@@ -219,7 +221,7 @@ export function EditorPreviewPane({
 
           <button
             type="button"
-            disabled={!activeProject || (exportDefaults?.clipCount ?? 0) === 0 || !driftStatus?.installed || rendering || exporting}
+            disabled={!activeProject || ((exportDefaults?.clipCount ?? 0) === 0 && !draftStatus?.driftPath) || !driftStatus?.installed || rendering || exporting}
             onClick={() => void handleRender(false)}
             className="h-6 px-2 rounded border text-[10px] font-medium inline-flex items-center gap-1 hover:opacity-85 disabled:opacity-45 cursor-pointer"
             style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}

@@ -79,21 +79,34 @@ func (s EditScope) AllowsNote(n Note) bool {
 	return s.AllowsNoteKind(k)
 }
 
+// CaptionBaseline defines project-wide static caption defaults editable from the CC tab top bar.
+type CaptionBaseline struct {
+	Font             string `json:"font,omitempty"`
+	PrimaryColor     string `json:"primaryColor,omitempty"`
+	AccentColor      string `json:"accentColor,omitempty"`
+	HighlightRule    string `json:"highlightRule,omitempty"` // "karaoke" | "firstWord" | "none"
+	HighlightPill    bool   `json:"highlightPill,omitempty"`
+	MainYPositionPct int    `json:"mainYPositionPct,omitempty"`
+	TeammateColor    string `json:"teammateColor,omitempty"`
+	TeammateSide     string `json:"teammateSide,omitempty"` // "sides" | "off"
+}
+
 type Project struct {
-	ID            string          `json:"id"`
-	Title         string          `json:"title"`
-	Slug          string          `json:"slug"`
-	Format        FormatMode      `json:"format"`
-	Brief         string          `json:"brief"`
-	Vibe          string          `json:"vibe"` // e.g., "gaming_fail", "chat_roast", "hype_clutch"
-	Scope         *EditScope      `json:"scope,omitempty"`
-	KeepRanges    []TimeRange     `json:"keepRanges,omitempty"`
-	Scenes        []Scene         `json:"scenes"`
-	StyleMix      StyleMix        `json:"styleMix"`
-	ActiveVersion int             `json:"activeVersion"`
-	Versions      []VersionRecord `json:"versions"`
-	CreatedAt     time.Time       `json:"createdAt"`
-	UpdatedAt     time.Time       `json:"updatedAt"`
+	ID              string           `json:"id"`
+	Title           string           `json:"title"`
+	Slug            string           `json:"slug"`
+	Format          FormatMode       `json:"format"`
+	Brief           string           `json:"brief"`
+	Vibe            string           `json:"vibe"` // e.g., "gaming_fail", "chat_roast", "hype_clutch"
+	Scope           *EditScope       `json:"scope,omitempty"`
+	CaptionBaseline *CaptionBaseline `json:"captionBaseline,omitempty"`
+	KeepRanges      []TimeRange      `json:"keepRanges,omitempty"`
+	Scenes          []Scene          `json:"scenes"`
+	StyleMix        StyleMix         `json:"styleMix"`
+	ActiveVersion   int              `json:"activeVersion"`
+	Versions        []VersionRecord  `json:"versions"`
+	CreatedAt       time.Time        `json:"createdAt"`
+	UpdatedAt       time.Time        `json:"updatedAt"`
 }
 
 // Scene supports 1 default scene for Shorts and multiple collapsible chapters for Long-Form.
@@ -122,6 +135,7 @@ type ClipItem struct {
 
 type Note struct {
 	ID             string    `json:"id"`
+	ClipID         string    `json:"clipId,omitempty"`
 	TimestampS     float64   `json:"timestampSec"`
 	DurationSec    float64   `json:"durationSec,omitempty"`
 	Author         string    `json:"author"` // "user" | "ai"

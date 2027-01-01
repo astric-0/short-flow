@@ -77,6 +77,10 @@ function normalizePipeline(p?: Partial<PipelineSnapshot> | null): PipelineSnapsh
 export function App() {
   const [boot, setBoot] = useState<BootstrapState | null>(null);
   const [section, setSection] = useState<NavSection>('setup');
+  const [editorMounted, setEditorMounted] = useState(false);
+  useEffect(() => {
+    if (section === 'editor') setEditorMounted(true);
+  }, [section]);
   const [selectedShortId, setSelectedShortId] = useState('');
   const [activeStudioSessionId, setActiveStudioSessionId] = useState('');
   const [ppMounted, setPpMounted] = useState(false);
@@ -879,6 +883,8 @@ export function App() {
           skillsSync={boot.skillsSync}
         />
 
+        <div className="relative flex-1 min-w-0 min-h-0 flex flex-col">
+        {section !== 'editor' && (
         <main className="flex-1 min-w-0 min-h-0 overflow-y-auto">
           <div key={section} className="h-full sf-view-enter">
           {section === 'obs' && (
@@ -1105,26 +1111,7 @@ export function App() {
             />
           )}
 
-          {section === 'editor' && (
-            <EditorView
-              assets={boot.assets}
-              clipsScan={boot.clips}
-              onRefreshMergedAssets={async () => {
-                applyAssetsScan(await api.scanAssetsWithDrive());
-              }}
-              onBrowseLocalFolder={(dirPath) => api.browseStudioLocalFolder(dirPath)}
-              onPickLocalFolder={(defaultDir) => api.pickStudioLocalFolder(defaultDir)}
-              onHydrateAsset={(key) => api.hydrateStudioAsset(key)}
-              onResolveLocalURL={(p) => api.resolveStudioLocalFileUrl(p)}
-              onResolveBatchURLs={(paths) => api.resolveStudioAssetThumbnails(paths)}
-              onOpenPath={(p) => api.openPath(p)}
-              onOpenExport={(files) => {
-                setUploadInitFiles(files);
-                setUploadInitTarget('to_be_uploaded');
-                setUploadOpen(true);
-              }}
-            />
-          )}
+          {/* AI Editor is kept mounted outside <div key={section}> below once visited */}
 
           {section === 'skills' && boot.skillsSync && (
             <SkillsSyncView
@@ -1421,6 +1408,39 @@ export function App() {
           )}
           </div>
         </main>
+        )}
+
+        {(editorMounted || section === 'editor') && (
+          <div
+            aria-hidden={section !== 'editor'}
+            className={
+              section === 'editor'
+                ? 'flex-1 min-w-0 min-h-0 overflow-hidden sf-view-enter'
+                : 'invisible pointer-events-none absolute inset-0 overflow-hidden'
+            }
+          >
+            <EditorView
+              isActive={section === 'editor'}
+              assets={boot.assets}
+              clipsScan={boot.clips}
+              onRefreshMergedAssets={async () => {
+                applyAssetsScan(await api.scanAssetsWithDrive());
+              }}
+              onBrowseLocalFolder={(dirPath) => api.browseStudioLocalFolder(dirPath)}
+              onPickLocalFolder={(defaultDir) => api.pickStudioLocalFolder(defaultDir)}
+              onHydrateAsset={(key) => api.hydrateStudioAsset(key)}
+              onResolveLocalURL={(p) => api.resolveStudioLocalFileUrl(p)}
+              onResolveBatchURLs={(paths) => api.resolveStudioAssetThumbnails(paths)}
+              onOpenPath={(p) => api.openPath(p)}
+              onOpenExport={(files) => {
+                setUploadInitFiles(files);
+                setUploadInitTarget('to_be_uploaded');
+                setUploadOpen(true);
+              }}
+            />
+          </div>
+        )}
+        </div>
       </div>
 
       <UploadModal

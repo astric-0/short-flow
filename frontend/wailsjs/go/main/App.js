@@ -194,6 +194,14 @@ export function EditorGenerateClipCaptions(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['EditorGenerateClipCaptions'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function EditorGenerateClipCaptionsEx(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['App']['EditorGenerateClipCaptionsEx'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+}
+
+export function EditorGenerateCommentsForClip(arg1, arg2) {
+  return window['go']['main']['App']['EditorGenerateCommentsForClip'](arg1, arg2);
+}
+
 export function EditorGetAssetVault(arg1) {
   return window['go']['main']['App']['EditorGetAssetVault'](arg1);
 }
@@ -316,6 +324,10 @@ export function EditorRealignClipCaptions(arg1, arg2, arg3) {
 
 export function EditorRecordLearning(arg1) {
   return window['go']['main']['App']['EditorRecordLearning'](arg1);
+}
+
+export function EditorRegenerateLineExpression(arg1, arg2, arg3) {
+  return window['go']['main']['App']['EditorRegenerateLineExpression'](arg1, arg2, arg3);
 }
 
 export function EditorRegisterLocalMedia(arg1) {
