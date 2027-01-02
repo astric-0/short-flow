@@ -257,6 +257,11 @@ func (a *App) DownloadClipVideos(projectID string, clipIDs []string, paddingSec 
 		return a.LoadClipProject(projectID)
 	}
 	taskID, taskCtx := a.tasks.Start(a.baseCtx(), tasks.KindSync, fmt.Sprintf("Downloading %d clip(s)", len(clipIDs)), "Preparing yt-dlp...", projectID, "clips", 0, true)
+	auth := a.GetYtDlpAuth()
+	quality := clips.QualityBest
+	if a.downloadsMgr != nil {
+		quality = a.downloadsMgr.State().DefaultQuality
+	}
 	var lastProj clips.Project
 	var lastErr error
 	for i, cid := range clipIDs {
@@ -265,7 +270,7 @@ func (a *App) DownloadClipVideos(projectID string, clipIDs []string, paddingSec 
 			break
 		}
 		pctBase := i * 100 / len(clipIDs)
-		p, _, err := a.clipsMgr.DownloadClip(taskCtx, a.currentClipsConfig(), projectID, cid, paddingSec, a.lookPath, func(msg string) {
+		p, _, err := a.clipsMgr.DownloadClip(taskCtx, a.currentClipsConfig(), projectID, cid, paddingSec, quality, auth, a.lookPath, func(msg string) {
 			a.tasks.UpdateProgress(taskID, pctBase, fmt.Sprintf("[%d/%d] %s", i+1, len(clipIDs), msg))
 		})
 		if err != nil {
@@ -362,8 +367,9 @@ func (a *App) GenerateClipCaptions(projectID, clipID string, writeSRT bool) (cli
 	cfg := a.settings.Get()
 	ag, _ := a.agents.Find(cfg.ActiveAgentID)
 	wStatus := a.GetWhisperStatus()
+	auth := a.GetYtDlpAuth()
 	taskID, taskCtx := a.tasks.Start(a.baseCtx(), tasks.KindAgent, "Generating clip captions...", "Preparing audio...", clipID, "clips", -1, true)
-	proj, _, err := a.clipsMgr.GenerateClipCaptions(taskCtx, a.currentClipsConfig(), projectID, clipID, wStatus, a.agentRunner, ag, cfg.AgentModels[ag.ID], cfg.AgentEffort, writeSRT, a.lookPath, func(msg string) {
+	proj, _, err := a.clipsMgr.GenerateClipCaptions(taskCtx, a.currentClipsConfig(), projectID, clipID, wStatus, a.agentRunner, ag, cfg.AgentModels[ag.ID], cfg.AgentEffort, writeSRT, auth, a.lookPath, func(msg string) {
 		a.tasks.UpdateProgress(taskID, -1, msg)
 	})
 	if err != nil {
@@ -387,6 +393,7 @@ func (a *App) GenerateBatchClipCaptions(projectID string, clipIDs []string, writ
 	cfg := a.settings.Get()
 	ag, _ := a.agents.Find(cfg.ActiveAgentID)
 	wStatus := a.GetWhisperStatus()
+	auth := a.GetYtDlpAuth()
 	taskID, taskCtx := a.tasks.Start(
 		a.baseCtx(),
 		tasks.KindAgent,
@@ -417,6 +424,7 @@ func (a *App) GenerateBatchClipCaptions(projectID string, clipIDs []string, writ
 			cfg.AgentModels[ag.ID],
 			cfg.AgentEffort,
 			writeSRT,
+			auth,
 			a.lookPath,
 			func(msg string) {
 				a.tasks.UpdateProgress(taskID, pctBase, fmt.Sprintf("[%d/%d] %s", i+1, len(clipIDs), msg))
@@ -524,10 +532,19 @@ func (a *App) OpenClipProjectFolder(projectID, sub string) error {
 	return a.openPath(target)
 }
 
+func emptyClipDownloadState() clips.DownloadState {
+	return clips.DownloadState{
+		MaxParallel:      clips.DefaultMaxParallel,
+		DefaultFragments: clips.DefaultConcurrentFragments,
+		DefaultQuality:   clips.QualityBest,
+		Items:            []clips.DownloadItem{},
+	}
+}
+
 // GetClipDownloads returns the live Download Manager queue and parallel settings.
 func (a *App) GetClipDownloads() clips.DownloadState {
 	if a.downloadsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}
+		return emptyClipDownloadState()
 	}
 	return a.downloadsMgr.State()
 }
@@ -542,7 +559,7 @@ type EnqueueStandaloneResult struct {
 func (a *App) EnqueueStandaloneClipDownloads(rawLines, outDir string, paddingSec float64) EnqueueStandaloneResult {
 	if a.downloadsMgr == nil {
 		return EnqueueStandaloneResult{
-			State:  clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}},
+			State:  emptyClipDownloadState(),
 			Errors: []string{"Download manager unavailable"},
 		}
 	}
@@ -553,7 +570,7 @@ func (a *App) EnqueueStandaloneClipDownloads(rawLines, outDir string, paddingSec
 // EnqueueProjectClipDownloads adds one or more clips from a Clips Studio project into the shared parallel queue.
 func (a *App) EnqueueProjectClipDownloads(projectID string, clipIDs []string, paddingSec float64) (clips.DownloadState, error) {
 	if a.downloadsMgr == nil || a.clipsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}, errors.New("Download manager unavailable")
+		return emptyClipDownloadState(), errors.New("Download manager unavailable")
 	}
 	proj, err := a.clipsMgr.LoadProject(a.currentClipsConfig(), projectID)
 	if err != nil {
@@ -565,7 +582,7 @@ func (a *App) EnqueueProjectClipDownloads(projectID string, clipIDs []string, pa
 // StartClipDownloadNow bypasses maxParallel and starts a queued/failed/canceled item immediately.
 func (a *App) StartClipDownloadNow(id string) clips.DownloadState {
 	if a.downloadsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}
+		return emptyClipDownloadState()
 	}
 	return a.downloadsMgr.StartNow(id)
 }
@@ -573,7 +590,7 @@ func (a *App) StartClipDownloadNow(id string) clips.DownloadState {
 // CancelClipDownload stops an active or queued download cleanly.
 func (a *App) CancelClipDownload(id string) clips.DownloadState {
 	if a.downloadsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}
+		return emptyClipDownloadState()
 	}
 	return a.downloadsMgr.Cancel(id)
 }
@@ -581,7 +598,7 @@ func (a *App) CancelClipDownload(id string) clips.DownloadState {
 // RetryClipDownload re-queues one failed or canceled download.
 func (a *App) RetryClipDownload(id string) clips.DownloadState {
 	if a.downloadsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}
+		return emptyClipDownloadState()
 	}
 	return a.downloadsMgr.Retry(id)
 }
@@ -589,23 +606,39 @@ func (a *App) RetryClipDownload(id string) clips.DownloadState {
 // RetryFailedClipDownloads re-queues all failed downloads.
 func (a *App) RetryFailedClipDownloads() clips.DownloadState {
 	if a.downloadsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}
+		return emptyClipDownloadState()
 	}
 	return a.downloadsMgr.RetryFailed()
 }
 
-// SetClipDownloadMaxParallel updates the max concurrent download slots (1..8).
+// SetClipDownloadMaxParallel updates the max concurrent download slots (1..3).
 func (a *App) SetClipDownloadMaxParallel(n int) clips.DownloadState {
 	if a.downloadsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}
+		return emptyClipDownloadState()
 	}
 	return a.downloadsMgr.SetMaxParallel(n)
+}
+
+// SetClipDownloadDefaultFragments updates the concurrent fragment count per download (1..3).
+func (a *App) SetClipDownloadDefaultFragments(n int) clips.DownloadState {
+	if a.downloadsMgr == nil {
+		return emptyClipDownloadState()
+	}
+	return a.downloadsMgr.SetDefaultFragments(n)
+}
+
+// SetClipDownloadDefaultQuality updates the preferred download resolution ("best" | "2160" | "1440" | "1080" | "720").
+func (a *App) SetClipDownloadDefaultQuality(quality string) clips.DownloadState {
+	if a.downloadsMgr == nil {
+		return emptyClipDownloadState()
+	}
+	return a.downloadsMgr.SetDefaultQuality(quality)
 }
 
 // PickClipDownloadDefaultDir selects the default output folder for standalone downloads.
 func (a *App) PickClipDownloadDefaultDir() (clips.DownloadState, error) {
 	if a.downloadsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}, errors.New("Download manager unavailable")
+		return emptyClipDownloadState(), errors.New("Download manager unavailable")
 	}
 	if a.pickDir == nil {
 		return a.downloadsMgr.State(), errors.New("directory picker unavailable")
@@ -621,7 +654,7 @@ func (a *App) PickClipDownloadDefaultDir() (clips.DownloadState, error) {
 // ClearCompletedClipDownloads clears completed/canceled entries from the queue UI (never deletes files on disk).
 func (a *App) ClearCompletedClipDownloads() clips.DownloadState {
 	if a.downloadsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}
+		return emptyClipDownloadState()
 	}
 	return a.downloadsMgr.ClearFinished()
 }
@@ -629,7 +662,7 @@ func (a *App) ClearCompletedClipDownloads() clips.DownloadState {
 // RemoveClipDownloadItem removes one non-running entry from the queue UI (never deletes files on disk).
 func (a *App) RemoveClipDownloadItem(id string) clips.DownloadState {
 	if a.downloadsMgr == nil {
-		return clips.DownloadState{MaxParallel: 2, Items: []clips.DownloadItem{}}
+		return emptyClipDownloadState()
 	}
 	return a.downloadsMgr.RemoveItem(id)
 }

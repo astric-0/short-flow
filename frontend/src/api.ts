@@ -594,6 +594,10 @@ export const api = {
     getApp().RetryFailedClipDownloads(),
   setClipDownloadMaxParallel: (n: number): Promise<ClipDownloadState> =>
     getApp().SetClipDownloadMaxParallel(n),
+  setClipDownloadDefaultFragments: (n: number): Promise<ClipDownloadState> =>
+    getApp().SetClipDownloadDefaultFragments(n),
+  setClipDownloadDefaultQuality: (quality: string): Promise<ClipDownloadState> =>
+    getApp().SetClipDownloadDefaultQuality(quality),
   pickClipDownloadDefaultDir: (): Promise<ClipDownloadState> =>
     getApp().PickClipDownloadDefaultDir(),
   clearCompletedClipDownloads: (): Promise<ClipDownloadState> =>

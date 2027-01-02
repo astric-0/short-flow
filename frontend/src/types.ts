@@ -1714,6 +1714,8 @@ export interface ClipToolPaths {
   ytDlp: string;
   ffmpeg: string;
   ffprobe: string;
+  jsRuntime?: string;
+  jsRuntimePath?: string;
 }
 
 export interface WhisperModelSpec {
@@ -1753,6 +1755,8 @@ export interface ClipDownloadItem {
   startSec?: number;
   endSec?: number;
   paddingSec?: number;
+  quality?: string;
+  concurrentFragments?: number;
   outDir: string;
   outputFile?: string;
   outputPath?: string;
@@ -1770,7 +1774,9 @@ export interface ClipDownloadItem {
 
 export interface ClipDownloadState {
   maxParallel: number;
+  defaultFragments?: number;
   defaultOutDir: string;
+  defaultQuality?: string;
   runningCount: number;
   queuedCount: number;
   completedCount: number;

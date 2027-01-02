@@ -40,10 +40,12 @@ type DownloadItem struct {
 	VideoID      string         `json:"videoId"`
 	URL          string         `json:"url"`
 	Title        string         `json:"title"`
-	StartSec     float64        `json:"startSec,omitempty"`
-	EndSec       float64        `json:"endSec,omitempty"`
-	PaddingSec   float64        `json:"paddingSec,omitempty"`
-	OutDir       string         `json:"outDir"`
+	StartSec            float64        `json:"startSec,omitempty"`
+	EndSec              float64        `json:"endSec,omitempty"`
+	PaddingSec          float64        `json:"paddingSec,omitempty"`
+	Quality             string         `json:"quality,omitempty"`             // "best" | "2160" | "1440" | "1080" | "720"
+	ConcurrentFragments int            `json:"concurrentFragments,omitempty"` // 1..3
+	OutDir              string         `json:"outDir"`
 	OutputFile   string         `json:"outputFile,omitempty"`
 	OutputPath   string         `json:"outputPath,omitempty"`
 	Status       DownloadStatus `json:"status"`
@@ -53,40 +55,64 @@ type DownloadItem struct {
 	Detail       string         `json:"detail,omitempty"`
 	Error        string         `json:"error,omitempty"`
 	ForcedStart  bool           `json:"forcedStart,omitempty"`
-	CreatedAt    string         `json:"createdAt"`
-	StartedAt    string         `json:"startedAt,omitempty"`
-	EndedAt      string         `json:"endedAt,omitempty"`
+	CreatedAt           string         `json:"createdAt"`
+	StartedAt           string         `json:"startedAt,omitempty"`
+	EndedAt             string         `json:"endedAt,omitempty"`
+	runToken            uint64
 }
+
+const (
+	downloadStoreVersion     = 2
+	defaultInterJobCooldown  = 2 * time.Second
+	defaultRateLimitCooldown = 20 * time.Second
+)
 
 // DownloadState is the persisted + live snapshot served to the Downloads tab.
 type DownloadState struct {
-	MaxParallel    int            `json:"maxParallel"`
-	DefaultOutDir  string         `json:"defaultOutDir"`
-	RunningCount   int            `json:"runningCount"`
-	QueuedCount    int            `json:"queuedCount"`
-	CompletedCount int            `json:"completedCount"`
-	FailedCount    int            `json:"failedCount"`
-	Items          []DownloadItem `json:"items"`
+	MaxParallel      int            `json:"maxParallel"`
+	DefaultFragments int            `json:"defaultFragments"`
+	DefaultOutDir    string         `json:"defaultOutDir"`
+	DefaultQuality   string         `json:"defaultQuality"`
+	RunningCount     int            `json:"runningCount"`
+	QueuedCount      int            `json:"queuedCount"`
+	CompletedCount   int            `json:"completedCount"`
+	FailedCount      int            `json:"failedCount"`
+	Items            []DownloadItem `json:"items"`
 }
 
 type downloadStoreDoc struct {
-	MaxParallel   int            `json:"maxParallel"`
-	DefaultOutDir string         `json:"defaultOutDir"`
-	Items         []DownloadItem `json:"items"`
+	StoreVersion     int            `json:"storeVersion,omitempty"`
+	MaxParallel      int            `json:"maxParallel"`
+	DefaultFragments int            `json:"defaultFragments,omitempty"`
+	DefaultOutDir    string         `json:"defaultOutDir"`
+	DefaultQuality   string         `json:"defaultQuality,omitempty"`
+	Items            []DownloadItem `json:"items"`
 }
 
-// DownloadManager manages parallel yt-dlp downloads for both project clips and standalone URLs/ranges.
+type activeRun struct {
+	token  uint64
+	cancel context.CancelFunc
+}
+
+// DownloadManager manages queued yt-dlp downloads for both project clips and standalone URLs/ranges.
 type DownloadManager struct {
-	mu                sync.Mutex
-	storePath         string
-	doc               downloadStoreDoc
-	cancels           map[string]context.CancelFunc
-	lookPath          func(string) (string, error)
-	authFn            func() YtDlpAuthConfig
-	onChange          func(DownloadState)
-	onProjectClipDone func(projectID, clipID, fileName string)
-	runDownloadFn     func(ctx context.Context, item DownloadItem, onProgress func(pct int, speed, eta, detail string)) (string, string, error)
-	now               func() time.Time
+	mu                  sync.Mutex
+	storePath           string
+	doc                 downloadStoreDoc
+	cancels             map[string]activeRun
+	itemTokens          map[string]uint64
+	nextRunToken        uint64
+	lookPath            func(string) (string, error)
+	authFn              func() YtDlpAuthConfig
+	onChange            func(DownloadState)
+	onProjectClipDone   func(projectID, clipID, fileName string)
+	runDownloadFn       func(ctx context.Context, item DownloadItem, onProgress func(pct int, speed, eta, detail string)) (string, string, error)
+	now                 func() time.Time
+	sleepFn             func(ctx context.Context, d time.Duration) error
+	interJobCooldown    time.Duration
+	rateLimitCooldown   time.Duration
+	cooldownUntil       time.Time
+	cooldownIsRateLimit bool
 }
 
 var (
@@ -96,7 +122,7 @@ var (
 	batchRangeRe      = regexp.MustCompile(`^((?:\d{1,2}:)?\d{1,2}:\d{2}|\d+(?:\.\d+)?)\s*[-–—]\s*((?:\d{1,2}:)?\d{1,2}:\d{2}|\d+(?:\.\d+)?)$`)
 )
 
-// NewDownloadManager loads persisted download state from baseDir/clips_downloads.json (default maxParallel=2).
+// NewDownloadManager loads persisted download state from baseDir/clips_downloads.json (default maxParallel=1, fragments=2).
 func NewDownloadManager(
 	baseDir string,
 	defaultOutDir string,
@@ -110,15 +136,22 @@ func NewDownloadManager(
 	dm := &DownloadManager{
 		storePath: filepath.Join(baseDir, "clips_downloads.json"),
 		doc: downloadStoreDoc{
-			MaxParallel:   2,
-			DefaultOutDir: defaultOutDir,
-			Items:         []DownloadItem{},
+			StoreVersion:     downloadStoreVersion,
+			MaxParallel:      DefaultMaxParallel,
+			DefaultFragments: DefaultConcurrentFragments,
+			DefaultOutDir:    defaultOutDir,
+			DefaultQuality:   QualityBest,
+			Items:            []DownloadItem{},
 		},
-		cancels:           map[string]context.CancelFunc{},
+		cancels:           map[string]activeRun{},
+		itemTokens:        map[string]uint64{},
 		lookPath:          lookPath,
 		onChange:          onChange,
 		onProjectClipDone: onProjectClipDone,
 		now:               time.Now,
+		sleepFn:           sleepWithContext,
+		interJobCooldown:  defaultInterJobCooldown,
+		rateLimitCooldown: defaultRateLimitCooldown,
 	}
 	dm.runDownloadFn = dm.defaultRunDownload
 
@@ -134,15 +167,23 @@ func NewDownloadManager(
 		if err := json.Unmarshal(raw, &loaded); err != nil {
 			return nil, fmt.Errorf("parse clips downloads: %w", err)
 		}
+		if loaded.StoreVersion < downloadStoreVersion {
+			if loaded.MaxParallel == 2 {
+				loaded.MaxParallel = DefaultMaxParallel
+			}
+			loaded.StoreVersion = downloadStoreVersion
+		}
 		if loaded.MaxParallel < 1 {
-			loaded.MaxParallel = 2
+			loaded.MaxParallel = DefaultMaxParallel
 		}
-		if loaded.MaxParallel > 8 {
-			loaded.MaxParallel = 8
+		if loaded.MaxParallel > MaxParallelLimit {
+			loaded.MaxParallel = MaxParallelLimit
 		}
+		loaded.DefaultFragments = NormalizeConcurrentFragments(loaded.DefaultFragments)
 		if strings.TrimSpace(loaded.DefaultOutDir) == "" {
 			loaded.DefaultOutDir = defaultOutDir
 		}
+		loaded.DefaultQuality = NormalizeDownloadQuality(loaded.DefaultQuality)
 		// Any job stuck in "downloading" from a previous app close transitions back to queued cleanly.
 		for i := range loaded.Items {
 			if loaded.Items[i].Status == DLDownloading {
@@ -174,9 +215,11 @@ func (dm *DownloadManager) snapshotLocked() DownloadState {
 	itemsCopy := make([]DownloadItem, len(dm.doc.Items))
 	copy(itemsCopy, dm.doc.Items)
 	st := DownloadState{
-		MaxParallel:   dm.doc.MaxParallel,
-		DefaultOutDir: dm.doc.DefaultOutDir,
-		Items:         itemsCopy,
+		MaxParallel:      dm.doc.MaxParallel,
+		DefaultFragments: NormalizeConcurrentFragments(dm.doc.DefaultFragments),
+		DefaultOutDir:    dm.doc.DefaultOutDir,
+		DefaultQuality:   NormalizeDownloadQuality(dm.doc.DefaultQuality),
+		Items:            itemsCopy,
 	}
 	for _, it := range itemsCopy {
 		switch it.Status {
@@ -193,13 +236,13 @@ func (dm *DownloadManager) snapshotLocked() DownloadState {
 	return st
 }
 
-// SetMaxParallel changes the concurrency limit (1..8) and immediately dispatches waiting items if increased.
+// SetMaxParallel changes the concurrency limit (1..3) and immediately dispatches waiting items if increased.
 func (dm *DownloadManager) SetMaxParallel(n int) DownloadState {
 	if n < 1 {
 		n = 1
 	}
-	if n > 8 {
-		n = 8
+	if n > MaxParallelLimit {
+		n = MaxParallelLimit
 	}
 	dm.mu.Lock()
 	dm.doc.MaxParallel = n
@@ -212,6 +255,18 @@ func (dm *DownloadManager) SetMaxParallel(n int) DownloadState {
 	return snap
 }
 
+// SetDefaultFragments updates the concurrent DASH/HLS fragment count (1..3, default 2).
+func (dm *DownloadManager) SetDefaultFragments(n int) DownloadState {
+	norm := NormalizeConcurrentFragments(n)
+	dm.mu.Lock()
+	dm.doc.DefaultFragments = norm
+	_ = dm.saveLocked()
+	snap := dm.snapshotLocked()
+	dm.mu.Unlock()
+	dm.emit(snap)
+	return snap
+}
+
 // SetDefaultOutDir updates the default output folder for standalone (non-project) downloads.
 func (dm *DownloadManager) SetDefaultOutDir(dir string) DownloadState {
 	clean := filepath.Clean(strings.TrimSpace(dir))
@@ -220,6 +275,18 @@ func (dm *DownloadManager) SetDefaultOutDir(dir string) DownloadState {
 		dm.doc.DefaultOutDir = clean
 		_ = dm.saveLocked()
 	}
+	snap := dm.snapshotLocked()
+	dm.mu.Unlock()
+	dm.emit(snap)
+	return snap
+}
+
+// SetDefaultQuality updates the preferred download resolution ("best" | "2160" | "1440" | "1080" | "720").
+func (dm *DownloadManager) SetDefaultQuality(quality string) DownloadState {
+	norm := NormalizeDownloadQuality(quality)
+	dm.mu.Lock()
+	dm.doc.DefaultQuality = norm
+	_ = dm.saveLocked()
 	snap := dm.snapshotLocked()
 	dm.mu.Unlock()
 	dm.emit(snap)
@@ -302,8 +369,13 @@ func parseFlexibleSec(raw string) (float64, bool) {
 	return v, true
 }
 
-// EnqueueStandalone adds one or more standalone YouTube videos/clip ranges to the queue and starts eligible workers.
+// EnqueueStandalone adds one or more standalone YouTube videos/clip ranges to the queue using the saved default quality.
 func (dm *DownloadManager) EnqueueStandalone(rawLines, outDir string, paddingSec float64) (DownloadState, []string) {
+	return dm.EnqueueStandaloneWithQuality(rawLines, outDir, paddingSec, "")
+}
+
+// EnqueueStandaloneWithQuality adds standalone YouTube videos/clip ranges with an explicit quality override (or default if empty).
+func (dm *DownloadManager) EnqueueStandaloneWithQuality(rawLines, outDir string, paddingSec float64, quality string) (DownloadState, []string) {
 	parsed, errs := ParseBatchURLInput(rawLines)
 	if len(parsed) == 0 {
 		return dm.State(), errs
@@ -317,10 +389,17 @@ func (dm *DownloadManager) EnqueueStandalone(rawLines, outDir string, paddingSec
 	if paddingSec < 0 {
 		paddingSec = 0
 	}
+	q := NormalizeDownloadQuality(quality)
+	if strings.TrimSpace(quality) == "" {
+		q = NormalizeDownloadQuality(dm.doc.DefaultQuality)
+	}
+	frags := NormalizeConcurrentFragments(dm.doc.DefaultFragments)
 	for _, it := range parsed {
 		it.ID = newShortID("dl")
 		it.OutDir = targetDir
 		it.PaddingSec = paddingSec
+		it.Quality = q
+		it.ConcurrentFragments = frags
 		it.Status = DLQueued
 		it.Progress = 0
 		it.Detail = "Waiting in queue"
@@ -336,8 +415,13 @@ func (dm *DownloadManager) EnqueueStandalone(rawLines, outDir string, paddingSec
 	return snap, errs
 }
 
-// EnqueueProjectClips adds one or more project clips into the shared Download Manager queue.
+// EnqueueProjectClips adds one or more project clips into the shared Download Manager queue using the saved default quality.
 func (dm *DownloadManager) EnqueueProjectClips(proj Project, clipIDs []string, paddingSec float64) DownloadState {
+	return dm.EnqueueProjectClipsWithQuality(proj, clipIDs, paddingSec, "")
+}
+
+// EnqueueProjectClipsWithQuality adds project clips with an explicit quality override (or default if empty).
+func (dm *DownloadManager) EnqueueProjectClipsWithQuality(proj Project, clipIDs []string, paddingSec float64, quality string) DownloadState {
 	if len(clipIDs) == 0 || strings.TrimSpace(proj.LocalDir) == "" {
 		return dm.State()
 	}
@@ -352,6 +436,11 @@ func (dm *DownloadManager) EnqueueProjectClips(proj Project, clipIDs []string, p
 	}
 
 	dm.mu.Lock()
+	q := NormalizeDownloadQuality(quality)
+	if strings.TrimSpace(quality) == "" {
+		q = NormalizeDownloadQuality(dm.doc.DefaultQuality)
+	}
+	frags := NormalizeConcurrentFragments(dm.doc.DefaultFragments)
 	for _, c := range proj.Clips {
 		if !wanted[c.ID] {
 			continue
@@ -381,18 +470,20 @@ func (dm *DownloadManager) EnqueueProjectClips(proj Project, clipIDs []string, p
 			continue
 		}
 		dm.doc.Items = append([]DownloadItem{{
-			ID:           newShortID("dl"),
-			SourceType:   "project_clip",
-			ProjectID:    proj.ID,
-			ProjectTitle: proj.Title,
-			ClipID:       c.ID,
-			VideoID:      c.VideoID,
-			URL:          vidURL,
-			Title:        c.Title,
-			StartSec:     c.StartSec,
-			EndSec:       c.EndSec,
-			PaddingSec:   paddingSec,
-			OutDir:       videosDir,
+			ID:                  newShortID("dl"),
+			SourceType:          "project_clip",
+			ProjectID:           proj.ID,
+			ProjectTitle:        proj.Title,
+			ClipID:              c.ID,
+			VideoID:             c.VideoID,
+			URL:                 vidURL,
+			Title:               c.Title,
+			StartSec:            c.StartSec,
+			EndSec:              c.EndSec,
+			PaddingSec:          paddingSec,
+			Quality:             q,
+			ConcurrentFragments: frags,
+			OutDir:              videosDir,
 			Status:       DLQueued,
 			Progress:     0,
 			Detail:       "Waiting in queue",
@@ -419,6 +510,13 @@ func (dm *DownloadManager) StartNow(id string) DownloadState {
 		if dm.doc.Items[i].Status == DLDownloading {
 			break
 		}
+		if dm.doc.Items[i].Status == DLFailed || dm.doc.Items[i].Status == DLCanceled {
+			dm.doc.Items[i].Quality = NormalizeDownloadQuality(dm.doc.DefaultQuality)
+			dm.doc.Items[i].ConcurrentFragments = NormalizeConcurrentFragments(dm.doc.DefaultFragments)
+		}
+		dm.nextRunToken++
+		tok := dm.nextRunToken
+		dm.itemTokens[id] = tok
 		dm.doc.Items[i].Status = DLDownloading
 		dm.doc.Items[i].ForcedStart = true
 		dm.doc.Items[i].Progress = -1
@@ -429,6 +527,7 @@ func (dm *DownloadManager) StartNow(id string) DownloadState {
 		dm.doc.Items[i].StartedAt = dm.now().UTC().Format(time.RFC3339)
 		dm.doc.Items[i].EndedAt = ""
 		cp := dm.doc.Items[i]
+		cp.runToken = tok
 		launchItem = &cp
 		break
 	}
@@ -445,7 +544,11 @@ func (dm *DownloadManager) StartNow(id string) DownloadState {
 // Cancel stops a running download or marks a queued item as canceled.
 func (dm *DownloadManager) Cancel(id string) DownloadState {
 	dm.mu.Lock()
-	cancelFn := dm.cancels[id]
+	delete(dm.itemTokens, id)
+	ar, hasCancel := dm.cancels[id]
+	if hasCancel {
+		delete(dm.cancels, id)
+	}
 	for i := range dm.doc.Items {
 		if dm.doc.Items[i].ID == id && (dm.doc.Items[i].Status == DLQueued || dm.doc.Items[i].Status == DLDownloading) {
 			dm.doc.Items[i].Status = DLCanceled
@@ -458,20 +561,24 @@ func (dm *DownloadManager) Cancel(id string) DownloadState {
 	toStart := dm.claimNextLocked()
 	snap := dm.snapshotLocked()
 	dm.mu.Unlock()
-	if cancelFn != nil {
-		cancelFn()
+	if hasCancel && ar.cancel != nil {
+		ar.cancel()
 	}
 	dm.emit(snap)
 	dm.launch(toStart)
 	return snap
 }
 
-// Retry re-queues a failed or canceled item and starts workers if a slot is available.
+// Retry re-queues a failed or canceled item (refreshing quality/fragments defaults) and starts workers if a slot is available.
 func (dm *DownloadManager) Retry(id string) DownloadState {
 	dm.mu.Lock()
+	defQuality := NormalizeDownloadQuality(dm.doc.DefaultQuality)
+	defFrags := NormalizeConcurrentFragments(dm.doc.DefaultFragments)
 	for i := range dm.doc.Items {
 		if dm.doc.Items[i].ID == id && (dm.doc.Items[i].Status == DLFailed || dm.doc.Items[i].Status == DLCanceled) {
 			dm.doc.Items[i].Status = DLQueued
+			dm.doc.Items[i].Quality = defQuality
+			dm.doc.Items[i].ConcurrentFragments = defFrags
 			dm.doc.Items[i].Progress = 0
 			dm.doc.Items[i].Error = ""
 			dm.doc.Items[i].Speed = ""
@@ -490,12 +597,16 @@ func (dm *DownloadManager) Retry(id string) DownloadState {
 	return snap
 }
 
-// RetryFailed re-queues all failed items at once.
+// RetryFailed re-queues all failed items at once (refreshing quality/fragments defaults).
 func (dm *DownloadManager) RetryFailed() DownloadState {
 	dm.mu.Lock()
+	defQuality := NormalizeDownloadQuality(dm.doc.DefaultQuality)
+	defFrags := NormalizeConcurrentFragments(dm.doc.DefaultFragments)
 	for i := range dm.doc.Items {
 		if dm.doc.Items[i].Status == DLFailed {
 			dm.doc.Items[i].Status = DLQueued
+			dm.doc.Items[i].Quality = defQuality
+			dm.doc.Items[i].ConcurrentFragments = defFrags
 			dm.doc.Items[i].Progress = 0
 			dm.doc.Items[i].Error = ""
 			dm.doc.Items[i].Detail = "Waiting in queue"
@@ -560,6 +671,9 @@ func (dm *DownloadManager) claimNextLocked() []DownloadItem {
 		if dm.doc.Items[i].Status != DLQueued {
 			continue
 		}
+		dm.nextRunToken++
+		tok := dm.nextRunToken
+		dm.itemTokens[dm.doc.Items[i].ID] = tok
 		dm.doc.Items[i].Status = DLDownloading
 		dm.doc.Items[i].ForcedStart = false
 		dm.doc.Items[i].Progress = -1
@@ -567,7 +681,9 @@ func (dm *DownloadManager) claimNextLocked() []DownloadItem {
 		dm.doc.Items[i].Detail = "Starting download..."
 		dm.doc.Items[i].StartedAt = dm.now().UTC().Format(time.RFC3339)
 		dm.doc.Items[i].EndedAt = ""
-		out = append(out, dm.doc.Items[i])
+		cp := dm.doc.Items[i]
+		cp.runToken = tok
+		out = append(out, cp)
 		running++
 	}
 	if len(out) > 0 {
@@ -582,46 +698,168 @@ func (dm *DownloadManager) launch(items []DownloadItem) {
 	}
 }
 
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func isYtDlpRateLimitError(msg string) bool {
+	low := strings.ToLower(msg)
+	return strings.Contains(low, "429") ||
+		strings.Contains(low, "too many requests") ||
+		strings.Contains(low, "rate-limited") ||
+		strings.Contains(low, "sign-in required") ||
+		strings.Contains(low, "sign in to confirm")
+}
+
+func (dm *DownloadManager) isCurrentRunLocked(itemID string, runToken uint64) bool {
+	if runToken == 0 || dm.itemTokens[itemID] != runToken {
+		return false
+	}
+	for _, it := range dm.doc.Items {
+		if it.ID == itemID {
+			return it.Status == DLDownloading
+		}
+	}
+	return false
+}
+
 func (dm *DownloadManager) execute(item DownloadItem) {
 	ctx, cancel := context.WithCancel(context.Background())
 	dm.mu.Lock()
-	dm.cancels[item.ID] = cancel
-	dm.mu.Unlock()
+	if !dm.isCurrentRunLocked(item.ID, item.runToken) {
+		dm.mu.Unlock()
+		cancel()
+		return
+	}
+	dm.cancels[item.ID] = activeRun{token: item.runToken, cancel: cancel}
 
-	lastEmit := time.Now()
-	outFile, outPath, err := dm.runDownloadFn(ctx, item, func(pct int, speed, eta, detail string) {
-		dm.mu.Lock()
-		for i := range dm.doc.Items {
-			if dm.doc.Items[i].ID == item.ID && dm.doc.Items[i].Status == DLDownloading {
-				if pct >= 0 {
-					dm.doc.Items[i].Progress = pct
-				}
-				if speed != "" {
-					dm.doc.Items[i].Speed = speed
-				}
-				if eta != "" {
-					dm.doc.Items[i].ETA = eta
-				}
-				if detail != "" {
-					dm.doc.Items[i].Detail = detail
-				}
-				break
+	var waitDur time.Duration
+	var waitDetail string
+	var waitSnap *DownloadState
+	if !item.ForcedStart {
+		now := dm.now()
+		if dm.cooldownUntil.After(now) {
+			waitDur = dm.cooldownUntil.Sub(now)
+			secs := int(math.Ceil(waitDur.Seconds()))
+			if dm.cooldownIsRateLimit {
+				waitDetail = fmt.Sprintf("Rate-limit cooldown (%ds)...", secs)
+			} else {
+				waitDetail = fmt.Sprintf("Cooling down (%ds) before next download...", secs)
 			}
 		}
-		shouldEmit := time.Since(lastEmit) >= 200*time.Millisecond
-		var snap DownloadState
-		if shouldEmit {
-			lastEmit = time.Now()
-			snap = dm.snapshotLocked()
+		if dm.interJobCooldown > 0 {
+			nextFloor := now.Add(waitDur).Add(dm.interJobCooldown)
+			if nextFloor.After(dm.cooldownUntil) {
+				dm.cooldownUntil = nextFloor
+				if waitDur == 0 {
+					dm.cooldownIsRateLimit = false
+				}
+			}
 		}
-		dm.mu.Unlock()
-		if shouldEmit {
+		if waitDur > 0 {
+			for i := range dm.doc.Items {
+				if dm.doc.Items[i].ID == item.ID && dm.doc.Items[i].Status == DLDownloading {
+					dm.doc.Items[i].Detail = waitDetail
+					break
+				}
+			}
+			snap := dm.snapshotLocked()
+			waitSnap = &snap
+		}
+	}
+	sleepFn := dm.sleepFn
+	if sleepFn == nil {
+		sleepFn = sleepWithContext
+	}
+	dm.mu.Unlock()
+
+	if waitSnap != nil {
+		dm.emit(*waitSnap)
+	}
+	var outFile, outPath string
+	var err error
+	if waitDur > 0 {
+		err = sleepFn(ctx, waitDur)
+		if err == nil {
+			dm.mu.Lock()
+			if !dm.isCurrentRunLocked(item.ID, item.runToken) {
+				if ar, ok := dm.cancels[item.ID]; ok && ar.token == item.runToken {
+					delete(dm.cancels, item.ID)
+				}
+				dm.mu.Unlock()
+				cancel()
+				return
+			}
+			for i := range dm.doc.Items {
+				if dm.doc.Items[i].ID == item.ID && dm.doc.Items[i].Status == DLDownloading {
+					dm.doc.Items[i].Detail = "Starting download..."
+					break
+				}
+			}
+			snap := dm.snapshotLocked()
+			dm.mu.Unlock()
 			dm.emit(snap)
 		}
-	})
+	}
+
+	if err == nil {
+		lastEmit := time.Now()
+		outFile, outPath, err = dm.runDownloadFn(ctx, item, func(pct int, speed, eta, detail string) {
+			dm.mu.Lock()
+			if !dm.isCurrentRunLocked(item.ID, item.runToken) {
+				dm.mu.Unlock()
+				return
+			}
+			for i := range dm.doc.Items {
+				if dm.doc.Items[i].ID == item.ID && dm.doc.Items[i].Status == DLDownloading {
+					if pct >= 0 {
+						dm.doc.Items[i].Progress = pct
+					}
+					if speed != "" {
+						dm.doc.Items[i].Speed = speed
+					}
+					if eta != "" {
+						dm.doc.Items[i].ETA = eta
+					}
+					if detail != "" {
+						dm.doc.Items[i].Detail = detail
+					}
+					break
+				}
+			}
+			shouldEmit := time.Since(lastEmit) >= 200*time.Millisecond
+			var snap DownloadState
+			if shouldEmit {
+				lastEmit = time.Now()
+				snap = dm.snapshotLocked()
+			}
+			dm.mu.Unlock()
+			if shouldEmit {
+				dm.emit(snap)
+			}
+		})
+	}
 
 	dm.mu.Lock()
-	delete(dm.cancels, item.ID)
+	if ar, ok := dm.cancels[item.ID]; ok && ar.token == item.runToken {
+		delete(dm.cancels, item.ID)
+	}
+	if !dm.isCurrentRunLocked(item.ID, item.runToken) {
+		dm.mu.Unlock()
+		cancel()
+		return
+	}
+	delete(dm.itemTokens, item.ID)
 	wasCanceled := false
 	for i := range dm.doc.Items {
 		if dm.doc.Items[i].ID != item.ID {
@@ -651,6 +889,22 @@ func (dm *DownloadManager) execute(item DownloadItem) {
 		}
 		break
 	}
+	finishNow := dm.now()
+	if err != nil && !wasCanceled && isYtDlpRateLimitError(err.Error()) {
+		if dm.rateLimitCooldown > 0 {
+			until := finishNow.Add(dm.rateLimitCooldown)
+			if until.After(dm.cooldownUntil) || !dm.cooldownIsRateLimit {
+				dm.cooldownUntil = until
+				dm.cooldownIsRateLimit = true
+			}
+		}
+	} else if !wasCanceled && dm.interJobCooldown > 0 {
+		until := finishNow.Add(dm.interJobCooldown)
+		if until.After(dm.cooldownUntil) {
+			dm.cooldownUntil = until
+			dm.cooldownIsRateLimit = false
+		}
+	}
 	_ = dm.saveLocked()
 	next := dm.claimNextLocked()
 	snap := dm.snapshotLocked()
@@ -669,23 +923,37 @@ func (dm *DownloadManager) defaultRunDownload(
 	item DownloadItem,
 	onProgress func(pct int, speed, eta, detail string),
 ) (string, string, error) {
-	tools := DetectMediaTools(dm.lookPath)
-	if tools.YtDlp == "" {
-		return "", "", errors.New("yt-dlp not found on PATH — install via winget install yt-dlp.yt-dlp")
-	}
-	outDir := strings.TrimSpace(item.OutDir)
-	if outDir == "" {
-		outDir = dm.doc.DefaultOutDir
-	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return "", "", err
+	dm.mu.Lock()
+	authFn := dm.authFn
+	defQuality := dm.doc.DefaultQuality
+	defFrags := dm.doc.DefaultFragments
+	defOutDir := dm.doc.DefaultOutDir
+	dm.mu.Unlock()
+	var auth YtDlpAuthConfig
+	if authFn != nil {
+		auth = authFn()
 	}
 
+	quality := item.Quality
+	if strings.TrimSpace(quality) == "" {
+		quality = defQuality
+	}
+	frags := item.ConcurrentFragments
+	if frags <= 0 {
+		frags = defFrags
+	}
+	frags = NormalizeConcurrentFragments(frags)
+
+	outDir := strings.TrimSpace(item.OutDir)
+	if outDir == "" {
+		outDir = defOutDir
+	}
 	hasRange := item.EndSec > item.StartSec
+	var start, end float64
 	var fileName string
 	if hasRange {
-		start := math.Max(0, item.StartSec-item.PaddingSec)
-		end := item.EndSec + item.PaddingSec
+		start = math.Max(0, item.StartSec-item.PaddingSec)
+		end = item.EndSec + item.PaddingSec
 		fileName = fmt.Sprintf("%s-%s_%s.mp4",
 			strings.ReplaceAll(FormatTimestamp(start), ":", "m")+"s",
 			strings.ReplaceAll(FormatTimestamp(end), ":", "m")+"s",
@@ -696,38 +964,27 @@ func (dm *DownloadManager) defaultRunDownload(
 	}
 	outPath := filepath.Join(outDir, fileName)
 
-	dm.mu.Lock()
-	authFn := dm.authFn
-	dm.mu.Unlock()
-	var auth YtDlpAuthConfig
-	if authFn != nil {
-		auth = authFn()
+	ytdlpBin, args, err := BuildVideoDownloadArgs(VideoDownloadArgsOptions{
+		URL:                 item.URL,
+		OutPath:             outPath,
+		Quality:             quality,
+		ConcurrentFragments: frags,
+		HasRange:            hasRange,
+		StartSec:            start,
+		EndSec:              end,
+		Progress:            true,
+		Auth:                auth,
+		LookPath:            dm.lookPath,
+	})
+	if err != nil {
+		return "", "", err
 	}
-	args := append(YtDlpBaseArgs(dm.lookPath, auth),
-		"--newline",
-		"--progress",
-		"--no-playlist",
-		"--no-part",
-		"--force-overwrites",
-		"-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
-		"--merge-output-format", "mp4",
-		"-o", outPath,
-	)
-	if hasRange {
-		start := math.Max(0, item.StartSec-item.PaddingSec)
-		end := item.EndSec + item.PaddingSec
-		args = append(args,
-			"--download-sections", fmt.Sprintf("*%s-%s", formatYtSectionTime(start), formatYtSectionTime(end)),
-			"--force-keyframes-at-cuts",
-		)
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return "", "", err
 	}
-	if tools.FFmpeg != "" {
-		args = append(args, "--ffmpeg-location", filepath.Dir(tools.FFmpeg))
-	}
-	args = append(args, item.URL)
 
-	cmd := exec.CommandContext(ctx, tools.YtDlp, args...)
-	hideCommandWindow(cmd)
+	cmd := exec.CommandContext(ctx, ytdlpBin, args...)
+	configureCancelTreeKill(cmd)
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
 	stdout, err := cmd.StdoutPipe()
@@ -738,6 +995,8 @@ func (dm *DownloadManager) defaultRunDownload(
 		return "", "", err
 	}
 	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc.Split(splitLinesOrCR)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {

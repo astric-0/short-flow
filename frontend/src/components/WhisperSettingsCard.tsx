@@ -103,6 +103,16 @@ export function WhisperSettingsCard({ tasks, onCancelTask }: WhisperSettingsCard
           >
             ffmpeg {tools?.ffmpeg ? '✓' : 'missing'}
           </span>
+          <span
+            className={`px-1.5 py-0.5 rounded border ${
+              tools?.jsRuntime
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+            }`}
+            title={tools?.jsRuntimePath || 'Install Deno (winget install DenoLand.Deno) or Node.js for yt-dlp EJS'}
+          >
+            JS {tools?.jsRuntime ? `(${tools.jsRuntime}) ✓` : 'missing'}
+          </span>
         </div>
       </div>
 

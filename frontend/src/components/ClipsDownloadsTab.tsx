@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Download,
@@ -16,7 +17,30 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { fmtTime, parseTimeInput } from './YouTubeClipPlayer';
-import type { ClipDownloadState, YtDlpAuthConfig } from '../types';
+import type { ClipDownloadState, ClipToolPaths, YtDlpAuthConfig } from '../types';
+
+const QUALITY_OPTIONS: { value: string; label: string }[] = [
+  { value: 'best', label: 'Best (4K+)' },
+  { value: '2160', label: '4K (2160p)' },
+  { value: '1440', label: '1440p' },
+  { value: '1080', label: '1080p' },
+  { value: '720', label: '720p' },
+];
+
+function formatQualityLabel(q?: string): string {
+  switch ((q || '').toLowerCase()) {
+    case '2160':
+      return '4K';
+    case '1440':
+      return '1440p';
+    case '1080':
+      return '1080p';
+    case '720':
+      return '720p';
+    default:
+      return 'Best';
+  }
+}
 
 interface QueueDraftRow {
   id: string;
@@ -58,9 +82,11 @@ export function ClipsDownloadsTab({ state, onUpdateState }: ClipsDownloadsTabPro
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [filter, setFilter] = useState<'all' | 'active' | 'completed' | 'failed'>('all');
   const [auth, setAuth] = useState<YtDlpAuthConfig>({ browser: '', cookieFile: '' });
+  const [tools, setTools] = useState<ClipToolPaths | null>(null);
 
   useEffect(() => {
     api.getYtDlpAuth().then(setAuth).catch(() => {});
+    api.getClipMediaTools().then(setTools).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -188,19 +214,53 @@ export function ClipsDownloadsTab({ state, onUpdateState }: ClipsDownloadsTabPro
               </select>
             </label>
 
-            <label className="flex items-center gap-1.5" title="How many downloads run automatically in parallel">
-              <span style={{ color: 'var(--text-muted)' }}>Parallel:</span>
+            <label className="flex items-center gap-1.5" title="Preferred video resolution for queued clips & videos (Best by default)">
+              <span style={{ color: 'var(--text-muted)' }}>Quality:</span>
               <select
-                value={state.maxParallel}
+                value={state.defaultQuality || 'best'}
                 onChange={async (e) => {
-                  const st = await api.setClipDownloadMaxParallel(Number(e.target.value) || 2);
+                  const st = await api.setClipDownloadDefaultQuality(e.target.value);
                   onUpdateState(st);
                 }}
                 className="px-1.5 py-0.5 rounded border font-semibold"
                 style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
               >
-                {[1, 2, 3, 4, 6].map((n) => (
+                {QUALITY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex items-center gap-1.5" title="How many downloads run automatically in parallel (1 recommended to avoid YouTube 429s)">
+              <span style={{ color: 'var(--text-muted)' }}>Parallel:</span>
+              <select
+                value={state.maxParallel || 1}
+                onChange={async (e) => {
+                  const st = await api.setClipDownloadMaxParallel(Number(e.target.value) || 1);
+                  onUpdateState(st);
+                }}
+                className="px-1.5 py-0.5 rounded border font-semibold"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+              >
+                {[1, 2, 3].map((n) => (
                   <option key={n} value={n}>{n} at once</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex items-center gap-1.5" title="Concurrent DASH/HLS fragment connections per download (1–3; lower reduces YouTube 429s)">
+              <span style={{ color: 'var(--text-muted)' }}>Fragments:</span>
+              <select
+                value={state.defaultFragments || 2}
+                onChange={async (e) => {
+                  const st = await api.setClipDownloadDefaultFragments(Number(e.target.value) || 2);
+                  onUpdateState(st);
+                }}
+                className="px-1.5 py-0.5 rounded border font-semibold"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border-main)' }}
+              >
+                {[1, 2, 3].map((n) => (
+                  <option key={n} value={n}>{n}</option>
                 ))}
               </select>
             </label>
@@ -268,6 +328,20 @@ export function ClipsDownloadsTab({ state, onUpdateState }: ClipsDownloadsTabPro
             </button>
           ))}
         </div>
+
+        {tools && (!tools.ytDlp || !tools.ffmpeg || !tools.jsRuntime) && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-200 flex items-start gap-2">
+            <AlertTriangle size={13} className="shrink-0 mt-0.5 text-amber-300" />
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-semibold">Missing download dependencies — downloads will fail instead of falling back to 360p:</div>
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5 opacity-90">
+                {!tools.ytDlp && <span>• <code>yt-dlp</code> (<code>winget install yt-dlp.yt-dlp</code>)</span>}
+                {!tools.ffmpeg && <span>• <code>ffmpeg</code> for HD merge/cuts (<code>winget install Gyan.FFmpeg</code>)</span>}
+                {!tools.jsRuntime && <span>• JS runtime for EJS (<code>winget install DenoLand.Deno</code> or Node.js)</span>}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Queue List */}
@@ -303,6 +377,9 @@ export function ClipsDownloadsTab({ state, onUpdateState }: ClipsDownloadsTabPro
                       </span>
                       <span className="text-[9px] px-1.5 py-0 rounded-full bg-white/[0.06] opacity-80">
                         {it.projectTitle || 'Standalone'}
+                      </span>
+                      <span className="text-[9px] px-1.5 py-0 rounded-full bg-white/[0.06] opacity-80">
+                        {formatQualityLabel(it.quality || state.defaultQuality)}
                       </span>
                       {it.forcedStart && it.status === 'downloading' && (
                         <span className="text-[9px] px-1.5 py-0 rounded-full bg-purple-500/15 text-purple-300">
