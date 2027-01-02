@@ -499,7 +499,7 @@ export function ClipsStudioView({
     try {
       const p = await api.upsertClipItem(activeProject.id, next);
       setActiveProject(p);
-      setSeekSignal({ sec: next[field], nonce: Date.now(), mode: 'youtube' });
+      setSeekSignal({ sec: next[field], nonce: Date.now(), mode: 'youtube', autoplay: false });
     } catch (e: any) {
       setErrMsg(e?.message || String(e));
     }
@@ -1188,7 +1188,15 @@ export function ClipsStudioView({
                         const firstForVid = allClips.find((c) => c.videoId === v.id);
                         if (firstForVid) {
                           setActiveClipId(firstForVid.id);
-                          setSeekSignal({ sec: firstForVid.startSec, nonce: Date.now(), mode: firstForVid.videoPreviewUrl ? 'local' : 'youtube' });
+                          setSeekSignal({
+                            sec: firstForVid.videoPreviewUrl ? 0 : firstForVid.startSec,
+                            nonce: Date.now(),
+                            mode: firstForVid.videoPreviewUrl ? 'local' : 'youtube',
+                            autoplay: false,
+                          });
+                        } else {
+                          setActiveClipId('');
+                          setSeekSignal(null);
                         }
                       }}
                       className={`rounded-xl border p-2 space-y-1.5 cursor-pointer transition-colors relative ${
@@ -1345,7 +1353,12 @@ export function ClipsStudioView({
                         key={c.id}
                         onClick={() => {
                           setActiveClipId(c.id);
-                          setSeekSignal({ sec: c.startSec, nonce: Date.now(), mode: c.videoPreviewUrl ? 'local' : 'youtube', autoplay: true });
+                          setSeekSignal({
+                            sec: c.videoPreviewUrl ? 0 : c.startSec,
+                            nonce: Date.now(),
+                            mode: c.videoPreviewUrl ? 'local' : 'youtube',
+                            autoplay: false,
+                          });
                         }}
                         className={`rounded-lg border p-1.5 space-y-1 cursor-pointer ${
                           isSel ? 'border-sky-400/70 bg-sky-500/10' : 'hover:bg-white/[0.02]'
