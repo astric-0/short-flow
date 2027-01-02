@@ -155,6 +155,7 @@ func (m *Manager) GenerateClipCaptions(
 	agent store.AgentConfig,
 	model, effort string,
 	writeSRT bool,
+	auth YtDlpAuthConfig,
 	lookPath func(string) (string, error),
 	onProgress func(msg string),
 ) (Project, ClipItem, error) {
@@ -187,17 +188,19 @@ func (m *Manager) GenerateClipCaptions(
 			mediaPath = localMP4
 		}
 	}
+	var vttFallback []CaptionLine
+	if tLines, tErr := ReadVideoTranscript(proj, clip.VideoID); tErr == nil && len(tLines) > 0 {
+		vttFallback = SliceTranscriptLines(tLines, clip.StartSec, clip.EndSec, true)
+	}
+
 	// When no local MP4 exists yet, extract slice WAV (including yt-dlp fallback) once up front.
 	if mediaPath == "" {
 		if st, sErr := os.Stat(wavPath); sErr != nil || st.Size() < 1024 {
 			notify("Extracting clip audio slice...")
-			_ = ExtractClipAudioWAV(ctx, proj, clip, wavPath, lookPath)
+			if wavErr := ExtractClipAudioWAV(ctx, proj, clip, wavPath, auth, lookPath); wavErr != nil && len(vttFallback) == 0 {
+				return Project{}, ClipItem{}, wavErr
+			}
 		}
-	}
-
-	var vttFallback []CaptionLine
-	if tLines, tErr := ReadVideoTranscript(proj, clip.VideoID); tErr == nil && len(tLines) > 0 {
-		vttFallback = SliceTranscriptLines(tLines, clip.StartSec, clip.EndSec, true)
 	}
 
 	lines, meta, genErr := GenerateCaptionsForMediaFile(ctx, MediaCaptionOptions{

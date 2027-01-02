@@ -44,76 +44,6 @@ var (
 	ffmpegSilEndRe  = regexp.MustCompile(`silence_end:\s*([0-9.]+)`)
 )
 
-// ToolPaths reports which external media CLIs are available on PATH.
-type ToolPaths struct {
-	YtDlp   string `json:"ytDlp"`
-	FFmpeg  string `json:"ffmpeg"`
-	FFprobe string `json:"ffprobe"`
-}
-
-// DetectMediaTools resolves yt-dlp, ffmpeg, and ffprobe using exec.LookPath.
-func DetectMediaTools(lookPath func(string) (string, error)) ToolPaths {
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
-	yt, _ := lookPath("yt-dlp")
-	ff, _ := lookPath("ffmpeg")
-	fp, _ := lookPath("ffprobe")
-	return ToolPaths{YtDlp: yt, FFmpeg: ff, FFprobe: fp}
-}
-
-// YtDlpAuthConfig configures optional documented yt-dlp authentication cookies (browser or cookies.txt).
-type YtDlpAuthConfig struct {
-	Browser    string `json:"browser"`    // "" | "firefox" | "chrome" | "edge" | "brave" | "opera"
-	CookieFile string `json:"cookieFile"` // optional Netscape cookies.txt path
-}
-
-// YtDlpBaseArgs builds shared flags for yt-dlp: JS runtime detection (node/deno/bun),
-// polite request pacing (--sleep-requests 1), and optional user-configured cookies.
-func YtDlpBaseArgs(lookPath func(string) (string, error), auth YtDlpAuthConfig) []string {
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
-	var args []string
-	// yt-dlp 2026+ requires an explicit JS runtime flag when deno is absent.
-	if _, err := lookPath("deno"); err == nil {
-		args = append(args, "--js-runtimes", "deno")
-	} else if _, err := lookPath("node"); err == nil {
-		args = append(args, "--js-runtimes", "node")
-	} else if _, err := lookPath("bun"); err == nil {
-		args = append(args, "--js-runtimes", "bun")
-	}
-	args = append(args, "--sleep-requests", "1")
-	if cf := strings.TrimSpace(auth.CookieFile); cf != "" {
-		if st, err := os.Stat(cf); err == nil && !st.IsDir() {
-			args = append(args, "--cookies", cf)
-		}
-	} else if br := strings.ToLower(strings.TrimSpace(auth.Browser)); br != "" {
-		args = append(args, "--cookies-from-browser", br)
-	}
-	return args
-}
-
-// FormatYtDlpError converts noisy 429 / sign-in yt-dlp stderr into a clear actionable hint.
-func FormatYtDlpError(raw string) string {
-	low := strings.ToLower(raw)
-	if strings.Contains(low, "http error 429") || strings.Contains(low, "too many requests") || strings.Contains(low, "sign in to confirm") {
-		return "YouTube rate-limited anonymous requests (HTTP 429 / sign-in required). Select a signed-in browser (Firefox works best while Chrome/Edge is open) or a cookies.txt file in Downloads → YouTube Cookies, or pause parallel downloads and retry. Details: " + truncateErr(raw, 220)
-	}
-	if strings.Contains(low, "could not copy chrome cookie") || strings.Contains(low, "failed to decrypt") || strings.Contains(low, "database is locked") {
-		return "Could not read cookies from that browser (Chromium locks its cookies database while open). Close the browser, switch to Firefox, or export a cookies.txt file. Details: " + truncateErr(raw, 200)
-	}
-	return raw
-}
-
-func truncateErr(s string, max int) string {
-	clean := strings.Join(strings.Fields(s), " ")
-	if len(clean) <= max {
-		return clean
-	}
-	return clean[:max] + "..."
-}
-
 // IngestOptions controls how deeply yt-dlp fetches metadata, subtitles, and comments.
 type IngestOptions struct {
 	CommentMode string // "smart" (default, max 500 top+threads) | "all" | "none"
@@ -169,7 +99,8 @@ func (m *Manager) IngestYouTubeVideo(
 		return Project{}, VideoDigest{}, err
 	}
 
-	// Step 1: Fetch metadata + optional comments JSON via yt-dlp --write-info-json.
+	// Step 1: Fetch metadata + English VTT subtitles first (kept separate from heavy comment scraping
+	// so YouTube 429s during comment pagination never discard metadata or transcripts).
 	commentMode := strings.ToLower(strings.TrimSpace(opts.CommentMode))
 	if commentMode == "" {
 		commentMode = "smart"
@@ -178,31 +109,17 @@ func (m *Manager) IngestYouTubeVideo(
 	if maxComments <= 0 {
 		maxComments = 500
 	}
-	args := append(YtDlpBaseArgs(lookPath, opts.Auth),
-		"--skip-download",
-		"--no-playlist",
-		"--write-info-json",
-		"--write-subs",
-		"--write-auto-subs",
-		"--sub-langs", "en.*,en",
-		"--sub-format", "vtt",
-		"-o", filepath.Join(vCache, "source.%(ext)s"),
-	)
-	if commentMode != "none" {
-		args = append(args, "--write-comments")
-		if commentMode == "smart" {
-			args = append(args, "--extractor-args", fmt.Sprintf("youtube:comment_sort=top;max_comments=%d,%d,all,100", maxComments, maxComments))
-			notify(fmt.Sprintf("Fetching metadata, captions & top %d comments...", maxComments))
-		} else {
-			notify("Fetching metadata, captions & all comments (may take a while on large videos)...")
-		}
-	} else {
-		notify("Fetching metadata & captions...")
+	metaArgs, err := BuildIngestMetadataArgs(lookPath, opts.Auth, filepath.Join(vCache, "source.%(ext)s"), vid.URL)
+	if err != nil {
+		vid.IngestStatus = "error"
+		vid.IngestError = err.Error()
+		_, _ = m.SaveProject(proj)
+		return Project{}, VideoDigest{}, err
 	}
-	args = append(args, vid.URL)
+	notify("Fetching metadata & captions...")
 
-	cmd := exec.CommandContext(ctx, tools.YtDlp, args...)
-	hideCommandWindow(cmd)
+	cmd := exec.CommandContext(ctx, tools.YtDlp, metaArgs...)
+	configureCancelTreeKill(cmd)
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
 	stdout, err := cmd.StdoutPipe()
@@ -219,9 +136,11 @@ func (m *Manager) IngestYouTubeVideo(
 		return Project{}, VideoDigest{}, err
 	}
 	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	sc.Split(splitLinesOrCR)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if line != "" && (strings.Contains(line, "comment") || strings.Contains(line, "subtitle") || strings.Contains(line, "Downloading")) {
+		if line != "" && (strings.Contains(line, "subtitle") || strings.Contains(line, "Downloading") || strings.Contains(line, "Sleeping")) {
 			notify(line)
 		}
 	}
@@ -244,12 +163,46 @@ func (m *Manager) IngestYouTubeVideo(
 		}
 	}
 
+	// Step 1b: Optional comment scraping (isolated into comments.info.json; non-fatal if rate-limited).
+	var commentMeta ytDLPMeta
+	if commentMode != "none" {
+		if commentMode == "smart" {
+			notify(fmt.Sprintf("Fetching top %d comments...", maxComments))
+		} else {
+			notify("Fetching all comments (may take a while on large videos)...")
+		}
+		cArgs := BuildIngestCommentsArgs(lookPath, opts.Auth, commentMode, maxComments, filepath.Join(vCache, "comments.%(ext)s"), vid.URL)
+		cCmd := exec.CommandContext(ctx, tools.YtDlp, cArgs...)
+		configureCancelTreeKill(cCmd)
+		var cErrBuf bytes.Buffer
+		cCmd.Stderr = &cErrBuf
+		if cErr := cCmd.Run(); cErr != nil {
+			if ctx.Err() != nil {
+				vid.IngestStatus = "error"
+				vid.IngestError = "Canceled by user"
+				_, _ = m.SaveProject(proj)
+				return Project{}, VideoDigest{}, errors.New("Canceled by user")
+			}
+			cMsg := strings.TrimSpace(cErrBuf.String())
+			if cMsg == "" {
+				cMsg = cErr.Error()
+			}
+			vid.IngestError = "Comments skipped (metadata & captions saved): " + truncateErr(FormatYtDlpError(cMsg), 180)
+			notify(vid.IngestError)
+		} else if rawC, rErr := os.ReadFile(filepath.Join(vCache, "comments.info.json")); rErr == nil {
+			_ = json.Unmarshal(rawC, &commentMeta)
+		}
+	}
+
 	// Step 2: Parse info.json + comments.
 	digest := VideoDigest{VideoID: videoID}
 	infoPath := filepath.Join(vCache, "source.info.json")
 	if rawInfo, rErr := os.ReadFile(infoPath); rErr == nil {
 		var meta ytDLPMeta
 		if jErr := json.Unmarshal(rawInfo, &meta); jErr == nil {
+			if len(commentMeta.Comments) > 0 {
+				meta.Comments = commentMeta.Comments
+			}
 			if strings.TrimSpace(meta.Title) != "" {
 				vid.Title = strings.TrimSpace(meta.Title)
 			}
@@ -366,13 +319,11 @@ func (m *Manager) DownloadClip(
 	cfg Config,
 	projectID, clipID string,
 	paddingSec float64,
+	quality string,
+	auth YtDlpAuthConfig,
 	lookPath func(string) (string, error),
 	onProgress func(msg string),
 ) (Project, ClipItem, error) {
-	tools := DetectMediaTools(lookPath)
-	if tools.YtDlp == "" {
-		return Project{}, ClipItem{}, errors.New("yt-dlp not found on PATH")
-	}
 	proj, err := m.findLocalProject(cfg.LocalDir, projectID)
 	if err != nil {
 		return Project{}, ClipItem{}, err
@@ -417,26 +368,24 @@ func (m *Manager) DownloadClip(
 		slugify(clip.Title, 36),
 	)
 	outPath := filepath.Join(vidDir, fileName)
-	section := fmt.Sprintf("*%s-%s", formatYtSectionTime(start), formatYtSectionTime(end))
-	args := append(YtDlpBaseArgs(lookPath, YtDlpAuthConfig{}),
-		"--no-playlist",
-		"--no-part",
-		"--force-overwrites",
-		"--download-sections", section,
-		"--force-keyframes-at-cuts",
-		"-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
-		"--merge-output-format", "mp4",
-		"-o", outPath,
-	)
-	if tools.FFmpeg != "" {
-		args = append(args, "--ffmpeg-location", filepath.Dir(tools.FFmpeg))
+	ytdlpBin, args, err := BuildVideoDownloadArgs(VideoDownloadArgsOptions{
+		URL:      vidURL,
+		OutPath:  outPath,
+		Quality:  quality,
+		HasRange: true,
+		StartSec: start,
+		EndSec:   end,
+		Auth:     auth,
+		LookPath: lookPath,
+	})
+	if err != nil {
+		return Project{}, ClipItem{}, err
 	}
-	args = append(args, vidURL)
 	if onProgress != nil {
 		onProgress(fmt.Sprintf("Downloading clip %q (%s - %s)...", clip.Title, FormatTimestamp(start), FormatTimestamp(end)))
 	}
-	cmd := exec.CommandContext(ctx, tools.YtDlp, args...)
-	hideCommandWindow(cmd)
+	cmd := exec.CommandContext(ctx, ytdlpBin, args...)
+	configureCancelTreeKill(cmd)
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
 	if err := cmd.Run(); err != nil {
@@ -540,11 +489,12 @@ func ExtractClipAudioWAV(
 	proj Project,
 	clip ClipItem,
 	outWAVPath string,
+	auth YtDlpAuthConfig,
 	lookPath func(string) (string, error),
 ) error {
 	tools := DetectMediaTools(lookPath)
 	if tools.FFmpeg == "" {
-		return errors.New("ffmpeg not found on PATH")
+		return errors.New("ffmpeg not found on PATH — install via: winget install Gyan.FFmpeg")
 	}
 	if err := os.MkdirAll(filepath.Dir(outWAVPath), 0o755); err != nil {
 		return err
@@ -556,9 +506,6 @@ func ExtractClipAudioWAV(
 			return ExtractAudioFile16kMonoWAV(ctx, tools.FFmpeg, localMP4, outWAVPath)
 		}
 	}
-	if tools.YtDlp == "" {
-		return errors.New("yt-dlp not found on PATH and clip video is not downloaded yet")
-	}
 	vidURL := ""
 	for _, v := range proj.Videos {
 		if v.ID == clip.VideoID {
@@ -566,30 +513,37 @@ func ExtractClipAudioWAV(
 			break
 		}
 	}
+	if vidURL == "" && ytIDPattern.MatchString(strings.TrimSpace(clip.VideoID)) {
+		vidURL = "https://www.youtube.com/watch?v=" + strings.TrimSpace(clip.VideoID)
+	}
 	if vidURL == "" {
 		return fmt.Errorf("video %q not found in project", clip.VideoID)
 	}
 	tmpRaw := strings.TrimSuffix(outWAVPath, filepath.Ext(outWAVPath)) + ".src.m4a"
-	section := fmt.Sprintf("*%s-%s", formatYtSectionTime(clip.StartSec), formatYtSectionTime(clip.EndSec))
-	cmd := exec.CommandContext(ctx, tools.YtDlp,
-		"--no-playlist", "--force-overwrites",
-		"--download-sections", section,
-		"-f", "bestaudio[ext=m4a]/bestaudio/best",
-		"-o", tmpRaw,
-		vidURL,
-	)
-	hideCommandWindow(cmd)
+	checkedTools, args, err := BuildAudioSliceArgs(lookPath, auth, clip.StartSec, clip.EndSec, tmpRaw, vidURL)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, checkedTools.YtDlp, args...)
+	configureCancelTreeKill(cmd)
 	var errBuf bytes.Buffer
 	cmd.Stderr = &errBuf
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("yt-dlp audio slice: %s", strings.TrimSpace(errBuf.String()))
+		msg := strings.TrimSpace(errBuf.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("yt-dlp audio slice: %s", FormatYtDlpError(msg))
 	}
-	ffCmd := exec.CommandContext(ctx, tools.FFmpeg,
+	ffCmd := exec.CommandContext(ctx, checkedTools.FFmpeg,
 		"-y", "-i", tmpRaw,
 		"-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
 		outWAVPath,
 	)
-	hideCommandWindow(ffCmd)
+	configureCancelTreeKill(ffCmd)
 	errBuf.Reset()
 	ffCmd.Stderr = &errBuf
 	if err := ffCmd.Run(); err != nil {

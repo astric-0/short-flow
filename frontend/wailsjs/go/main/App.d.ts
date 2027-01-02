@@ -499,6 +499,10 @@ export function SetAssetsFolderPin(arg1:string,arg2:assets.FolderPin,arg3:boolea
 
 export function SetClipCaptionStatus(arg1:string,arg2:string,arg3:clips.CaptionStatus):Promise<clips.Project>;
 
+export function SetClipDownloadDefaultFragments(arg1:number):Promise<clips.DownloadState>;
+
+export function SetClipDownloadDefaultQuality(arg1:string):Promise<clips.DownloadState>;
+
 export function SetClipDownloadMaxParallel(arg1:number):Promise<clips.DownloadState>;
 
 export function SetNoteCoverImage(arg1:string,arg2:string):Promise<notes.NoteCard>;

@@ -1042,6 +1042,8 @@ export namespace clips {
 	    startSec?: number;
 	    endSec?: number;
 	    paddingSec?: number;
+	    quality?: string;
+	    concurrentFragments?: number;
 	    outDir: string;
 	    outputFile?: string;
 	    outputPath?: string;
@@ -1073,6 +1075,8 @@ export namespace clips {
 	        this.startSec = source["startSec"];
 	        this.endSec = source["endSec"];
 	        this.paddingSec = source["paddingSec"];
+	        this.quality = source["quality"];
+	        this.concurrentFragments = source["concurrentFragments"];
 	        this.outDir = source["outDir"];
 	        this.outputFile = source["outputFile"];
 	        this.outputPath = source["outputPath"];
@@ -1090,7 +1094,9 @@ export namespace clips {
 	}
 	export class DownloadState {
 	    maxParallel: number;
+	    defaultFragments: number;
 	    defaultOutDir: string;
+	    defaultQuality: string;
 	    runningCount: number;
 	    queuedCount: number;
 	    completedCount: number;
@@ -1104,7 +1110,9 @@ export namespace clips {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.maxParallel = source["maxParallel"];
+	        this.defaultFragments = source["defaultFragments"];
 	        this.defaultOutDir = source["defaultOutDir"];
+	        this.defaultQuality = source["defaultQuality"];
 	        this.runningCount = source["runningCount"];
 	        this.queuedCount = source["queuedCount"];
 	        this.completedCount = source["completedCount"];
@@ -1359,6 +1367,8 @@ export namespace clips {
 	    ytDlp: string;
 	    ffmpeg: string;
 	    ffprobe: string;
+	    jsRuntime: string;
+	    jsRuntimePath: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ToolPaths(source);
@@ -1369,6 +1379,8 @@ export namespace clips {
 	        this.ytDlp = source["ytDlp"];
 	        this.ffmpeg = source["ffmpeg"];
 	        this.ffprobe = source["ffprobe"];
+	        this.jsRuntime = source["jsRuntime"];
+	        this.jsRuntimePath = source["jsRuntimePath"];
 	    }
 	}
 	

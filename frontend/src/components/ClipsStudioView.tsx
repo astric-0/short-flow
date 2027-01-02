@@ -189,8 +189,10 @@ export function ClipsStudioView({
 }: ClipsStudioViewProps) {
   const [tab, setTab] = useState<'scout' | 'captions' | 'downloads'>('scout');
   const [dlState, setDlState] = useState<ClipDownloadState>({
-    maxParallel: 2,
+    maxParallel: 1,
+    defaultFragments: 2,
     defaultOutDir: '',
+    defaultQuality: 'best',
     runningCount: 0,
     queuedCount: 0,
     completedCount: 0,

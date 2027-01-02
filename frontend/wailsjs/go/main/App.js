@@ -966,6 +966,14 @@ export function SetClipCaptionStatus(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetClipCaptionStatus'](arg1, arg2, arg3);
 }
 
+export function SetClipDownloadDefaultFragments(arg1) {
+  return window['go']['main']['App']['SetClipDownloadDefaultFragments'](arg1);
+}
+
+export function SetClipDownloadDefaultQuality(arg1) {
+  return window['go']['main']['App']['SetClipDownloadDefaultQuality'](arg1);
+}
+
 export function SetClipDownloadMaxParallel(arg1) {
   return window['go']['main']['App']['SetClipDownloadMaxParallel'](arg1);
 }
