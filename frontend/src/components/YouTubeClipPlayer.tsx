@@ -167,9 +167,15 @@ export function YouTubeClipPlayer({
             if (pendingSeekRef.current) {
               const { sec, autoplay } = pendingSeekRef.current;
               pendingSeekRef.current = null;
-              player.seekTo(Math.max(0, sec), true);
-              if (autoplay) player.playVideo?.();
-              setCurTime(Math.max(0, sec));
+              const target = Math.max(0, sec);
+              if (autoplay) {
+                player.seekTo(target, true);
+                player.playVideo?.();
+              } else if (typeof player.cueVideoById === 'function') {
+                // Use cueVideoById when autoplay is false because seekTo auto-plays unstarted/cued YT players.
+                player.cueVideoById({ videoId, startSeconds: target });
+              }
+              setCurTime(target);
             }
           },
           onError: (ev: any) => {
@@ -222,6 +228,10 @@ export function YouTubeClipPlayer({
       const p = ytPlayerRef.current;
       if (!p || !ytReadyRef.current || typeof p.getCurrentTime !== 'function') return;
       try {
+        const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : undefined;
+        const cuedState = window.YT?.PlayerState?.CUED ?? 5;
+        const unstartedState = window.YT?.PlayerState?.UNSTARTED ?? -1;
+        if (st === cuedState || st === unstartedState) return;
         const t = Number(p.getCurrentTime()) || 0;
         setCurTime(t);
         onTimeUpdate?.(t, 'youtube');
@@ -263,14 +273,25 @@ export function YouTubeClipPlayer({
       if (localRef.current && localRef.current.readyState >= 1) {
         localRef.current.currentTime = target;
         if (autoplay) localRef.current.play().catch(() => {});
+        else localRef.current.pause();
         setCurTime(target);
       } else {
         pendingSeekRef.current = { sec: target, autoplay };
       }
-    } else if (ytReadyRef.current && ytPlayerRef.current?.seekTo) {
+    } else if (
+      ytReadyRef.current &&
+      ytPlayerRef.current &&
+      (ytPlayerRef.current.seekTo || ytPlayerRef.current.cueVideoById)
+    ) {
       userSeekingRef.current = true;
-      ytPlayerRef.current.seekTo(target, true);
-      if (autoplay) ytPlayerRef.current.playVideo?.();
+      if (autoplay) {
+        ytPlayerRef.current.seekTo?.(target, true);
+        ytPlayerRef.current.playVideo?.();
+      } else if (typeof ytPlayerRef.current.cueVideoById === 'function') {
+        ytPlayerRef.current.cueVideoById({ videoId, startSeconds: target });
+      } else {
+        ytPlayerRef.current.pauseVideo?.();
+      }
       setCurTime(target);
       window.setTimeout(() => {
         userSeekingRef.current = false;
@@ -445,8 +466,10 @@ export function YouTubeClipPlayer({
               if (pendingSeekRef.current) {
                 const { sec, autoplay } = pendingSeekRef.current;
                 pendingSeekRef.current = null;
-                e.currentTarget.currentTime = Math.max(0, sec);
+                const target = Math.max(0, sec);
+                e.currentTarget.currentTime = target;
                 if (autoplay) e.currentTarget.play().catch(() => {});
+                setCurTime(target);
               }
             }}
             onTimeUpdate={(e) => {
